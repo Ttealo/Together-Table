@@ -1,7 +1,7 @@
 {
   "name": "투게더 테이블",
   "identifier": "together_table",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Ttealo",
   "description": "친구들과 TRPG 모임을 만들고 캐릭터 시트를 준비해요.",
   "github": "https://github.com/Ttealo/Together-Table",

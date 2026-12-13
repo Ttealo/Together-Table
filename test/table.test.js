@@ -125,6 +125,59 @@ test('서랍 UI에서 생성 → 시트 제출 → GM 승인 → 친구 작성 �
   }finally{stop();dom.window.close();delete globalThis.document}
 })
 
+test('플로팅 창 양쪽 진입, 최대화, 초안 보존과 종료 처리',async()=>{
+  const {send}=host()
+  await send(create)
+  const dom=new JSDOM('<body><aside></aside><main></main></body>')
+  const {window}=dom
+  globalThis.document=window.document
+  const root=document.querySelector('main')
+  const drawer=document.querySelector('aside')
+  let receive,action,visible=true,full=false,removed=false,options
+  const stop=setup({
+    ui:{
+      registerDrawerTab:()=>({root:drawer}),
+      registerInputBarAction:()=>({onClick:cb=>{action=cb;return ()=>{action=null}}}),
+      createFloatWidget:opts=>{
+        options=opts
+        return {root,isVisible:()=>visible,setVisible:v=>{visible=v},isFullscreen:()=>full,
+          setFullscreen:v=>{full=v},destroy:()=>{removed=true}}
+      }
+    },
+    events:{on:()=>{}},getActiveChat:()=>({chatId:'room'}),
+    onBackendMessage:f=>{receive=f},sendToBackend:p=>send(p).then(receive)
+  })
+  const click=text=>[...document.querySelectorAll('button')].find(n=>n.textContent===text).click()
+  try{
+    await new Promise(r=>setImmediate(r))
+    assert.ok(options.width>900)
+    assert.equal(visible,false)
+    click('테이블 열기')
+    assert.equal(visible,true)
+    click('이어가기');click('내 시트')
+    assert.match(root.querySelector('.tt-columns>div:last-child').textContent,/검수/)
+    const input=root.querySelector('textarea')
+    input.value='작성 중'
+    input.dispatchEvent(new window.Event('input'))
+    click('전체 화면');assert.equal(full,true)
+    click('창 모드');assert.equal(full,false)
+    document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',isComposing:true}))
+    assert.equal(visible,true)
+    document.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape'}))
+    assert.equal(visible,false)
+    action()
+    assert.equal(visible,true)
+    assert.equal(root.querySelector('textarea').value,'작성 중')
+    window.innerWidth=390
+    window.dispatchEvent(new window.Event('resize'))
+    assert.equal(full,true)
+    click('닫기')
+    assert.equal(visible,false)
+  }finally{stop();window.close();delete globalThis.document}
+  assert.equal(removed,true)
+  assert.equal(action,null)
+})
+
 test('모델 형식 오류 두 번 후에도 제출판 보존, 같은 판을 다시 검수',async()=>{
   const {send,answers,prompts}=host()
   const [c]=(await send(create)).list
