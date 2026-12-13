@@ -32,7 +32,7 @@ function host(){
     listener(req,user,'session')
   })
   const context=(extra={})=>inject([],{chatId:'room',userId:'u',generationType:'normal',...extra})
-  return {send,context,chat,answers,prompts}
+  return {send,context,chat,answers,prompts,api}
 }
 test('사용자와 채팅 격리, 중복 방지, 동시 편집 충돌',async()=>{
   const {send}=host()
@@ -109,7 +109,7 @@ test('서랍 UI에서 생성 → 시트 제출 → GM 승인 → 친구 작성 �
     assert.equal(root.querySelector('img'),null)
     await click('내 시트')
     const values=['하늘','기자','소개','','','비밀','4','3','2']
-    for(const n of root.querySelectorAll('section input,section textarea,section select')){
+    for(const n of root.querySelector('.tt-columns>div:first-child').querySelectorAll('section input,section textarea,section select')){
       n.value=values.shift();n.dispatchEvent(new dom.window.Event('input'))
     }
     await click('제출하기')
@@ -176,6 +176,74 @@ test('플로팅 창 양쪽 진입, 최대화, 초안 보존과 종료 처리',as
   }finally{stop();window.close();delete globalThis.document}
   assert.equal(removed,true)
   assert.equal(action,null)
+})
+
+test('지침 편집 중 모의 블록 선택 → 친구 대필 한 칸 비교 → 잠금·채택·회상',async()=>{
+  const {api,send,chat,context,answers,prompts}=host()
+  const reads=[]
+  const preset={id:'p',name:'예시',prompt_order:[
+    {id:'private',sealed:true,content:'제외할 본문'},
+    {id:'ko',name:'표현',content:'{{user}}의 제안에 {{char}}가 답한다.'}
+  ]}
+  api.presets={
+    list:()=>{reads.push('list');return {data:[preset],total:1}},
+    get:()=>{reads.push('get');return preset}
+  }
+  await send(create)
+  const dom=new JSDOM('<body></body>')
+  const {window}=dom
+  globalThis.document=window.document
+  const root=document.body
+  let receive
+  const stop=setup({ui:{registerDrawerTab:()=>({root})},events:{on:()=>{}},getActiveChat:()=>({chatId:'room'}),
+    onBackendMessage:f=>{receive=f},sendToBackend:p=>send(p).then(receive)})
+  const tick=()=>new Promise(r=>setImmediate(r))
+  const get=selector=>root.querySelector(selector)
+  const click=async label=>{
+    const b=[...root.querySelectorAll('button')].find(v=>v.textContent===label)
+    assert.ok(b&&!b.disabled,label)
+    b.click();await tick()
+    assert.doesNotMatch(get('[role=status]').textContent,/실패|없어요|주세요/)
+  }
+  const fill=(n,v)=>{n.value=v;n.dispatchEvent(new window.Event('input'));n.dispatchEvent(new window.Event('change'))}
+  try{
+    await tick();await click('이어가기');await click('지침')
+    assert.deepEqual(reads,[])
+    fill(get('.tt-guide textarea'),'테스트공통')
+    await click('프리셋 목록 불러오기');await click('블록 목록 보기')
+    assert.equal(root.querySelectorAll('.tt-check input').length,1)
+    get('.tt-check input').click()
+    await click('지침 저장')
+    assert.equal(get('.tt-guide textarea').value,'테스트공통')
+    assert.doesNotMatch(root.textContent,/답한다|제외할 본문/)
+    await click('내 시트')
+    fill(get('.tt-fields input'),'유진')
+    fill(get('.tt-fields textarea'),'기자')
+    fill(root.querySelectorAll('.tt-fields textarea')[1],'비밀표식')
+    await click('관계')
+    const [target,author]=root.querySelectorAll('.tt-cowrite select')
+    fill(target,'motive');fill(author,'partner')
+    fill(get('.tt-cowrite textarea'),'가족과 엮어 줘')
+    answers.push({value:'동생의 흔적을 찾는다',reason:'직업과 연결했어',comment:'내 덕인 줄 알아.'})
+    await click('제안 받기')
+    const sent=JSON.stringify(prompts[0])
+    assert.match(sent,/테스트공통/)
+    assert.match(sent,/나의 제안에 친구가 답한다/)
+    assert.match(sent,/가족과 엮어 줘/)
+    assert.doesNotMatch(sent,/비밀표식|제외할 본문/)
+    assert.match(get('.tt-proposal').textContent,/내 덕인 줄 알아/)
+    assert.equal(get('.tt-fields input').value,'유진')
+    await click('채택하고 초안 저장')
+    const c=(await send({type:'open'})).list[0]
+    assert.equal(c.draft.motive,'동생의 흔적을 찾는다')
+    assert.equal(c.draft.secret,'비밀표식')
+    assert.deepEqual(c.locks,['relation'])
+    assert.deepEqual(reads,['list','get','get'])
+    await send({type:'mode',id:c.id,rev:c.rev,mode:'detail'})
+    assert.doesNotMatch(JSON.stringify(await context()),/내 덕인 줄 알아/)
+    chat.character_id='friend'
+    assert.match(JSON.stringify(await context()),/내 덕인 줄 알아/)
+  }finally{stop();window.close();delete globalThis.document}
 })
 
 test('모델 형식 오류 두 번 후에도 제출판 보존, 같은 판을 다시 검수',async()=>{
