@@ -1,3 +1,6 @@
+import {sheetKit,buildSheet} from './rules.js'
+import {buildPicker,sheetEditor,sheetValues} from './sheet-ui.js'
+import {roomDesk} from './room-ui.js'
 const css=`
 .tt-table{font:15px/1.55 system-ui,sans-serif;color:#f1efe7;background:#12251f;padding:16px;border-radius:14px;overflow-wrap:anywhere;min-height:320px;color-scheme:dark;cursor:default;user-select:text}
 .tt-table *{box-sizing:border-box}
@@ -88,8 +91,78 @@ const css=`
   .tt-window .tt-toolbar strong{font-size:0}
   .tt-window .tt-toolbar strong:before{content:'◇ TRPG';font-size:13px}
 }
+.tt-table h4{margin:14px 0 3px;color:#f2d79c;font-size:14px}
+.tt-table .tt-rule-summary{white-space:pre-line;padding:8px 0}
+.tt-table .tt-mod{float:right;color:#efd096}
+.tt-table .tt-warning{color:#ffd7a1}
+.tt-table .tt-results:not(:empty){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 0}
+.tt-results>div{padding:8px;border-radius:7px;background:#162c24}
+.tt-results strong{font-size:19px;color:#ffdc99}
+.tt-results small:last-child{font-size:11px}
+.tt-table .tt-desk{grid-template-columns:minmax(150px,.39fr) minmax(0,1.14fr) minmax(326px,1fr);gap:10px}
+.tt-table .tt-desk>div{padding-bottom:0}
+.tt-rail>strong{display:block;padding:12px 7px;color:#ecd09c;font-size:14px}
+.tt-table .tt-rooms{display:flex;flex-direction:column}
+.tt-rooms button{text-align:left;max-width:100%;overflow-wrap:anywhere}
+.tt-rooms button[data-hint]::after{content:attr(data-hint);float:right;border-radius:5px;padding:1px 5px;background:#0b21162b;font-size:12px}
+.tt-table .tt-meta{border-top:1px solid #385447;padding:16px 7px 0;margin-top:18px;font-size:14px}
+.tt-meta p{font-size:13px;color:#d2e2d8}
+.tt-window .tt-mobile-tabs{display:none}
+.tt-table .tt-chat{padding:0;overflow:hidden;margin:0;display:flex;flex-direction:column;min-height:0;height:100%;background:#162e26}
+.tt-table .tt-room-head,.tt-table .tt-reflect,.tt-table .tt-recipient{display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap}
+.tt-table .tt-room-head{padding:13px 17px;border-bottom:1px solid #385447;background:#20392f}
+.tt-table .tt-room-head h3{margin:0;padding:0;border:0}
+.tt-table .tt-feed{padding:12px 17px;overflow:auto;overscroll-behavior:contain;flex:1;min-height:78px;scrollbar-color:#547261 transparent}
+.tt-table .tt-memory{padding:6px 10px;border-radius:8px;background:#0e211a;font-size:13px;margin:0 0 10px}
+.tt-table .tt-memory p{margin-top:9px}
+.tt-table .tt-message{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:9px}
+.tt-table .tt-message p{max-width:90%;background:#2c493e;padding:9px 13px;border-radius:2px 14px 14px;margin:3px 0;line-height:1.6}
+.tt-table .tt-mine{align-items:flex-end}
+.tt-table .tt-mine p{background:#d8eacd;color:#14271e;border-radius:14px 2px 14px 14px}
+.tt-table .tt-divider{text-align:center;color:#d9bd84;margin:14px 0}
+.tt-table .tt-empty{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;min-height:100%;padding:12px 6px}
+.tt-table .tt-empty strong{font-size:18px;color:#ffdf9c}
+.tt-table .tt-compose{background:#20392f;padding:9px 15px 12px;border-top:1px solid #3c594e}
+.tt-table .tt-compose small{font-size:12px}
+.tt-table .tt-recipient label{display:flex;align-items:center;gap:8px;margin:0}
+.tt-table .tt-recipient select{width:auto;max-width:160px;font-size:13px;margin:0;padding:5px 8px}
+.tt-table .tt-chat-actions{display:flex;gap:8px;padding:5px 0}
+.tt-table .tt-chat-actions textarea{margin:0;min-height:60px;max-height:20vh}
+.tt-table .tt-chat-actions button{margin:0;white-space:nowrap;padding:8px 14px}
+.tt-table .tt-reflect button{margin:3px 0;font-size:13px;padding:6px 9px;color:#ffdda0}
+.tt-table .tt-reflection{border-color:#c9a565}
+.tt-table .tt-desk>div:not(:has(.tt-reflection)) .tt-actions{position:sticky;bottom:0;background:#20392f;padding:8px 0}
+.tt-table .tt-desk label{min-width:0}
+.tt-table .tt-desk .tt-locks{gap:1px}
+.tt-table .tt-desk .tt-fields{gap:0 10px}
+@container (max-width:1000px) and (min-width:821px){
+  .tt-window .tt-desk{grid-template-columns:135px minmax(0,1fr) minmax(305px,1fr);gap:5px}
+  .tt-window .tt-desk section:not(.tt-chat){padding:12px}
+  .tt-window .tt-compose{padding:8px}
+  .tt-window .tt-recipient{gap:3px}
+}
+.tt-table:not(.tt-window) .tt-rooms{flex-direction:row;flex-wrap:wrap}
+.tt-table:not(.tt-window) .tt-chat{max-height:85vh}
+.tt-table:not(.tt-window) .tt-meta,.tt-table:not(.tt-window) .tt-rail>strong{display:none}
+.tt-table:not(.tt-window) .tt-desk:not(.tt-document)>div:last-child,.tt-table:not(.tt-window) .tt-document>div:nth-child(2){display:none}
+@container (max-width:820px){
+  .tt-window .tt-desk{display:block}
+  .tt-window .tt-rooms,.tt-window .tt-mobile-tabs{display:flex;flex-direction:row;flex-wrap:wrap}
+  .tt-window .tt-mobile-tabs button{flex:1;margin-bottom:8px}
+  .tt-window .tt-desk:not(.tt-document)>div:last-child,.tt-window .tt-document>div:nth-child(2),.tt-window .tt-meta,.tt-window .tt-rail>strong{display:none}
+  .tt-window .tt-body:has(.tt-desk:not(.tt-document)){display:flex}
+  .tt-window .tt-desk:not(.tt-document){display:flex;flex:1 0 405px}
+  .tt-window .tt-desk:not(.tt-document)>div:nth-child(2){min-height:0;flex:1}
+  .tt-window .tt-intro nav{gap:1px}
+  .tt-window .tt-intro nav button{font-size:12px;padding:7px 5px;margin:2px 1px 2px 0}
+  .tt-window .tt-desk .tt-chat{height:100%}
+  .tt-window .tt-desk .tt-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tt-window .tt-room-head{padding:10px}
+  .tt-window .tt-feed{padding:10px}
+  .tt-window .tt-compose{padding:8px 10px}
+  .tt-window .tt-desk .tt-rooms button{font-size:12px;padding:7px;margin:2px 3px 2px 0}
+}
 `
-const labels={name:'PC 이름',job:'직업',intro:'공개 소개',motive:'동기',relation:'관계',secret:'GM에게만 전할 비밀',observe:'관찰',talk:'교섭',act:'행동'}
 const el=(tag,text,cls)=>{
   const n=document.createElement(tag)
   if(text!=null)n.textContent=text
@@ -189,7 +262,8 @@ export function setup(ctx){
   }else tab.root.append(root)
   let chat='',list=[],cards=[],active='',page='홈',waiting='',timer,pending=''
   const drafts=new Map()
-  const editing=new Map(),writing=new Map()
+  const editing=new Map(),writing=new Map(),desks=new Map()
+  const ui={el,button,field,send,render}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
   function send(type,data={}){
@@ -199,7 +273,7 @@ export function setup(ctx){
     const c=list.find(x=>x.id===active)
     waiting='tt-'+Date.now()+'-'+Math.random().toString(36).slice(2)
     pending=type
-    note.textContent=['review','friend','suggest'].includes(type)?'AI가 작성 중이에요…':'처리 중…'
+    note.textContent=['review','friend','suggest','talk','reflect'].includes(type)?'AI가 작성 중이에요…':'처리 중…'
     body.inert=true
     timer=setTimeout(()=>{waiting='';body.inert=false;note.textContent='응답이 늦어요. 다시 불러와 결과를 확인해 주세요.'},120000)
     ctx.sendToBackend({requestId:waiting,type,chatId:chat,id:active,rev:c?.rev,...data})
@@ -215,7 +289,11 @@ export function setup(ctx){
     const req=waiting
     clearTimeout(timer);waiting='';body.inert=false
     if(current()!==chat)return refresh()
-    if(!msg.ok){note.textContent=msg.error;return}
+    if(!msg.ok){
+      note.textContent=msg.error
+      if(pending==='talk')body.querySelector('.tt-text')?.focus({preventScroll:true})
+      return
+    }
     note.textContent=''
     if(pending==='presetList'||pending==='presetBlocks'){
       const form=editing.get(key())
@@ -232,18 +310,32 @@ export function setup(ctx){
       return
     }
     const previous=list.find(x=>x.id===active)
+    const sheetScroll=body.querySelector('.tt-desk>div:last-child')?.scrollTop
     list=msg.list
     if(msg.cards)cards=msg.cards
-    if(list.some(c=>c.id===req))active=req
+    if(list.some(c=>c.id===req)){active=req;page='준비방'}
     const c=list.find(x=>x.id===active)
     if(pending==='settings')editing.delete(key())
     if(pending==='accept')writing.delete(key())
+    const desk=desks.get(key())
+    if(desk){
+      if(pending==='talk')desk.forms[desk.room].text=''
+      if(pending==='reflect'||pending==='applyReflection')desk.document=true
+    }
+    const applied=pending==='applyReflection'&&c&&c.rooms[desk.room].taken.length>0
     const draft=drafts.get(key())
     if(c&&draft){
-      if(pending==='accept'||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
+      if(applied||pending==='accept'||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
       else if(previous?.rev===draft.rev && JSON.stringify(c.draft)===JSON.stringify(previous.draft))draft.rev=c.rev
     }
     render()
+    if(pending==='talk'){
+      const input=body.querySelector('.tt-text')
+      const column=body.querySelector('.tt-desk>div:last-child')
+      if(column)column.scrollTop=sheetScroll||0
+      input?.focus({preventScroll:true})
+    }
+    if(pending==='applyReflection')note.textContent=applied?'선택한 칸과 초안을 저장했어요.':'이 방의 요약만 갱신했어요.'
     if(pending==='settings')note.textContent='이 판에 지침을 저장했어요.'
     if(pending==='accept')note.textContent='제안을 채택해 초안을 저장했어요.'
     if(['suggest','locks','discard'].includes(pending)){
@@ -266,9 +358,7 @@ export function setup(ctx){
     label.append(input);parent.append(label)
     return input
   }
-  function showSheet(parent,s){
-    for(const [k,v] of Object.entries(s))if(v)parent.append(el('small',labels[k]),el('p',v))
-  }
+
   function guidePage(c,panel,side){
     const id=key()
     if(!editing.has(id))editing.set(id,{baseSettings:c.settingsVersion||0,guides:{...c.guides}})
@@ -278,6 +368,8 @@ export function setup(ctx){
     s.append(el('small','공통 지침과 선택한 프리셋은 이 모임의 모든 생성에 적용돼요. 누구에게나 보여도 되는 내용만 적으세요.'))
     const options=[
       ['common','공통 · 항상 지킬 설정','예) 인물의 선택에는 그 사람만의 사소한 버릇을 하나 담아 줘.'],
+      ['talk','준비방 · 대화','방에 참여한 한 사람으로 답해요. 도우미는 역할극 없이 의논해요.'],
+      ['reflect','대화 반영 · 요약과 제안','이번에 합의한 내용과 미결 질문을 구분하고, 변경 이유를 적어요.'],
       ['assist','AI 도우미 · 내 시트','역할극 없이 제안문과 근거를 적어요.'],
       ['partner','친구 · 내 시트 도와주기','친구의 취향과 거리감이 드러나는 한마디를 덧붙여요.'],
       ['friend','친구 · 자기 PC 만들기','자기 취향으로 PC를 구성하고 선택 이유를 말해요.'],
@@ -337,11 +429,22 @@ export function setup(ctx){
     }else button(save,'지침 저장',()=>send('settings',{baseSettings:form.baseSettings,guides:form.guides,selection:form.selection}),true)
     button(save,'편집 취소',()=>{editing.delete(id);render()})
   }
-  function cowrite(c,panel,side,read){
-    const id=key(),fields=['intro','motive','relation'],locks=c.locks||[]
+  function lockButtons(parent,c,kit){
+    const group=el('div',null,'tt-locks')
+    const locks=c.locks||[]
+    for(const [k,label] of Object.entries(kit.editable)){
+      const fixed=locks.includes(k)
+      const btn=button(group,(fixed?'🔒 ':'')+label,()=>send('locks',{locks:fixed?locks.filter(x=>x!==k):[...locks,k]}),fixed)
+      btn.setAttribute('aria-pressed',String(fixed))
+    }
+    parent.append(group)
+  }
+  function cowrite(c,panel,side,read,kit){
+    const {labels,writable}=kit
+    const id=key(),fields=Object.keys(writable),locks=c.locks||[]
     if(!writing.has(id))writing.set(id,{field:c.suggestion?.field||fields[0],mode:c.suggestion?.mode||'assist',instruction:''})
     const form=writing.get(id)
-    const s=panel('한 칸 같이 쓰기',side)
+    const s=panel('한 칸만 제안받기',side)
     s.classList.add('tt-cowrite')
     const pick=c.suggestion
     if(pick){
@@ -357,13 +460,7 @@ export function setup(ctx){
       s.append(diff)
     }
     s.append(el('small','AI가 바꾸지 못하게 고정할 칸을 누르세요. 직접 수정은 가능해요.'))
-    const group=el('div',null,'tt-locks')
-    for(const k of fields){
-      const fixed=locks.includes(k)
-      const btn=button(group,(fixed?'🔒 ':'')+labels[k],()=>send('locks',{locks:fixed?locks.filter(x=>x!==k):[...locks,k]}),fixed)
-      btn.setAttribute('aria-pressed',String(fixed))
-    }
-    s.append(group)
+    lockButtons(s,c,kit)
     const target=field(s,'제안받을 칸',form.field,fields.map(k=>[k,labels[k]+(locks.includes(k)?' · 고정':'')]))
     const author=field(s,'작성자',form.mode,[['assist','AI 도우미 · 글과 근거만'],...(c.player?[['partner',c.player.name+'에게 부탁 · 친구의 한마디']]:[])])
     author.onchange=()=>{form.mode=author.value}
@@ -373,7 +470,7 @@ export function setup(ctx){
     ask.oninput=()=>{form.instruction=ask.value}
     s.append(el('small','비밀 칸을 제외한 현재 시트와 부탁을 보내요. 기본 연결 최대 2회 호출. 채택하면 현재 입력한 다른 칸도 초안에 저장돼요.'))
     const submit=button(s,pick?'새 제안으로 교체':'제안 받기',()=>{
-      const {secret,...sheet}=read()
+      const sheet=kit.visible(read())
       send('suggest',{field:target.value,mode:author.value,instruction:ask.value,sheet})
     },true)
     target.onchange=()=>{form.field=target.value;submit.disabled=locks.includes(target.value)}
@@ -405,31 +502,41 @@ export function setup(ctx){
       }
       for(const x of list){
         const item=panel(x.title)
+        if(x.unavailable){
+          item.append(el('small','이 판의 룰이나 양식을 열 수 없어요. 저장 자료는 그대로 보존했어요.'))
+          continue
+        }
+        item.append(el('small',x.build.rule.name+' · '+x.build.form.name))
         if(x.rules)item.append(el('p',x.rules.slice(0,160)+(x.rules.length>160?'…':'')))
         item.append(el('p','GM '+x.gm.name+' · '+x.status))
         if(x.next)item.append(el('small','다음 약속 · '+x.next))
-        button(item,'이어가기',()=>{active=x.id;page='홈';render()},true)
+        button(item,'이어가기',()=>{active=x.id;page='준비방';render()},true)
       }
       const s=panel('새 모임',side)
       const title=field(s,'모임 이름'),rules=field(s,'장르와 제작 조건','',null,true)
       title.maxLength=80;rules.maxLength=2000
       const gm=field(s,'진행자 GM',cards[0]?.[0]||'',cards)
       const friend=field(s,'같이 할 친구','',[['','나와 GM만'],...cards])
-      button(s,'모임 열기',()=>send('create',{title:title.value,rules:rules.value,gm:gm.value,player:friend.value}),true)
+      const selected=buildPicker(s,ui)
+      button(s,'모임 열기',()=>send('create',{...selected(),title:title.value,rules:rules.value,gm:gm.value,player:friend.value}),true)
       return
     }
+    const kit=sheetKit(c.build||buildSheet())
+    const showSheet=(node,sheet)=>sheetValues(node,kit,sheet,ui)
     button(intro,'← 내 모임',()=>{active='';render()})
     const heading=el('div')
     heading.append(el('h2',c.title),el('small','GM '+c.gm.name+'  /  '+[c.me.name,c.player?.name].filter(Boolean).join(' · ')))
     intro.append(heading)
     const nav=el('nav')
-    for(const name of ['홈','내 시트','검수',...(c.player?['친구 PC']:[]),'추억','지침']){
+    for(const name of ['준비방','홈','내 시트','검수',...(c.player?['친구 PC']:[]),'추억','지침']){
       button(nav,name,()=>{page=name;render()},page===name)
     }
     intro.append(nav)
     if(page==='지침')guidePage(c,panel,side)
     if(page==='홈'){
       const s=panel('준비 현황')
+      s.append(el('h4',kit.rule.name+' · '+kit.form.name),el('small',kit.summary))
+      if(kit.rule.credit)s.append(el('small',kit.rule.credit))
       s.append(el('p',c.rules||'자유 설정'),el('p',c.me.name+' · '+(c.draft.name||'PC 미정')+' / '+c.status))
       if(c.player)s.append(el('p',c.player.name+' · '+(c.friend?.name||'PC 미정')))
       if(c.approved&&c.status!=='승인'){
@@ -437,6 +544,7 @@ export function setup(ctx){
       }
       button(s,['제출','보완 요청'].includes(c.status)?'검수 확인':'내 시트 열기',()=>{page=['제출','보완 요청'].includes(c.status)?'검수':'내 시트';render()},true)
       if(c.player)button(s,'친구 PC 보기',()=>{page='친구 PC';render()})
+      button(s,'준비방 열기',()=>{page='준비방';render()})
       const recent=panel('최근 기록')
       for(const e of c.log.slice(-3).reverse())recent.append(el('p',e.text,'tt-entry'))
       const m=panel('다음 약속',side)
@@ -453,37 +561,36 @@ export function setup(ctx){
       mode.onchange=()=>send('mode',{mode:mode.value})
       b.append(el('small','관련 요약은 GM 단독 채팅에 최근 검수 대화도 전달해요.'))
     }
-    if(page==='내 시트'){
-      const s=panel('시트 v'+c.version+' · '+c.status)
+    if(page==='내 시트'||page==='준비방'){
+      const desk=page==='준비방'
       const draft=drafts.get(key())
+      const source=draft?.values||c.draft
+      const s=panel(desk?'내 시트 · '+(source.name||'PC 미정')+' / '+c.status:'시트 v'+c.version+' · '+c.status,desk?side:main)
+      s.append(el('small',kit.rule.name+' · '+kit.form.name+'  /  * 필수'))
       if(draft&&draft.rev!==c.rev)s.append(el('p','저장본이 바뀌었어요. 아래는 보관된 내 편집본입니다. 저장 전에 비교해 주세요.'))
       if(draft){
-        const d=el('details');d.append(el('summary','현재 저장본 보기'));showSheet(d,c.draft);s.append(d)
-        button(s,'저장본으로 되돌리기',()=>{drafts.delete(key());render()})
+        const d=el('details');d.append(el('summary','저장 전 편집 중 · 저장본 보기'));showSheet(d,c.draft);s.append(d)
+        button(d,'저장본으로 되돌리기',()=>{drafts.delete(key());render()})
       }
-      const source=draft?.values||c.draft
-      const choices=list.filter(x=>x.approved&&x.id!==c.id)
+      if(desk){
+        if(!desks.has(key()))desks.set(key(),{forms:{}})
+        const state=desks.get(key())
+        const locks=el('details')
+        locks.append(el('summary','AI 편집 잠금 · '+(c.locks?.length||0)+'칸'))
+        locks.open=!!state.locks
+        locks.ontoggle=()=>{state.locks=locks.open}
+        lockButtons(locks,c,kit)
+        s.append(locks)
+      }
+      const choices=list.filter(x=>x.approved&&x.id!==c.id&&x.build.form.id===kit.form.id&&x.build.rule.id===kit.rule.id)
       if(choices.length){
         const copy=field(s,'다른 모임의 승인 시트 복사','',[['','선택하세요'],...choices.map(x=>[x.id,x.title+' · '+x.approved.name])])
         copy.onchange=()=>{
           const x=choices.find(v=>v.id===copy.value)
-          if(x){drafts.set(key(),{rev:c.rev,values:{...x.approved,secret:''}});render()}
+          if(x){drafts.set(key(),{rev:c.rev,values:kit.read(kit.visible(x.approved))});render()}
         }
       }
-      const inputs={},stats=el('div',null,'stats'),total=el('small'),grid=el('div',null,'tt-fields')
-      s.append(grid)
-      const read=()=>Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]))
-      const count=()=>{total.textContent='각 1~5 · 합계 '+['observe','talk','act'].reduce((n,k)=>n+Number(inputs[k].value),0)+' / 9'}
-      for(const [k,name] of Object.entries(labels)){
-        const stat=['observe','talk','act'].includes(k)
-        const long=['intro','secret'].includes(k)
-        const n=field(stat?stats:grid,name,source[k],stat?['','1','2','3','4','5'].map(v=>[v,v||'–']):null,long)
-        if(long)n.parentElement.className='tt-long'
-        n.maxLength=600
-        n.oninput=()=>{drafts.set(key(),{rev:c.rev,values:read()});count()}
-        inputs[k]=n
-      }
-      s.append(stats,total);count()
+      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),ui)
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
@@ -491,9 +598,14 @@ export function setup(ctx){
       for(const h of [...c.history].reverse()){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }
-      cowrite(c,panel,side,read)
-      const guide=panel('제작 조건',side)
-      guide.append(el('p',c.rules||'자유 설정'),el('small','이름, 직업, 공개 소개는 필수예요. 관찰·교섭·행동에 총 9점을 배분하세요.'))
+      if(desk){
+        roomDesk(c,kit,desks.get(key()),cols,main,side,read,ui)
+      }else{
+        const guide=panel('제작 조건',side)
+        guide.append(el('p',c.rules||'자유 설정'),el('small',kit.summary))
+        button(guide,'준비방에서 의논하기',()=>{page='준비방';render()},true)
+        if(Object.keys(kit.writable).length)cowrite(c,panel,side,read,kit)
+      }
     }
     if(page==='검수'||page==='내 시트'){
       const s=panel(c.gm.name+'와의 검수 · '+c.status,page==='검수'?main:side)
@@ -522,7 +634,7 @@ export function setup(ctx){
       const s=panel(c.player.name+'의 캐릭터')
       const mine=panel('나의 공개 시트',side)
       if(c.approved){
-        const {secret,...shared}=c.approved
+        const shared=kit.visible(c.approved)
         showSheet(mine,shared)
       }else mine.append(el('p','아직 승인된 시트가 없어요.'))
       if(c.friend){s.append(el('p','“'+c.reason+'”'));showSheet(s,c.friend)}
@@ -534,6 +646,12 @@ export function setup(ctx){
     if(page==='추억'){
       const s=panel('함께 모인 날 '+c.meetings.filter(m=>m.held).length+'회')
       for(const e of [...c.log].reverse())s.append(el('small',new Date(e.at).toLocaleString('ko-KR')+(e.private?' · GM과 나':e.kind==='contribution'?' · 시트 작성':'')),el('p',e.text,'tt-entry'))
+      if(c.preparation){
+        const prep=c.preparation
+        const memory=panel(prep.session+'회차 준비 기억',side)
+        memory.append(el('small','제출한 시트 v'+prep.version+' · '+prep.status),el('p',prep.summary))
+        if(prep.version!==c.version)memory.append(el('small','지금 쓰는 초안은 제출한 뒤에 반영돼요.'))
+      }
       const history=panel('모임 일정',side)
       history.append(el('p',c.next?'다음 약속 · '+c.next:'다음 약속이 없어요.'))
       for(const m of [...c.meetings].reverse())history.append(el('p',m.when+(m.held?' · 참석':' · 취소'),'tt-entry'))

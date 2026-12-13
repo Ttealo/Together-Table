@@ -105,6 +105,9 @@ test('서랍 UI에서 생성 → 시트 제출 → GM 승인 → 친구 작성 �
     await tick()
     root.querySelector('input').value='<img>'
     root.querySelectorAll('select')[1].value='friend'
+    const rules=root.querySelector('[data-rule="book"]')
+    rules.value='simple@1'
+    rules.dispatchEvent(new dom.window.Event('change'))
     await click('모임 열기')
     assert.equal(root.querySelector('img'),null)
     await click('내 시트')
@@ -256,6 +259,77 @@ test('모델 형식 오류 두 번 후에도 제출판 보존, 같은 판을 다
   assert.equal(prompts.length,2)
   assert.deepEqual((await send({type:'open'})).list[0],submitted)
   assert.equal((await send(review)).list[0].status,'승인')
+})
+
+test('던전월드 준비방에서 이야기 시트 작성, 대화 반영, 직접 수정 후 제출 기억까지 이어진다',async()=>{
+  const {send,answers,prompts}=host()
+  const dom=new JSDOM('<body></body>')
+  const {window}=dom
+  globalThis.document=window.document
+  const root=document.body
+  let receive
+  const stop=setup({ui:{registerDrawerTab:()=>({root})},events:{on:()=>{}},getActiveChat:()=>({chatId:'room'}),
+    onBackendMessage:f=>{receive=f},sendToBackend:p=>send(p).then(receive)})
+  const tick=()=>new Promise(r=>setImmediate(r))
+  const get=selector=>root.querySelector(selector)
+  const click=async label=>{
+    const b=[...root.querySelectorAll('button')].find(v=>v.textContent===label)
+    assert.ok(b&&!b.disabled,label)
+    b.click();await tick()
+    assert.doesNotMatch(get('[role=status]').textContent,/실패|없어요|주세요/)
+  }
+  const fill=(n,v)=>{n.value=v;n.dispatchEvent(new window.Event('input'));n.dispatchEvent(new window.Event('change'))}
+  const put=(key,v)=>fill(get('[data-sheet="'+key+'"]'),v)
+  try{
+    await tick()
+    fill(get('input'),'작은 나루')
+    fill(root.querySelectorAll('select')[1],'friend')
+    assert.equal(get('[data-rule=book]').value,'dw.kr@1')
+    fill(get('[data-rule=form]'),'dw.story@1')
+    get('[value="dw.extra-hp@1"]').click()
+    await click('모임 열기')
+    assert.equal(root.querySelectorAll('.stats').length,1)
+    assert.equal(root.querySelectorAll('.stats select').length,6)
+    assert.equal(root.querySelectorAll('.tt-rooms button').length,4)
+    const pc={name:'리안',job:'음유시인',race:'엘프',str:8,dex:13,con:12,int:9,wis:15,cha:16,
+      intro:'떠돌이 가수',hometown:'찻집',secret:'미발표비밀'}
+    for(const [key,v] of Object.entries(pc))put(key,v)
+    assert.equal(get('.tt-results strong').textContent,'20')
+    fill(get('.tt-text'),'서리랑 같이 살았을까?')
+    await click('AI 도우미')
+    assert.equal(get('.tt-text').value,'')
+    await click('전체방')
+    assert.equal(get('.tt-text').value,'서리랑 같이 살았을까?')
+    fill(get('.tt-recipient select'),'friend')
+    answers.push({text:'겨울만 같이 지내자'})
+    await click('보내기')
+    assert.match(get('.tt-feed').textContent,/겨울만/)
+    answers.push({summary:'겨울을 함께 보냈다',changes:[{field:'relation',value:'서리와 겨우살이',reason:'계절을 좁혔다'}]})
+    await click('지금까지 대화 반영')
+    assert.match(get('.tt-reflection').textContent,/인연/)
+    assert.doesNotMatch(JSON.stringify(prompts),/미발표비밀/)
+    await click('선택 반영 후 초안 저장')
+    assert.equal(get('[data-sheet=relation]').value,'서리와 겨우살이')
+    put('relation','서리와 보낸 두 번째 겨울')
+    await click('제출하기')
+    await click('새로고침')
+    await click('이어가기')
+    assert.equal(get('[data-sheet=secret]').value,'미발표비밀')
+    await click('추억')
+    assert.match(root.textContent,/1회차 준비 기억/)
+    assert.match(root.textContent,/두 번째 겨울/)
+    assert.doesNotMatch(root.textContent,/미발표비밀|겨우살이/)
+  }finally{stop();window.close();delete globalThis.document}
+})
+
+test('같은 채팅에서도 다른 페르소나의 모임과 대화는 열거나 고칠 수 없다',async()=>{
+  const {send,chat}=host()
+  const [c]=(await send(create)).list
+  chat.metadata.active_persona_id='someone'
+  assert.deepEqual((await send({type:'open'})).list,[])
+  assert.equal((await send({id:c.id,rev:c.rev,type:'save',sheet:pc})).ok,false)
+  delete chat.metadata.active_persona_id
+  assert.equal((await send({type:'open'})).list[0].draft.name,'')
 })
 
 test('채팅 전환 및 다른 인물이 포함된 채팅에 기억을 주입하지 않음',async()=>{

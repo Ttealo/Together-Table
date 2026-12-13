@@ -1,9 +1,9 @@
 {
   "name": "투게더 테이블",
   "identifier": "together_table",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "Ttealo",
-  "description": "친구들과 TRPG 모임을 만들고 캐릭터 시트를 준비해요.",
+  "description": "던전월드와 간편 룰로 모임을 열고 준비방에서 캐릭터 시트를 함께 만들어요.",
   "github": "https://github.com/Ttealo/Together-Table",
   "permissions": [
     "chats",
