@@ -1,0 +1,147 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {start} from '../dist/backend.js'
+import {setup} from '../dist/frontend.js'
+const {JSDOM}=createRequire(import.meta.url)('jsdom')
+
+const pc={name:'하늘',job:'기자',intro:'특종을 찾는다',secret:'숨은단서',observe:'4',talk:'3',act:'2'}
+const create={type:'create',title:'비 오는 날',gm:'gm',player:'friend'}
+function host(){
+  const files=new Map(),answers=[],prompts=[]
+  const chat={character_id:'gm',metadata:{}}
+  const cards=[{id:'gm',name:'진행자'},{id:'friend',name:'친구'}]
+  let listener,inject,index=0
+  const replies=new Map()
+  const api={
+    userStorage:{
+      exists:(p,u)=>files.has(u+p),
+      getJson:(p,o)=>structuredClone(files.get(o.userId+p)),
+      setJson:(p,v,o)=>files.set(o.userId+p,structuredClone(v))
+    },
+    chats:{get:()=>chat},personas:{getActive:()=>({id:'me',name:'나'})},
+    characters:{get:id=>cards.find(x=>x.id===id),list:({offset})=>({data:cards.slice(offset,offset+1),total:2})},
+    generate:{quiet:({messages})=>{prompts.push(JSON.stringify(messages));return JSON.stringify(answers.shift())}},
+    onFrontendMessage:cb=>{listener=cb},registerInterceptor:cb=>{inject=cb},
+    sendToFrontend:msg=>replies.get(msg.requestId)(msg)
+  }
+  start(api)
+  const send=(p,user='u')=>new Promise(resolve=>{
+    const req={requestId:'req'+(++index),chatId:'room',...p}
+    replies.set(req.requestId,resolve)
+    listener(req,user,'session')
+  })
+  const context=(extra={})=>inject([],{chatId:'room',userId:'u',generationType:'normal',...extra})
+  return {send,context,chat,answers,prompts}
+}
+test('사용자와 채팅 격리, 중복 방지, 동시 편집 충돌',async()=>{
+  const {send}=host()
+  const p={...create,requestId:'same'}
+  await send(p)
+  assert.equal((await send(p)).list.length,1)
+  assert.equal((await send({type:'open'},'v')).list.length,0)
+  assert.equal((await send({type:'open',chatId:'other'})).list.length,0)
+  const edits=await Promise.all(['첫째','둘째'].map(next=>send({type:'plan',id:'same',rev:1,next})))
+  assert.deepEqual(edits.map(e=>e.ok),[true,false])
+})
+test('승인, 반론, 비밀 차단, 판본과 기억 범위',async()=>{
+  const {send,context,answers,chat,prompts}=host()
+  let c=(await send(create)).list[0]
+  async function change(type,extra={}){
+    const r=await send({id:c.id,rev:c.rev,type,...extra})
+    assert.ok(r.ok,r.error)
+    c=r.list[0]
+  }
+  assert.equal((await send({id:c.id,rev:c.rev,type:'submit',sheet:{...pc,act:'5'}})).ok,false)
+  await change('submit',{sheet:pc})
+  answers.push({approve:false,comment:'숨은단서 근거는?'},{approve:true,comment:'설명 확인'})
+  await change('review')
+  await change('reply',{text:'전직 기자예요'})
+  await change('review')
+  assert.equal(c.status,'승인')
+  assert.match(prompts[1],/전직 기자/)
+  answers.push({}, {...pc,secret:'',name:'별',reason:'탐정이 좋아'})
+  await change('friend')
+  assert.equal(prompts.length,4)
+  assert.doesNotMatch(prompts[2],/숨은단서|전직 기자/)
+  await change('mode',{mode:'detail'})
+  assert.match(JSON.stringify(await context()),/전직 기자/)
+  chat.metadata.character_ids=['gm','friend']
+  assert.doesNotMatch(JSON.stringify(await context()),/숨은단서|전직 기자/)
+  assert.match(JSON.stringify(await context()),/탐정이 좋아/)
+  await change('save',{sheet:{...pc,name:'신규'}})
+  assert.equal(c.history[0].sheet.name,'하늘')
+  assert.equal(c.approved.name,'하늘')
+  assert.deepEqual(await context({generationType:'quiet'}),[])
+  chat.metadata.active_persona_id='other'
+  assert.deepEqual(await context(),[])
+  delete chat.metadata.active_persona_id
+  await change('mode',{mode:'off'})
+  assert.deepEqual(await context(),[])
+})
+test('약속 취소와 실제 참석을 구분하고 재조회',async()=>{
+  const {send}=host()
+  let c=(await send(create)).list[0]
+  for(const type of ['held','cancel','held']){
+    for(const t of ['plan',type])c=(await send({id:c.id,rev:c.rev,type:t,next:'토요일'})).list[0]
+  }
+  assert.equal((await send({type:'open'})).list[0].meetings.filter(x=>x.held).length,2)
+})
+test('서랍 UI에서 생성 → 시트 제출 → GM 승인 → 친구 작성 → 재진입',async()=>{
+  const {send,answers}=host()
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  const root=document.body
+  let receive
+  const stop=setup({ui:{registerDrawerTab:()=>({root})},events:{on:()=>{}},getActiveChat:()=>({chatId:'room'}),
+    onBackendMessage:f=>{receive=f},sendToBackend:p=>send(p).then(receive)})
+  const tick=()=>new Promise(r=>setImmediate(r))
+  const click=async text=>{
+    const button=[...root.querySelectorAll('button')].find(n=>n.textContent===text)
+    assert.ok(button,text);button.click();await tick()
+    assert.equal(root.querySelector('[role=status]').textContent,'')
+  }
+  try{
+    await tick()
+    root.querySelector('input').value='<img>'
+    root.querySelectorAll('select')[1].value='friend'
+    await click('모임 열기')
+    assert.equal(root.querySelector('img'),null)
+    await click('내 시트')
+    const values=['하늘','기자','소개','','','비밀','4','3','2']
+    for(const n of root.querySelectorAll('section input,section textarea,section select')){
+      n.value=values.shift();n.dispatchEvent(new dom.window.Event('input'))
+    }
+    await click('제출하기')
+    await click('검수로 이동')
+    answers.push({approve:true,comment:'좋아요'},{...pc,name:'별',reason:'해보고 싶어'})
+    await click('GM 검수 요청')
+    assert.match(root.textContent,/좋아요/)
+    await click('친구 PC')
+    await click('친구에게 작성 맡기기')
+    assert.match(root.textContent,/해보고 싶어/)
+    await click('새로고침');await click('이어가기')
+    assert.match(root.textContent,/하늘 \/ 승인/)
+  }finally{stop();dom.window.close();delete globalThis.document}
+})
+
+test('모델 형식 오류 두 번 후에도 제출판 보존, 같은 판을 다시 검수',async()=>{
+  const {send,answers,prompts}=host()
+  const [c]=(await send(create)).list
+  const [submitted]=(await send({type:'submit',id:c.id,rev:c.rev,sheet:pc})).list
+  const review={type:'review',id:c.id,rev:submitted.rev}
+  answers.push({}, {approve:'yes'}, {approve:true,comment:'승인'})
+  assert.equal((await send(review)).ok,false)
+  assert.equal(prompts.length,2)
+  assert.deepEqual((await send({type:'open'})).list[0],submitted)
+  assert.equal((await send(review)).list[0].status,'승인')
+})
+
+test('채팅 전환 및 다른 인물이 포함된 채팅에 기억을 주입하지 않음',async()=>{
+  const {send,context,chat}=host()
+  await send(create)
+  assert.equal((await context()).length,1)
+  assert.deepEqual(await context({chatId:'other'}),[])
+  chat.metadata.character_ids=['gm','stranger']
+  assert.deepEqual(await context(),[])
+})
