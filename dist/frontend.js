@@ -798,6 +798,21 @@ export function startingKit(data){
     const order=[...job.groups,...(own(spells,s.job)?.groups||[]),...gear[s.job].groups]
     return resolvePicks(s,order,groupsFor,fill)
   }
+  // A group the GM decides (a paladin's vows) can't be settled without the
+  // GM. Drop it with the choice that opened it, then re-resolve dependents.
+  function withoutGm(s){
+    const picks={...s.picks}
+    let dropped=false
+    for(const g of groupsFor(s))if(g.manual){
+      dropped=true
+      delete picks[g.key]
+      if(g.when?.key)delete picks[g.when.key]
+    }
+    if(!dropped)return s
+    const next={...s,picks:reconcile({...s,picks})}
+    if(!Object.keys(next.picks).length)delete next.picks
+    return next
+  }
   function readSelection(sheet,raw){
     const picks=readPicks(raw)
     if(Object.keys(picks).length)checkDraftPicks(groupsFor({...sheet,picks}),picks)
@@ -844,7 +859,7 @@ export function startingKit(data){
       {label:'소지금',value:coins+'닢',formula:'시작 장비 기준'}]
   }
   const review='starting에 직업별 자동 지급과 선택 결과가 있다. 수치와 개수는 이미 확인했다. 선택 사항, 공개하지 않은 가치관, 공개 소개와 무관한 빈칸은 보완 사유가 아니다. 선언한 설정과의 모순, 합의가 필요한 임무와 맹세, 하중 초과를 함께 살핀다.'
-  return {data,view,readSelection,prune:s=>reconcile(s),recommend:s=>reconcile(s,true),lines,guidance,extraStats,review}
+  return {data,view,readSelection,withoutGm,prune:s=>reconcile(s),recommend:s=>reconcile(s,true),lines,guidance,extraStats,review}
 }
 
 // rules.js
@@ -1399,7 +1414,8 @@ export async function roomAction(c,p,model,tools){
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
     const state=snapshot(c,tools,sheet)
-    const scope=reflectionScope(c,tools,sheet,option.speakers.includes('gm'))
+    // GM-decided groups open only when the GM actually spoke in this batch.
+    const scope=reflectionScope(c,tools,sheet,r.messages.slice(from,to).some(m=>m.role==='gm'))
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
@@ -2360,13 +2376,15 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     info.className=issue?'tt-warning':'tt-success'
     jump.hidden=!issue
   }
-  // Opens the first field that blocks submission: base fields in order,
-  // then the first starting choice with a problem, inside its chapter.
+  // Opens the field behind the first warning, checked in the same order as
+  // kit.issue: required, option, another PC's pick, scores, starting choices.
   function firstProblem(){
-    const sheet=read()
-    const field=fields.map(f=>f.key).find(k=>kit.rule.required?.includes(k)&&!sheet[k])||
-      fields.map(f=>f.key).find(k=>{const o=values(k,sheet);return o&&sheet[k]&&!o.includes(sheet[k])})||
-      (kit.issue(sheet,[other])===scores.issue(sheet)&&scores.issue(sheet)?scores.keys.find(k=>!sheet[k]||scores.keys.some(x=>x!==k&&sheet[x]===sheet[k])):null)
+    const sheet=read(),keys=fields.map(f=>f.key)
+    const field=keys.find(k=>kit.rule.required?.includes(k)&&!sheet[k])||
+      keys.find(k=>{const o=values(k,sheet);return o&&sheet[k]&&!o.includes(sheet[k])})||
+      kit.rule.unique.find(k=>sheet[k]&&other?.[k]===sheet[k])||
+      (scores.issue(sheet)?scores.keys.find(k=>!sheet[k])||
+        scores.keys.find(k=>scores.keys.some(x=>x!==k&&sheet[x]===sheet[k]))||scores.keys[0]:null)
     let node=field&&inputs[field]
     if(!node&&kit.start){
       const v=kit.start.view(sheet)
@@ -3176,7 +3194,7 @@ export function setup(ctx){
   // Per table: which sheet chapters are open and where the page was, kept
   // while the rulebook is open so coming back lands in the same place.
   const sheetViews=new Map()
-  const sheetView=k=>{if(!sheetViews.has(k))sheetViews.set(k,{opened:new Map(),scroll:0});return sheetViews.get(k)}
+  const sheetView=k=>{if(!sheetViews.has(k))sheetViews.set(k,{opened:new Map(),scroll:[]});return sheetViews.get(k)}
   let guideQuery=''
   // The scrolling box differs by host: the floating window scrolls .tt-body,
   // a drawer or page scrolls an ancestor.
@@ -3187,6 +3205,11 @@ export function setup(ctx){
     }
     return document.scrollingElement||document.documentElement
   }
+  // A wide window scrolls each column on its own, a narrow one the outer box.
+  // Keep both so the sheet returns where it was at any width.
+  const scrollBoxes=()=>[scroller(),...body.querySelectorAll('.tt-columns>div')]
+  const saveScroll=()=>scrollBoxes().map(n=>n.scrollTop)
+  const restoreScroll=list=>scrollBoxes().forEach((n,i)=>{n.scrollTop=list[i]||0})
   // Destructive actions take two presses: the first arms the button and
   // explains what will be lost, the second sends.
   function confirm(parent,title,warning,action){
@@ -3483,7 +3506,7 @@ export function setup(ctx){
     const nav=el('nav')
     const hasGuide=!!kit.start
     const openGuide=(query='')=>{
-      if(page==='내 시트')sheetView(key()).scroll=scroller().scrollTop
+      if(page==='내 시트')sheetView(key()).scroll=saveScroll()
       guideQuery=typeof query==='string'?query:'';page='룰북';render()
     }
     const pages=['준비방','내 시트',...(hasGuide?['룰북']:[]),...(c.player?['친구 PC']:[]),'모임 기록','응답 설정']
@@ -3497,7 +3520,7 @@ export function setup(ctx){
       guideQuery=''
       ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{
         page='내 시트';render()
-        scroller().scrollTop=sheetView(key()).scroll
+        restoreScroll(sheetView(key()).scroll)
       },{query})
     }
     if(page==='응답 설정')guidePage(c,panel,side)

@@ -306,7 +306,9 @@ export function start(api){
         const context={other:visible(c.approved),unavailable}
         if(kit.start&&context.other)context.otherStarting=kit.start.lines(context.other)
         const r=await model('friend',c.player,context,data=>{
-          const pc=read(visible(data))
+          let pc=read(visible(data))
+          // Starting before the GM agrees to a quest is the friend's normal path.
+          if(kit.start)pc=read(kit.start.withoutGm(pc))
           validate(pc,occupied)
           check(clean(data.reason),'선택 이유 누락')
           return {pc,reason:clean(data.reason)}

@@ -379,7 +379,8 @@ export async function roomAction(c,p,model,tools){
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
     const state=snapshot(c,tools,sheet)
-    const scope=reflectionScope(c,tools,sheet,option.speakers.includes('gm'))
+    // GM-decided groups open only when the GM actually spoke in this batch.
+    const scope=reflectionScope(c,tools,sheet,r.messages.slice(from,to).some(m=>m.role==='gm'))
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),

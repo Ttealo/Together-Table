@@ -173,13 +173,15 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     info.className=issue?'tt-warning':'tt-success'
     jump.hidden=!issue
   }
-  // Opens the first field that blocks submission: base fields in order,
-  // then the first starting choice with a problem, inside its chapter.
+  // Opens the field behind the first warning, checked in the same order as
+  // kit.issue: required, option, another PC's pick, scores, starting choices.
   function firstProblem(){
-    const sheet=read()
-    const field=fields.map(f=>f.key).find(k=>kit.rule.required?.includes(k)&&!sheet[k])||
-      fields.map(f=>f.key).find(k=>{const o=values(k,sheet);return o&&sheet[k]&&!o.includes(sheet[k])})||
-      (kit.issue(sheet,[other])===scores.issue(sheet)&&scores.issue(sheet)?scores.keys.find(k=>!sheet[k]||scores.keys.some(x=>x!==k&&sheet[x]===sheet[k])):null)
+    const sheet=read(),keys=fields.map(f=>f.key)
+    const field=keys.find(k=>kit.rule.required?.includes(k)&&!sheet[k])||
+      keys.find(k=>{const o=values(k,sheet);return o&&sheet[k]&&!o.includes(sheet[k])})||
+      kit.rule.unique.find(k=>sheet[k]&&other?.[k]===sheet[k])||
+      (scores.issue(sheet)?scores.keys.find(k=>!sheet[k])||
+        scores.keys.find(k=>scores.keys.some(x=>x!==k&&sheet[x]===sheet[k]))||scores.keys[0]:null)
     let node=field&&inputs[field]
     if(!node&&kit.start){
       const v=kit.start.view(sheet)

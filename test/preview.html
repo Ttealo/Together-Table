@@ -35,6 +35,13 @@ const api={
 }
 start(api)
 const root=document.getElementById('app')
-setup({ui:{registerDrawerTab:()=>({root})},events:{on:()=>()=>{}},getActiveChat:()=>({chatId:'room'}),
+// ?window 로 열면 넓은 화면의 떠 있는 창(열마다 따로 스크롤)을 흉내 낸다.
+const float=new URLSearchParams(location.search).has('window')?{createFloatWidget:()=>{
+  const box=document.createElement('div')
+  box.style.cssText='position:fixed;inset:24px;display:none'
+  document.body.append(box)
+  return {root:box,isVisible:()=>box.style.display!=='none',setVisible:v=>{box.style.display=v?'block':'none'},destroy:()=>box.remove()}
+}}:{}
+setup({ui:{registerDrawerTab:()=>({root}),...float},events:{on:()=>()=>{}},getActiveChat:()=>({chatId:'room'}),
   onBackendMessage:f=>{front=f;return()=>{}},sendToBackend:p=>receive(p,'owner','tab')})
 </script></body></html>

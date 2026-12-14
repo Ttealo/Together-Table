@@ -231,3 +231,31 @@ test('직업 변경 뒤 남은 선택, 중복 장비, 배열이 아닌 입력을
   assert.deepEqual(await f.ok('open'),draft)
   assert.equal(f.prompts.length,0)
 })
+
+test('GM과 합의하지 않은 성기사 임무와 맹세는 친구 PC에 저장하지 않고 GM이 말하지 않은 단체방 구간에서도 반영하지 않는다',async()=>{
+  const f=await table()
+  const quest={quest:['active'],questPurpose:['defend'],questTarget:['수도원'],blessings:['lies'],vows:['truth']}
+  const friend=character(f.kit,'성기사')
+  Object.assign(friend.picks,quest)
+  f.answers.push({...friend,reason:'수도원을 지키고 싶어.'})
+  const done=await f.ok('friend')
+  assert.equal(f.prompts.length,1)
+  for(const key of Object.keys(quest))assert.ok(!Object.hasOwn(done.friend.picks,key),key+' 남음')
+  assert.equal(f.kit.start.view(done.friend).issue,'')
+
+  const mine=character(f.kit,'성기사')
+  Object.assign(mine.picks,{quest:['active'],questPurpose:['defend'],questTarget:['수도원']})
+  await f.ok('save',{sheet:mine})
+  const vow={summary:'맹세 이야기',changes:[{target:'pick.vows',value:['truth'],reason:'진실을 맹세'}]}
+  f.answers.push({text:'진실의 맹세가 어울려.'})
+  await f.ok('talk',{room:'group',speaker:'friend',text:'맹세는 뭐가 좋을까?'})
+  f.answers.push(vow,vow)
+  assert.equal((await f.send('reflect',{room:'group',sheet:mine})).ok,false)
+  assert.equal(JSON.parse(f.prompts.at(-1).findLast(m=>m.content.includes('"editable"')).content).editable.picks.vows,undefined)
+  f.answers.push({text:'그대의 맹세는 진실이다.'})
+  await f.ok('talk',{room:'group',speaker:'gm',text:'GM이 정해 주세요.'})
+  f.answers.push(vow)
+  const proposed=await f.ok('reflect',{room:'group',sheet:mine})
+  assert.equal(f.latest().editable.picks.vows.decidedBy,'gm')
+  assert.deepEqual(proposed.rooms.group.proposal.changes.map(x=>x.target),['pick.vows'])
+})

@@ -117,3 +117,23 @@ test('반영 지침과 친구 작성 자료는 공개 칸만 쓰고 GM 비밀은
   assert.ok(root.textContent.includes(pc.focus))
   assert.doesNotMatch(root.textContent,/비밀_105/)
 })
+
+test('문제 칸으로 이동은 직업 중복이면 직업 칸으로, 능력치 합계 오류면 능력치 칸으로 간다',t=>{
+  const {root,find,ui}=fixture(t)
+  const jump=()=>{
+    [...root.querySelectorAll('button')].find(b=>b.textContent==='문제 칸으로 이동').click()
+    return root.ownerDocument.activeElement.dataset.sheet
+  }
+  const kit=sheetKit(buildSheet(dw))
+  const other=complete(kit,{...pc,name:'친구'})
+  sheetEditor(root,kit,complete(kit,pc),other,()=>{},ui)
+  assert.match(kit.issue(complete(kit,pc),[other]),/직업 중복/)
+  assert.equal(jump(),'job')
+
+  root.replaceChildren()
+  const simple=sheetKit(buildSheet())
+  const sheet=simple.read({name:'하늘',job:'기자',intro:'항구를 취재한다',motive:'동생을 찾는다',relation:'옛 동료',observe:'5',talk:'4',act:'3'})
+  sheetEditor(root,simple,sheet,null,()=>{},ui)
+  assert.match(simple.issue(sheet),/9/)
+  assert.ok(simple.scores.keys.includes(jump()))
+})

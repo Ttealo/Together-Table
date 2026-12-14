@@ -51,6 +51,21 @@ export function startingKit(data){
     const order=[...job.groups,...(own(spells,s.job)?.groups||[]),...gear[s.job].groups]
     return resolvePicks(s,order,groupsFor,fill)
   }
+  // A group the GM decides (a paladin's vows) can't be settled without the
+  // GM. Drop it with the choice that opened it, then re-resolve dependents.
+  function withoutGm(s){
+    const picks={...s.picks}
+    let dropped=false
+    for(const g of groupsFor(s))if(g.manual){
+      dropped=true
+      delete picks[g.key]
+      if(g.when?.key)delete picks[g.when.key]
+    }
+    if(!dropped)return s
+    const next={...s,picks:reconcile({...s,picks})}
+    if(!Object.keys(next.picks).length)delete next.picks
+    return next
+  }
   function readSelection(sheet,raw){
     const picks=readPicks(raw)
     if(Object.keys(picks).length)checkDraftPicks(groupsFor({...sheet,picks}),picks)
@@ -97,5 +112,5 @@ export function startingKit(data){
       {label:'소지금',value:coins+'닢',formula:'시작 장비 기준'}]
   }
   const review='starting에 직업별 자동 지급과 선택 결과가 있다. 수치와 개수는 이미 확인했다. 선택 사항, 공개하지 않은 가치관, 공개 소개와 무관한 빈칸은 보완 사유가 아니다. 선언한 설정과의 모순, 합의가 필요한 임무와 맹세, 하중 초과를 함께 살핀다.'
-  return {data,view,readSelection,prune:s=>reconcile(s),recommend:s=>reconcile(s,true),lines,guidance,extraStats,review}
+  return {data,view,readSelection,withoutGm,prune:s=>reconcile(s),recommend:s=>reconcile(s,true),lines,guidance,extraStats,review}
 }

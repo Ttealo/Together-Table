@@ -53,7 +53,7 @@ Lumiverse에서 캐릭터들과 TRPG를 준비하는 독립 확장입니다. 준
 
 [던전월드 한국어 공개판](https://sites.google.com/view/dwtemporary/) 2013-04-20판은 Sage LaTorra(세이지 라토라)와 Adam Koebel(아담 코벌)의 *Dungeon World*를 김성일(도서출판 초여명)이 번역했습니다. [CC BY 3.0 Unported](https://creativecommons.org/licenses/by/3.0/deed.ko).
 
-[캐릭터 만들기](https://sites.google.com/view/dwtemporary/캐릭터-만들기)와 [직업](https://sites.google.com/view/dwtemporary/직업), [장비](https://sites.google.com/view/dwtemporary/장비)의 제작 규칙과 수치를 요약한 뒤 입력 양식, 도움말과 검사·계산 데이터로 재구성했습니다. 시작 장비 수치는 각 직업의 표를 우선합니다. 수정치는 [Dungeon World SRD](https://www.dwsrd.org/playing/character-creation.html)의 제작 표와 대조했습니다. 시트의 서술 칸과 모임별 변형, 시트 제출·검수 흐름은 투게더 테이블에서 추가했습니다. 드루이드의 ‘처음 변신해 보고 싶은 모습’은 원문에 없는 상상용 질문이라 비워 둬도 됩니다. 성기사의 맹세처럼 GM이 정하는 선택은 GM이 있는 방의 대화에서만 반영 후보가 됩니다.
+[캐릭터 만들기](https://sites.google.com/view/dwtemporary/캐릭터-만들기)와 [직업](https://sites.google.com/view/dwtemporary/직업), [장비](https://sites.google.com/view/dwtemporary/장비)의 제작 규칙과 수치를 요약한 뒤 입력 양식, 도움말과 검사·계산 데이터로 재구성했습니다. 시작 장비 수치는 각 직업의 표를 우선합니다. 수정치는 [Dungeon World SRD](https://www.dwsrd.org/playing/character-creation.html)의 제작 표와 대조했습니다. 시트의 서술 칸과 모임별 변형, 시트 제출·검수 흐름은 투게더 테이블에서 추가했습니다. 드루이드의 ‘처음 변신해 보고 싶은 모습’은 원문에 없는 상상용 질문이라 비워 둬도 됩니다. 성기사의 맹세처럼 GM이 정하는 선택은 GM이 그 구간에서 실제로 말한 대화에서만 반영 후보가 됩니다. 친구 PC는 GM과 합의하기 전이라 신성한 임무 없이 시작하며, 모델이 임무와 맹세를 보내도 저장하지 않습니다.
 
 ## 응답 설정과 지침
 
