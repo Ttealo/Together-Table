@@ -1,17 +1,21 @@
 import {listResponseConnections,listResponseModels,responseOptions} from './response.js'
-import {houseOptions} from './packs.js'
+import {houseOptions,retiredForms} from './packs.js'
 // Together Table · Spindle backend
 import { listPresets, readBlocks, presetInfo, configure, lockList, compose } from './creation.js'
-import {buildSheet,sheetKit,normalizeBuild} from './rules.js'
-import {roomAction,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
+import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
+import {trackVersions,findVersion,versionFits} from './versions.js'
+import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
 // Records kept per table. Older entries are dropped when a request saves.
 const keep={log:300,history:10}
 function view(c) {
-  const {friend,preset,...rest}=c
+  const {friend,preset,versions,...rest}=c
   try{
-    return {...rest,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
+    // Preset text never goes to the screen, in history either.
+    const kept=versions&&Object.fromEntries(Object.entries(versions).map(([k,v])=>[k,k!=='guides'?v:
+      {...v,list:v.list.map(x=>({...x,value:{...x.value,preset:presetInfo(x.value.preset)}}))}]))
+    return {...rest,versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
   }catch{
     return {id:c.id,title:c.title,unavailable:true}
   }
@@ -19,10 +23,29 @@ function view(c) {
 // Bring a table saved by an older release to the current shape in memory.
 // It is written back only when a request on that table saves.
 function upgrade(c){
+  // Retired forms: keep the fields the new form lacks, once, beside the
+  // untouched approved copy, history and friend PC.
+  const old=c.build?.formId??c.build?.form?.id
+  const retired=retiredForms[old]
+  if(retired&&!c.legacy){
+    const notes={draft:retiredNotes(c.build,c.draft),approved:retiredNotes(c.build,c.approved)}
+    c.legacy={form:retired,...Object.fromEntries(Object.entries(notes).filter(([,v])=>v))}
+  }
   c.build=normalizeBuild(c.build)
+  // The draft takes the current form's shape; what it drops is in c.legacy.
+  // The approved copy, history and friend PC keep their original fields.
+  if(retired&&c.draft)try{c.draft=sheetKit(c.build).read(c.draft)}catch{}
+  // Tables saved before version history start with what they hold now.
+  if(!c.versions)trackVersions(c,'이전 저장본',c.log?.at(-1)?.at,!!retired)
   for(const key of ['suggestion','settingsVersion','planVersion'])delete c[key]
   for(const [id,r] of Object.entries(c.rooms||{}))c.rooms[id]=normalizeRoom(r)
   return c
+}
+// Where a recorded version came from, in the user's words.
+function versionSource(c,p){
+  if(p.type==='applyReflection')return (roomOptions(c).find(r=>r.id===p.room)?.label||'준비방')+' 대화 반영'
+  return {create:'모임 열기',save:'초안 저장',submit:'제출',editPlan:'직접 저장',settings:'응답 설정 저장',
+    friend:p.again?'친구 다시 작성':'친구 작성',useVersion:'판 선택',chooseBuild:'룰 변경'}[p.type]||'저장'
 }
 function members(chat) {
   const ids=chat.metadata?.character_ids
@@ -205,6 +228,9 @@ export function start(api){
       case 'reflect':
       case 'discardReflection':
       case 'applyReflection':
+      case 'deleteMessage':
+      case 'rewind':
+      case 'pickAnswer':
         await roomAction(c,p,model,{...kit,save})
         break
       case 'presetList': return {presets:await listPresets(api,user)}
@@ -234,8 +260,46 @@ export function start(api){
         check(c.status==='보완 요청'&&clean(p.text),'보완 요청에 대한 의견을 적어 주세요.')
         log(c.me.name+' · 반론 및 설명 — '+clean(p.text),true)
         break
+      case 'removeFriend':
+        check(c.friend,'지울 친구 PC가 없어요.')
+        log(c.player.name+'의 PC 삭제 · '+c.friend.name)
+        delete c.friend;delete c.reason
+        break
+      case 'useVersion': {
+        const kind=p.kind,found=findVersion(c,kind,p.versionId)
+        check(found,'고를 판을 찾지 못했어요.')
+        check(c.versions[kind].active!==found.id,'이미 사용 중인 판이에요.')
+        check(versionFits(c,kind,found),'다른 룰로 쓴 판은 지금 룰에 적용할 수 없어요.')
+        const v=structuredClone(found.value)
+        if(kind==='sheet')save(read(v))
+        if(kind==='plan')c.plan=v
+        if(kind==='guides'){c.guides=v.guides;c.preset=v.preset}
+        if(kind==='friend'){
+          check(c.player,'참가자가 없어요.')
+          const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
+          if(found.legacy){
+            // A PC from a retired form comes back as it was; choices that
+            // form never had stay unwritten. Duplicate jobs are still refused.
+            for(const k of kit.rule.unique)check(!v.pc[k]||!occupied.some(s=>s[k]===v.pc[k]),kit.labels[k]+' 항목이 겹쳐요.')
+            c.friend=v.pc
+          }else{
+            const pc=read(visible(v.pc))
+            validate(pc,occupied)
+            c.friend=pc
+          }
+          c.reason=v.reason
+        }
+        log({sheet:'내 시트',plan:'캠페인',guides:'응답 지침',friend:'친구 PC'}[kind]+' · '+found.id+'번 판 사용')
+        break
+      }
+      case 'deleteTable':
+        check(clean(p.title)===c.title,'삭제할 모임 이름을 정확히 적어 주세요.')
+        db.list=db.list.filter(x=>x!==c)
+        break
       case 'friend': {
-        check(!c.friend,'이미 친구의 시트가 있어요.')
+        const again=p.again===true
+        check(!c.friend||again,'이미 친구의 시트가 있어요.')
+        check(c.friend||!again,'다시 받을 친구 PC가 없어요.')
         check(c.player,'참가자가 없어요.')
         const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
         const unavailable=Object.fromEntries(kit.rule.unique.map(k=>[k,occupied.map(s=>s[k])]))
@@ -249,7 +313,7 @@ export function start(api){
         })
         c.friend=r.pc
         c.reason=r.reason
-        log(c.player.name+'의 PC 공개 · '+r.pc.name)
+        log(c.player.name+'의 PC '+(again?'다시 작성':'공개')+' · '+r.pc.name)
         break
       }
       case 'plan':
@@ -271,6 +335,7 @@ export function start(api){
       default: throw Error('지원하지 않는 요청이에요.')
     }
     if(['submit','review','reply'].includes(p.type))updatePreparation(c,kit)
+    if(p.type!=='deleteTable')trackVersions(c,versionSource(c,p))
     if(c.log.length>keep.log)c.log.splice(0,c.log.length-keep.log)
     if(c.history.length>keep.history)c.history.splice(0,c.history.length-keep.history)
     if(job){

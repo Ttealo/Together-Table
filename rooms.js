@@ -146,7 +146,8 @@ export function targetLabel(kit,target){
   return target
 }
 function findGroup(kit,key){
-  const data=kit.start.data
+  const data=kit.start?.data
+  if(!data)return null
   for(const source of [data.moves,data.spells,data.gear])
     for(const job of Object.values(source||{}))for(const g of job?.groups||[])if(g.key===key)return g
   return null
@@ -327,7 +328,13 @@ export async function roomAction(c,p,model,tools){
     return
   }
   if(p.type==='applyReflection')return roomApply(c,p,r,option,tools)
-  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  const again=p.type==='reflect'&&p.again===true
+  roomCheck(!r.proposal||again,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  if(['deleteMessage','pickAnswer'].includes(p.type)){
+    editMessages(r,p)
+    c.rooms[option.id]=r
+    return
+  }
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
@@ -339,17 +346,28 @@ export async function roomAction(c,p,model,tools){
       '이미 반영한 답변은 다시 받을 수 없어요.')
     const speaker=retry?last.role:p.speaker
     roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
+    // Resending an edited message replaces it and everything after it, but
+    // only once the new answer has arrived: a failed request changes nothing.
+    const from=p.replaceFrom
+    if(from!==undefined){
+      roomCheck(!retry&&Number.isInteger(from)&&from>=r.cursor&&from<r.messages.length&&
+        r.messages[from].role==='me'&&r.messages[from].text===p.replaceText,
+        '고치려던 메시지가 바뀌었거나 이미 반영됐어요. 다시 골라 주세요.')
+    }
     const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
-    const history=retry?r.messages.slice(0,-2):r.messages
-    const latest={...context,speaker,messages:history.slice(-roomBatch),text}
+    const history=retry?r.messages.slice(0,-2):from!==undefined?r.messages.slice(0,from):r.messages
+    const latest={...context,speaker,messages:history.slice(-roomBatch).map(plain),text}
     if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
     const answer=await model('talk',actors[speaker],latest,data=>{
       roomShape(data,['text'])
       return roomText(data.text,'답변')
     })
-    if(retry)last.text=answer
-    else{
+    if(retry){
+      last.alts=[last.text,...(last.alts||[])].slice(0,answerKeep-1)
+      last.text=answer
+    }else{
+      if(from!==undefined)r.messages.splice(from)
       r.messages.push({role:'me',text},{role:speaker,text:answer})
       trimRoom(r)
     }
@@ -362,7 +380,8 @@ export async function roomAction(c,p,model,tools){
     const scope=reflectionScope(c,tools,sheet)
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
-      messages:r.messages.slice(from,to)}
+      ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
+      messages:r.messages.slice(from,to).map(plain)}
     const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
     const base={}
     for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
@@ -370,6 +389,30 @@ export async function roomAction(c,p,model,tools){
   }
   c.rooms??={}
   c.rooms[option.id]=r
+}
+
+export const answerKeep=5
+// What a model sees of a message: who said it and the answer now shown.
+// Answers set aside with 다시 받기 stay in storage only.
+const plain=m=>({role:m.role,text:m.text})
+// Editing a room never touches what was already reflected: those messages
+// only live on as the room's summary. Deleting one keeps the cursor aligned.
+function editMessages(r,p){
+  const i=p.index
+  roomCheck(Number.isInteger(i)&&i>=0&&i<r.messages.length,'메시지를 찾지 못했어요.')
+  if(p.type==='deleteMessage'){
+    r.messages.splice(i,1)
+    if(i<r.cursor)r.cursor--
+    return
+  }
+  // Answers rotate: the shown one goes to the back, so repeated presses cycle.
+  // A reflected answer is part of the room's summary and stays as it is.
+  roomCheck(i>=r.cursor,'이미 반영한 답변은 바꿀 수 없어요.')
+  const m=r.messages[i]
+  roomCheck(i===r.messages.length-1&&m.role!=='me'&&m.alts?.length,'고를 수 있는 이전 답변이 없어요.')
+  const [text,...rest]=m.alts
+  m.alts=[...rest,m.text]
+  m.text=text
 }
 
 async function roomApply(c,p,r,option,tools){
@@ -386,7 +429,9 @@ async function roomApply(c,p,r,option,tools){
     const {state}=view.result
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
-    if(chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))||!same(tools.visible(sheet),tools.visible(c.draft))){
+    // The sheet is saved only when a sheet or pick change was chosen. A
+    // campaign or variant change leaves the draft, status and version alone.
+    if(chosen.some(x=>['sheet','pick'].includes(splitTarget(x.target)[0]))){
       const next={...sheet,...state.sheet}
       if(!state.sheet.picks)delete next.picks
       await tools.save(tools.read(next))

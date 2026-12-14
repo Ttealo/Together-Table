@@ -22,7 +22,27 @@ export const responseCss=`
 .tt-table .tt-plan textarea{min-height:74px}
 .tt-table .tt-pending{color:#ffe1a1;font-weight:600;display:flex;align-items:center;gap:8px;padding:6px 0}
 .tt-table .tt-feed .tt-small-btn{margin:0 0 8px}
-.tt-table .tt-chat:has(.tt-pending) .tt-compose,.tt-table .tt-feed:has(.tt-pending) .tt-small-btn{display:none}
+.tt-table .tt-chat:has(.tt-pending) .tt-compose,.tt-table .tt-feed:has(.tt-pending) .tt-message-tools{display:none}
+.tt-table .tt-message-tools{display:flex;flex-wrap:wrap;gap:4px;opacity:.55}
+.tt-table .tt-message:hover .tt-message-tools,.tt-table .tt-message-tools:focus-within,.tt-table .tt-message:last-child .tt-message-tools{opacity:1}
+.tt-table .tt-message-tools button{margin:0;font-size:12px;padding:2px 8px;background:transparent}
+.tt-table .tt-message-tools small{flex-basis:100%;margin:0}
+.tt-table .tt-mine .tt-message-tools{align-self:flex-end;justify-content:flex-end}
+.tt-table button.tt-danger{border-color:#e39a7c;color:#ffd3c0;background:#4a2b22}
+.tt-table .tt-replacing p{opacity:.45;text-decoration:line-through}
+.tt-table .tt-editing{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin-bottom:6px;border:1px dashed #d6b57d;border-radius:8px}
+.tt-table .tt-editing small{flex:1;min-width:180px;margin:0;color:#ffe1a1}
+.tt-table .tt-editing button{margin:0}
+.tt-table .tt-legacy{margin:8px 0;padding:8px 12px;border:1px solid #6f977b;border-radius:9px}
+.tt-table .tt-versions{margin:10px 0;padding:8px 12px;border:1px solid #50695d;border-radius:9px;background:#1a3028}
+.tt-table .tt-versions>summary{cursor:pointer;color:#f4ce89;font-weight:600}
+.tt-table .tt-version{padding:8px 0;border-top:1px solid #375245}
+.tt-table .tt-version.on strong{color:#ffe2a9}
+.tt-table .tt-version .tt-row small{flex:1;margin:0}
+.tt-table .tt-version button{margin:0;font-size:12px;padding:3px 9px}
+.tt-table .tt-version-diff{font-size:13px;color:#d3e4da;margin:4px 0 0}
+.tt-table .tt-badge{font-size:12px;padding:2px 8px;border-radius:10px;background:#ebd2a0;color:#203328}
+.tt-table .tt-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .tt-table .tt-feed:has(.tt-pending) .tt-empty{display:none}
 .tt-table .tt-review-note{margin-top:4px;color:#f7d693}
 .tt-table .tt-preview{border:1px solid #6f977b;border-radius:9px;padding:10px 12px;margin:10px 0;background:#14291f}

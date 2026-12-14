@@ -70,3 +70,8 @@ export const houseOptions=[
   {id:'dw.shared-job@1',base:'dw.kr@1',label:'같은 직업 허용',apply:rule=>{rule.unique=[]}},
   {id:'dw.extra-hp@1',base:'dw.kr@1',label:'최대 HP에 2 추가',apply:rule=>{rule.derived[0].bonus+=2}}
 ]
+
+// Dungeon World forms retired in 0.7.0. Tables that used them open with the
+// current form; fields only those forms had are kept as read-only notes.
+export const retiredForms={'dw.pc@1':'기본 시트','dw.story@1':'이야기 시트','dw.playbook@1':'직업 시트'}
+export const retiredFields={gear:'장비 메모',hometown:'고향',habit:'말버릇',specialization:'세부 선택',starting:'시작 준비'}

@@ -1,4 +1,4 @@
-import {ruleBooks,sheetForms,houseOptions} from './packs.js'
+import {ruleBooks,sheetForms,houseOptions,retiredForms,retiredFields} from './packs.js'
 import {startingPacks} from './starting.js'
 
 const ruleAssert=(ok,message)=>{if(!ok)throw Error(message)}
@@ -9,8 +9,19 @@ const detached=value=>JSON.parse(JSON.stringify(value))
 // Saves before 0.7.0 kept a full copy; only their ids are read back.
 export function normalizeBuild(stored){
   if(!stored)return {ruleId:'simple@1',formId:'simple.pc@1',options:[]}
-  if(typeof stored.ruleId==='string')return {ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}
-  return {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+  const build=typeof stored.ruleId==='string'?{ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}:
+    {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+  if(build.ruleId==='dw.kr@1'&&retiredForms[build.formId])build.formId='dw.playbook@2'
+  return build
+}
+
+// What a retired form held that the current one has no field for.
+export function retiredNotes(stored,sheet){
+  const formId=typeof stored?.ruleId==='string'?stored.formId:stored?.form?.id
+  if(!retiredForms[formId]||!sheet)return null
+  const notes=Object.entries(retiredFields).filter(([k])=>typeof sheet[k]==='string'&&sheet[k].trim())
+    .map(([k,label])=>[label,sheet[k].trim()])
+  return notes.length?notes:null
 }
 
 export function buildSheet(ruleId='simple@1',options=[]){

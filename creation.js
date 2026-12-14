@@ -37,7 +37,10 @@ export async function readBlocks(api,user,presetId){
 
 export function presetInfo(p){
   if(!p)return null
-  return {id:p.id,name:p.name,blocks:p.blocks.map(({id,name,enabled,size})=>({id,name,enabled,size}))}
+  // A digest tells stored copies apart without sending their text.
+  let h=2166136261
+  for(const ch of JSON.stringify(p.blocks))h=Math.imul(h^ch.codePointAt(0),16777619)>>>0
+  return {id:p.id,name:p.name,digest:h.toString(36),blocks:p.blocks.map(({id,name,enabled,size})=>({id,name,enabled,size}))}
 }
 
 // Settings never invalidate pending proposals: a proposal is checked against

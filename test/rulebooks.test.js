@@ -45,7 +45,12 @@ test('미등록 판본·다른 룰의 변형·중복 변형을 거절하고 옛 
   assert.deepEqual(normalizeBuild({rule:{id:dw,name:'x'},form:{id:'dw.playbook@2'},patches:[{id:hp,path:['x']}],start:{}}),
     {ruleId:dw,formId:'dw.playbook@2',options:[hp]})
   assert.deepEqual(normalizeBuild(undefined),buildSheet())
-  for(const stored of [{ruleId:dw,formId:'dw.pc@1',options:[]},{ruleId:'x@1',formId:'simple.pc@1',options:[]},
+  // 0.7.0에서 은퇴한 던전월드 양식은 현재 양식으로 연다. 모르는 판본은 계속 막는다.
+  for(const formId of ['dw.pc@1','dw.story@1','dw.playbook@1']){
+    assert.equal(normalizeBuild({ruleId:dw,formId,options:[hp]}).formId,'dw.playbook@2')
+    assert.equal(normalizeBuild({rule:{id:dw},form:{id:formId},patches:[]}).formId,'dw.playbook@2')
+  }
+  for(const stored of [{ruleId:dw,formId:'dw.pc@9',options:[]},{ruleId:'x@1',formId:'simple.pc@1',options:[]},
     {ruleId:'simple@1',formId:'simple.pc@1',options:[hp]}])assert.throws(()=>sheetKit(stored))
 })
 
@@ -124,12 +129,43 @@ test('지원하지 않는 판본이 있어도 다른 모임의 조회와 저장�
   const f=host()
   const old=await f.create()
   const missing=await f.create({ruleId:dw})
-  f.stored().build={ruleId:dw,formId:'dw.story@1',options:[]}
+  f.stored().build={ruleId:dw,formId:'dw.unknown@3',options:[]}
   const opened=await f.send(old,'open')
   assert.equal(opened.list.find(c=>c.id===missing.id).unavailable,true)
   assert.equal((await f.send(missing,'save',{sheet:hero})).ok,false)
   assert.equal((await f.ok(old,'save',{sheet:simple})).draft.name,simple.name)
-  assert.equal(f.stored().build.formId,'dw.story@1')
+  assert.equal(f.stored().build.formId,'dw.unknown@3')
+})
+
+test('은퇴한 양식의 모임은 새 양식으로 열리고, 새 양식에 없는 칸은 메모로 남고 승인판·이력은 그대로다',async()=>{
+  for(const [formId,extra] of [['dw.story@1',{hometown:'바닷가 찻집',habit:'"그건 말이지"'}],
+    ['dw.playbook@1',{specialization:'만돌린',starting:'동료를 노래로 돕는다',gear:'가죽 갑옷'}],['dw.pc@1',{gear:'횃불'}]]){
+    const f=host()
+    let c=await f.create({ruleId:dw})
+    c=await f.ok(c,'submit',{sheet:hero})
+    const db=f.stored()
+    const oldDraft={...db.draft,...extra,focus:'옛 메모'}
+    Object.assign(db,{build:{ruleId:dw,formId,options:[]},status:'승인',draft:oldDraft,approved:{...oldDraft},
+      history:[{version:0,sheet:{...oldDraft},status:'보완 요청'}]})
+    for(let i=0;i<2;i++){
+      const opened=(await f.ok(null,'open'))
+      assert.ok(!opened.unavailable,formId)
+      assert.equal(opened.build.formId,'dw.playbook@2')
+      assert.equal(opened.status,'승인')
+      assert.equal(opened.legacy.form,{'dw.story@1':'이야기 시트','dw.playbook@1':'직업 시트','dw.pc@1':'기본 시트'}[formId])
+      assert.deepEqual(Object.fromEntries(opened.legacy.draft),Object.fromEntries(Object.entries(extra).map(([k,v])=>
+        [{hometown:'고향',habit:'말버릇',specialization:'세부 선택',starting:'시작 준비',gear:'장비 메모'}[k],v])))
+      assert.equal(opened.draft.focus,'옛 메모')
+    }
+    // 저장해도 메모와 승인판·이력의 원문은 남는다.
+    c=await f.ok(null,'open')
+    await f.ok(c,'save',{sheet:{...c.draft,intro:'새 소개'}})
+    const after=f.stored()
+    assert.ok(after.legacy.draft.length)
+    assert.equal(after.approved[Object.keys(extra)[0]],Object.values(extra)[0])
+    assert.equal(after.history[0].sheet[Object.keys(extra)[0]],Object.values(extra)[0])
+    assert.equal(after.build.formId,'dw.playbook@2')
+  }
 })
 
 test('0.6.0 모임의 전체 사본은 다음 저장 때 ID만 남기고 승인판과 계산은 그대로다',async()=>{
@@ -277,4 +313,72 @@ test('친구가 선점한 직업은 기본판 제출에서 거절하고 같은 �
       assert.doesNotMatch(system,/직업 중복 불가/)
     }
   }
+})
+
+test('은퇴한 양식의 친구 PC 판은 없던 선택 없이 그대로 되돌리되 직업 중복은 막는다',async()=>{
+  const f=host()
+  let c=await f.create({ruleId:dw})
+  const db=f.stored()
+  const oldFriend={name:'그림자',job:'도적',race:'인간',alignment:'중립',intro:'골목의 도적',hometown:'항구 뒷골목',
+    str:'8',dex:'16',con:'12',int:'13',wis:'9',cha:'15'}
+  Object.assign(db,{build:{ruleId:dw,formId:'dw.story@1',options:[]},friend:oldFriend,reason:'몰래 다니고 싶어'})
+  delete db.versions
+  c=await f.ok(null,'open')
+  assert.equal(c.versions.friend.list[0].legacy,true)
+  f.answers.push(companion)
+  c=await f.ok(c,'friend',{again:true})
+  assert.equal(c.friend.name,'아침')
+  c=await f.ok(c,'useVersion',{kind:'friend',versionId:1})
+  assert.deepEqual([c.friend.name,c.friend.picks,c.reason],['그림자',undefined,'몰래 다니고 싶어'])
+  assert.equal(f.stored().friend.hometown,'항구 뒷골목')
+  assert.deepEqual(c.versions.friend.list.map(x=>x.id),[1,2])
+  assert.equal(c.versions.friend.active,1)
+  // 새로 만든 PC 판은 지금 양식의 검사를 그대로 받는다: 내 시트를 사냥꾼으로 제출하면 2번은 고를 수 없다.
+  c=await f.ok(c,'submit',{sheet:complete(dwKit,{...raw,job:'사냥꾼',race:'엘프'})})
+  assert.equal((await f.send(c,'useVersion',{kind:'friend',versionId:2})).ok,false)
+  // 옛 PC도 직업이 겹치면 고를 수 없다.
+  f.stored().friend=f.stored().versions.friend.list[1].value.pc
+  f.stored().versions.friend.active=2
+  c=await f.ok(null,'open')
+  c=await f.ok(c,'save',{sheet:complete(dwKit,{...raw,job:'도적',race:'인간'})})
+  c=await f.ok(c,'submit',{sheet:complete(dwKit,{...raw,job:'도적',race:'인간'})})
+  assert.match((await f.send(c,'useVersion',{kind:'friend',versionId:1})).error,/겹쳐요/)
+})
+
+test('은퇴한 양식 시트의 1번 판을 고르면 새 판 없이 1번이 사용 중이 되고 다시 열어도 늘지 않는다',async()=>{
+  const f=host()
+  let c=await f.create({ruleId:dw})
+  const db=f.stored()
+  Object.assign(db,{build:{ruleId:dw,formId:'dw.story@1',options:[]},draft:{...raw,hometown:'바닷가',habit:'"그러니까"'}})
+  delete db.versions
+  c=await f.ok(null,'open')
+  assert.deepEqual(c.versions.sheet.list.map(x=>x.id),[1])
+  c=await f.ok(c,'save',{sheet:{...c.draft,intro:'고친 소개'}})
+  assert.deepEqual(c.versions.sheet.list.map(x=>x.id),[1,2])
+  c=await f.ok(c,'useVersion',{kind:'sheet',versionId:1})
+  for(let i=0;i<2;i++){
+    assert.deepEqual([c.versions.sheet.list.map(x=>x.id),c.versions.sheet.active],[[1,2],1])
+    c=await f.ok(null,'open')
+  }
+  assert.deepEqual(Object.fromEntries(c.legacy.draft),{고향:'바닷가',말버릇:'"그러니까"'})
+  assert.equal(c.draft.intro,raw.intro)
+})
+
+test('다른 룰로 쓴 시트 판은 보관만 하고 지금 룰에는 적용하지 않으며, 원래 룰로 돌아가면 다시 고를 수 있다',async()=>{
+  const f=host()
+  let c=await f.create({ruleId:dw})
+  c=await f.ok(c,'save',{sheet:hero})
+  c=await f.ok(c,'save',{sheet:{}})
+  c=await f.ok(c,'chooseBuild',{ruleId:'simple@1',changes:[]})
+  assert.equal(c.build.ruleId,'simple@1')
+  assert.equal(c.versions.sheet.list[0].build.ruleId,dw)
+  assert.match((await f.send(c,'useVersion',{kind:'sheet',versionId:1})).error,/다른 룰/)
+  c=await f.ok(c,'save',{sheet:simple})
+  c=await f.ok(null,'open')
+  assert.equal(c.draft.name,simple.name)
+  c=await f.ok(c,'save',{sheet:{}})
+  c=await f.ok(c,'chooseBuild',{ruleId:dw,changes:[]})
+  c=await f.ok(c,'useVersion',{kind:'sheet',versionId:1})
+  assert.deepEqual(c.draft.picks,hero.picks)
+  assert.equal((await f.send(c,'useVersion',{kind:'sheet',versionId:2})).ok,false)
 })

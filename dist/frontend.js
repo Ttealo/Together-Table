@@ -72,6 +72,11 @@ export const houseOptions=[
   {id:'dw.extra-hp@1',base:'dw.kr@1',label:'최대 HP에 2 추가',apply:rule=>{rule.derived[0].bonus+=2}}
 ]
 
+// Dungeon World forms retired in 0.7.0. Tables that used them open with the
+// current form; fields only those forms had are kept as read-only notes.
+export const retiredForms={'dw.pc@1':'기본 시트','dw.story@1':'이야기 시트','dw.playbook@1':'직업 시트'}
+export const retiredFields={gear:'장비 메모',hometown:'고향',habit:'말버릇',specialization:'세부 선택',starting:'시작 준비'}
+
 // dw-moves.js
 // Dungeon World (Sage LaTorra, Adam Koebel), 한국어 공개판 김성일 번역,
 // 도서출판 초여명, CC BY 3.0. https://sites.google.com/view/dwtemporary/직업
@@ -847,8 +852,19 @@ const detached=value=>JSON.parse(JSON.stringify(value))
 // Saves before 0.7.0 kept a full copy; only their ids are read back.
 export function normalizeBuild(stored){
   if(!stored)return {ruleId:'simple@1',formId:'simple.pc@1',options:[]}
-  if(typeof stored.ruleId==='string')return {ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}
-  return {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+  const build=typeof stored.ruleId==='string'?{ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}:
+    {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+  if(build.ruleId==='dw.kr@1'&&retiredForms[build.formId])build.formId='dw.playbook@2'
+  return build
+}
+
+// What a retired form held that the current one has no field for.
+export function retiredNotes(stored,sheet){
+  const formId=typeof stored?.ruleId==='string'?stored.formId:stored?.form?.id
+  if(!retiredForms[formId]||!sheet)return null
+  const notes=Object.entries(retiredFields).filter(([k])=>typeof sheet[k]==='string'&&sheet[k].trim())
+    .map(([k,label])=>[label,sheet[k].trim()])
+  return notes.length?notes:null
 }
 
 export function buildSheet(ruleId='simple@1',options=[]){
@@ -1146,7 +1162,8 @@ export function targetLabel(kit,target){
   return target
 }
 function findGroup(kit,key){
-  const data=kit.start.data
+  const data=kit.start?.data
+  if(!data)return null
   for(const source of [data.moves,data.spells,data.gear])
     for(const job of Object.values(source||{}))for(const g of job?.groups||[])if(g.key===key)return g
   return null
@@ -1327,7 +1344,13 @@ export async function roomAction(c,p,model,tools){
     return
   }
   if(p.type==='applyReflection')return roomApply(c,p,r,option,tools)
-  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  const again=p.type==='reflect'&&p.again===true
+  roomCheck(!r.proposal||again,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  if(['deleteMessage','pickAnswer'].includes(p.type)){
+    editMessages(r,p)
+    c.rooms[option.id]=r
+    return
+  }
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
@@ -1339,17 +1362,28 @@ export async function roomAction(c,p,model,tools){
       '이미 반영한 답변은 다시 받을 수 없어요.')
     const speaker=retry?last.role:p.speaker
     roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
+    // Resending an edited message replaces it and everything after it, but
+    // only once the new answer has arrived: a failed request changes nothing.
+    const from=p.replaceFrom
+    if(from!==undefined){
+      roomCheck(!retry&&Number.isInteger(from)&&from>=r.cursor&&from<r.messages.length&&
+        r.messages[from].role==='me'&&r.messages[from].text===p.replaceText,
+        '고치려던 메시지가 바뀌었거나 이미 반영됐어요. 다시 골라 주세요.')
+    }
     const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
-    const history=retry?r.messages.slice(0,-2):r.messages
-    const latest={...context,speaker,messages:history.slice(-roomBatch),text}
+    const history=retry?r.messages.slice(0,-2):from!==undefined?r.messages.slice(0,from):r.messages
+    const latest={...context,speaker,messages:history.slice(-roomBatch).map(plain),text}
     if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
     const answer=await model('talk',actors[speaker],latest,data=>{
       roomShape(data,['text'])
       return roomText(data.text,'답변')
     })
-    if(retry)last.text=answer
-    else{
+    if(retry){
+      last.alts=[last.text,...(last.alts||[])].slice(0,answerKeep-1)
+      last.text=answer
+    }else{
+      if(from!==undefined)r.messages.splice(from)
       r.messages.push({role:'me',text},{role:speaker,text:answer})
       trimRoom(r)
     }
@@ -1362,7 +1396,8 @@ export async function roomAction(c,p,model,tools){
     const scope=reflectionScope(c,tools,sheet)
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
-      messages:r.messages.slice(from,to)}
+      ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
+      messages:r.messages.slice(from,to).map(plain)}
     const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
     const base={}
     for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
@@ -1370,6 +1405,30 @@ export async function roomAction(c,p,model,tools){
   }
   c.rooms??={}
   c.rooms[option.id]=r
+}
+
+export const answerKeep=5
+// What a model sees of a message: who said it and the answer now shown.
+// Answers set aside with 다시 받기 stay in storage only.
+const plain=m=>({role:m.role,text:m.text})
+// Editing a room never touches what was already reflected: those messages
+// only live on as the room's summary. Deleting one keeps the cursor aligned.
+function editMessages(r,p){
+  const i=p.index
+  roomCheck(Number.isInteger(i)&&i>=0&&i<r.messages.length,'메시지를 찾지 못했어요.')
+  if(p.type==='deleteMessage'){
+    r.messages.splice(i,1)
+    if(i<r.cursor)r.cursor--
+    return
+  }
+  // Answers rotate: the shown one goes to the back, so repeated presses cycle.
+  // A reflected answer is part of the room's summary and stays as it is.
+  roomCheck(i>=r.cursor,'이미 반영한 답변은 바꿀 수 없어요.')
+  const m=r.messages[i]
+  roomCheck(i===r.messages.length-1&&m.role!=='me'&&m.alts?.length,'고를 수 있는 이전 답변이 없어요.')
+  const [text,...rest]=m.alts
+  m.alts=[...rest,m.text]
+  m.text=text
 }
 
 async function roomApply(c,p,r,option,tools){
@@ -1386,7 +1445,9 @@ async function roomApply(c,p,r,option,tools){
     const {state}=view.result
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
-    if(chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))||!same(tools.visible(sheet),tools.visible(c.draft))){
+    // The sheet is saved only when a sheet or pick change was chosen. A
+    // campaign or variant change leaves the draft, status and version alone.
+    if(chosen.some(x=>['sheet','pick'].includes(splitTarget(x.target)[0]))){
       const next={...sheet,...state.sheet}
       if(!state.sheet.picks)delete next.picks
       await tools.save(tools.read(next))
@@ -1418,6 +1479,92 @@ export function updatePreparation(c,tools){
   if(computed.length)lines.push(computed.map(x=>x.label+' '+x.value).join(' / '))
   if(tools.start)for(const [key,value] of tools.start.lines(sheet))lines.push(key+' · '+value)
   c.preparation={session:1,version:c.version,status:c.status,summary:lines.join('\n')}
+}
+
+// versions.js
+// Version history for the things the AI reads as settled material: my
+// sheet, the campaign, the response guides and the friend's PC. Each
+// successful request records the live value when it differs from every kept
+// version. The version equal to the live value is the one in use; choosing
+// another version makes it live, and editing from there starts a new one.
+// Chat rooms keep their own messages and are not versioned.
+export const versionKinds={sheet:{limit:20,label:'내 시트'},plan:{limit:20,label:'캠페인'},
+  guides:{limit:10,label:'응답 지침'},friend:{limit:5,label:'친구 PC'}}
+export const guideLabels={common:'공통 지침',talk:'준비방 대화 지침',reflect:'대화 반영 지침',
+  friend:'친구 PC 작성 지침',review:'GM 검수 지침'}
+
+const sameVersion=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+const emptyVersion=v=>v===null||v===undefined||(typeof v==='string'?!v.trim():Array.isArray(v)?!v.length:
+  typeof v==='object'?Object.values(v).every(emptyVersion):false)
+
+export function liveValue(c,kind){
+  const value=kind==='sheet'?c.draft:kind==='plan'?c.plan:
+    kind==='guides'?{guides:c.guides||{},preset:c.preset||null}:c.friend?{pc:c.friend,reason:c.reason||''}:null
+  return emptyVersion(value)?null:value
+}
+
+// Sheets and PCs only make sense under the rule they were written for.
+const ruled=kind=>kind==='sheet'||kind==='friend'
+export function versionFits(c,kind,item){
+  return !ruled(kind)||!item.build||item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
+}
+
+// `legacy` marks what a table made with a retired form held when first
+// opened: restored as it was, without the checks of the current form.
+export function trackVersions(c,source,at=Date.now(),legacy=false){
+  c.versions??={}
+  for(const [kind,{limit}] of Object.entries(versionKinds)){
+    const value=liveValue(c,kind)
+    const v=c.versions[kind]??={list:[],active:null,seq:0}
+    if(value===null){v.active=null;continue}
+    const hit=v.list.find(x=>versionFits(c,kind,x)&&sameVersion(x.value,value))
+    if(hit){v.active=hit.id;continue}
+    v.seq++
+    v.list.push({id:v.seq,at,source,value:JSON.parse(JSON.stringify(value)),
+      ...(ruled(kind)?{build:{ruleId:c.build.ruleId,formId:c.build.formId}}:{}),...(legacy&&ruled(kind)?{legacy:true}:{})})
+    v.active=v.seq
+    // Drop the oldest kept versions, never the one in use.
+    while(v.list.length>limit)v.list.splice(v.list.findIndex(x=>x.id!==v.active),1)
+  }
+}
+
+export function findVersion(c,kind,id){
+  return c.versions?.[kind]?.list.find(x=>x.id===id)
+}
+
+const versionText=v=>{
+  const text=typeof v==='string'?v:JSON.stringify(v)
+  return !text?'빈칸':text.length>60?text.slice(0,60)+'…':text
+}
+
+// What would change if `next` became live, as "label · before → after".
+export function ruleName(item){
+  return ruleBooks.find(r=>r.id===item.build?.ruleId)?.name||item.build?.ruleId||''
+}
+export function versionDiff(kind,kit,now,next){
+  const lines=[]
+  const add=(label,a,b,show=versionText)=>{if(!sameVersion(a??'',b??''))lines.push(label+' · '+show(a)+' → '+show(b))}
+  if(kind==='plan')for(const [k,label] of Object.entries(planLabels))add(label,now?.[k],next?.[k])
+  if(kind==='guides'){
+    for(const [k,label] of Object.entries(guideLabels))add(label,now?.guides?.[k],next?.guides?.[k])
+    // The screen gets block names and a digest of the stored copy, never text.
+    const blocks=p=>p?p.name+' · '+p.blocks.map(b=>b.name||b.id).join(', '):'사용 안 함'
+    const ids=p=>p?[p.id,...p.blocks.map(b=>b.id)]:null
+    if(!sameVersion(ids(now?.preset),ids(next?.preset)))add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    else if(now?.preset&&now.preset.digest!==next.preset.digest)lines.push('프리셋 블록 본문 · 같은 블록이지만 저장해 둔 복사본이 달라요')
+  }
+  if(kind==='sheet'||kind==='friend'){
+    const a=(kind==='friend'?now?.pc:now)||{},b=(kind==='friend'?next?.pc:next)||{}
+    for(const k of Object.keys(kit.labels))add(kit.labels[k],a[k],b[k])
+    const groups=new Set([...Object.keys(a.picks||{}),...Object.keys(b.picks||{})])
+    for(const g of groups){
+      const t='pick.'+g
+      if(!sameVersion(a.picks?.[g]??[],b.picks?.[g]??[]))
+        lines.push(targetLabel(kit,t)+' · '+describeValue(kit,a,t,a.picks?.[g]??[])+' → '+describeValue(kit,b,t,b.picks?.[g]??[]))
+    }
+    if(kind==='friend')add('선택 이유',now?.reason,next?.reason)
+  }
+  return lines
 }
 
 // response.js
@@ -2180,11 +2327,50 @@ export function sheetEditor(s,kit,source,other,changed,ui){
   return read
 }
 
+// version-ui.js
+// A folded list of kept versions. The one in use is marked; any other can be
+// compared with it and chosen. Choosing replaces what the AI reads.
+export function versionPanel(parent,c,kind,kit,{el,button,confirm,send},{warning='',blocked=''}={}){
+  const v=c.versions?.[kind]
+  const box=el('details',null,'tt-versions')
+  const label=versionKinds[kind].label
+  box.append(el('summary',label+' 판 기록 · '+(v?.list.length||0)+'개'+(v?.active?' · '+v.active+'번 사용 중':'')))
+  parent.append(box)
+  if(!v?.list.length){
+    box.append(el('small','저장하면 판이 하나씩 쌓여요. 고른 판 하나만 AI에게 전해요.'))
+    return box
+  }
+  box.append(el('small','기본은 최신 판이에요. 다른 판을 고르면 그 판이 지금 내용이 되고, 그 판만 AI에게 전해요. 고른 판에서 고치면 새 판이 생겨요. 최근 '+
+    versionKinds[kind].limit+'개까지 남아요.'))
+  if(blocked)box.append(el('small',blocked,'tt-warning'))
+  const now=v.list.find(x=>x.id===v.active)?.value
+  for(const item of [...v.list].reverse()){
+    const row=el('div',null,'tt-version'+(item.id===v.active?' on':''))
+    const head=el('div',null,'tt-row')
+    head.append(el('strong',item.id+'번'),el('small',new Date(item.at).toLocaleString('ko-KR')+' · '+item.source))
+    row.append(head)
+    if(item.id===v.active)head.append(el('span','사용 중','tt-badge'))
+    else if(!versionFits(c,kind,item)){
+      // Written under another rule: kept as is, never applied to this form.
+      row.append(el('p',ruleName(item)+' 룰로 쓴 판이에요. 지금 룰에서는 고를 수 없고 원본만 보관해요.','tt-version-diff'))
+    }else{
+      const diff=versionDiff(kind,kit,now,item.value)
+      row.append(el('p',diff.length?diff.slice(0,8).join('\n')+(diff.length>8?'\n외 '+(diff.length-8)+'개':''):
+        (now?'지금과 같은 내용이에요.':'지금은 비어 있어요.'),'tt-version-diff'))
+      const use=()=>send('useVersion',{kind,versionId:item.id})
+      const choose=confirm(head,'이 판 사용',warning||'지금 '+label+' 대신 이 판을 써요.',use)
+      choose.disabled=!!blocked
+    }
+    box.append(row)
+  }
+  return box
+}
+
 // room-ui.js
 // The room sits beside one document view (my sheet or the campaign). One
 // reflection covers both; the review shows every change and its result.
 export function roomDesk(c,kit,state,cols,main,side,read,ui){
-  const {el,button,field,send,render}=ui
+  const {el,button,field,send,render,confirm}=ui
   const rooms=roomOptions(c)
   const room=rooms.find(x=>x.id===state.room)||rooms[0]
   const id=state.room=room.id
@@ -2201,6 +2387,11 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   side.prepend(controls)
   const names={me:c.me.name,gm:c.gm.name,friend:c.player?.name,helper:'AI 도우미'}
   const local=state.forms[id]??={speaker:room.speakers[0],text:''}
+  // Editing a sent message happens only on screen until 보내기 succeeds.
+  const editing=local.editing
+  if(editing&&(r.messages[editing.index]?.text!==editing.text||editing.index<r.cursor)){
+    local.text=editing.saved;delete local.editing
+  }
   const rail=el('div',null,'tt-rail'),tabs=el('div',null,'tt-mobile-tabs')
   cols.classList.add('tt-desk')
   cols.prepend(rail)
@@ -2251,14 +2442,23 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   }
   for(const [i,m] of r.messages.entries()){
     if(r.cursor&&i===r.cursor)feed.append(el('small','여기부터 미반영 대화','tt-divider'))
-    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':''))
+    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(local.editing&&i>=local.editing.index?' tt-replacing':''))
     line.append(el('small',names[m.role]),el('p',m.text))
     feed.append(line)
-  }
-  if(!pick&&r.messages.length>=2&&r.cursor<=r.messages.length-2){
-    const regen=button(feed,'답변 다시 받기',()=>send('regenerate',{room:id}))
-    regen.classList.add('tt-small-btn')
-    regen.title='새 답변에 성공하면 직전 답변을 교체해요. 최대 2회 호출.'
+    if(pick)continue
+    const tools=el('div',null,'tt-message-tools')
+    line.append(tools)
+    const last=i===r.messages.length-1
+    if(last&&m.role!=='me'&&i>=r.cursor&&r.messages[i-1]?.role==='me')
+      button(tools,'다시 받기',()=>send('regenerate',{room:id})).title='새 답변에 성공하면 바꿔요. 이전 답변은 남아요. 최대 2회 호출.'
+    if(last&&i>=r.cursor&&m.alts?.length)button(tools,'다른 답변 '+(m.alts.length+1)+'개 중 넘기기',()=>send('pickAnswer',{room:id,index:i}))
+    if(m.role==='me'&&i>=r.cursor&&!local.editing)button(tools,'고쳐 보내기',()=>{
+      local.editing={index:i,text:m.text,saved:local.text}
+      local.text=m.text
+      render()
+    }).title='입력창에서 고친 뒤 보내면 이 메시지부터 뒤의 대화를 새 대화로 바꿔요.'
+    confirm(tools,'지우기',i<r.cursor?'이미 반영한 내용은 시트와 기억 요약에 그대로 남아요.':'이 메시지만 지워요.',
+      ()=>send('deleteMessage',{room:id,index:i}))
   }
   const compose=el('div',null,'tt-compose')
   if(pick){
@@ -2278,20 +2478,30 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     input.value=local.text
     input.oninput=()=>{local.text=input.value;submit.disabled=!input.value.trim()}
     const actions=el('div',null,'tt-chat-actions')
-    const post=()=>{if(input.value.trim())send('talk',{room:id,speaker:local.speaker,text:input.value})}
+    const edit=local.editing
+    const post=()=>{if(input.value.trim())send('talk',{room:id,speaker:local.speaker,text:input.value,
+      ...(edit?{replaceFrom:edit.index,replaceText:edit.text}:{})})}
     const submit=button(actions,'보내기',post,true)
     input.oninput()
     input.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();post()}
     }
     actions.prepend(input)
+    if(edit){
+      const banner=el('div',null,'tt-editing')
+      banner.append(el('small','고쳐 보내는 중 · 이 메시지부터 대화 '+(r.messages.length-edit.index)+'개를 새 대화로 바꿔요. 보내서 답을 받기 전에는 아무것도 지워지지 않아요.'))
+      button(banner,'고치기 취소',()=>{local.text=edit.saved;delete local.editing;render()})
+      compose.append(banner)
+    }
     compose.append(row,actions)
     const foot=el('div',null,'tt-reflect')
     foot.append(el('small','미반영 대화 '+pending+'개'+(pending>roomBatch?' · 앞에서 '+roomBatch+'개씩':'')))
     const trigger=button(foot,'지금까지 대화 반영',()=>send('reflect',{room:id,sheet:kit.visible(read())}))
-    trigger.disabled=!pending||!!planState?.dirty
-    if(planState)planState.update=()=>{trigger.disabled=!pending||planState.dirty}
-    compose.append(foot,el('small',planState?.dirty?'캠페인 편집을 먼저 저장하거나 취소해 주세요.':
+    // An unsaved campaign edit blocks reflection whichever document is shown.
+    const planDirty=()=>!!state.planDraft
+    trigger.disabled=!pending||planDirty()
+    if(planState)planState.update=()=>{trigger.disabled=!pending||planDirty()}
+    compose.append(foot,el('small',planDirty()?'저장하지 않은 캠페인 편집이 있어요. 캠페인·룰에서 저장하거나 취소해 주세요.':
       '시트·직업 선택·캠페인·룰 변형을 한 번에 정리해요. 공개 칸만 보내요. 최대 2회 호출.'))
   }
   chat.append(head,feed,compose)
@@ -2338,19 +2548,30 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
       if(groups.plan.length)result.append(el('small','캠페인·룰 · 모임 전체에 공개'),el('p',groups.plan.join('\n')))
       if(view.stats.length)result.append(el('small','다시 계산되는 값'),el('p',view.stats.join('\n')))
       for(const effect of view.effects)result.append(el('p',effect,'tt-warning'))
-      if(groups.sheet.length&&c.status!=='작성 중')result.append(el('small','제출·승인된 시트는 새 판 초안이 되고, 다시 제출해 검수받아야 해요.'))
+      if(groups.sheet.length){
+        // The sheet is saved as shown on screen, so name the other edits too.
+        const local=read(),saved=kit.read(c.draft||{})
+        const changed=new Set(view.changes.map(x=>x.target.split('.')[1]))
+        const other=Object.keys(kit.labels).filter(k=>!changed.has(k)&&(local[k]??'')!==(saved[k]??'')).map(k=>kit.labels[k])
+        if(!fields.some(t=>t.startsWith('pick.'))&&JSON.stringify(local.picks||{})!==JSON.stringify(saved.picks||{}))other.push('직업 선택')
+        if(other.length)result.append(el('small','화면에서 고친 다른 칸도 함께 저장해요 · '+other.join(', ')))
+        if(c.status!=='작성 중')result.append(el('small','제출·승인된 시트는 새 판 초안이 되고, 다시 제출해 검수받아야 해요.'))
+      }else if(fields.length)result.append(el('small','내 시트는 바뀌지 않아요. 저장하지 않은 시트 편집도 화면에 그대로 남아요.'))
     }
     apply.disabled=!!view.error
     apply.textContent=fields.length?'선택 반영 후 저장':'요약만 반영'
   }
   for(const box of boxes)box.onchange=update
   update()
+  button(review,'제안 다시 받기',()=>send('reflect',{room,again:true,sheet:kit.visible(read())})).title=
+    '새 제안이 검사를 통과한 뒤에만 바꿔요. 최대 2회 호출.'
   button(review,'제안 버리기',()=>send('discardReflection',{room}))
   if(pick.to<r.messages.length)review.append(el('small','다음에 정리할 대화 '+(r.messages.length-pick.to)+'개'))
   return review
 }
 
-function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasLocalSheet}){
+function planDocument(c,kit,state,side,pending,ui){
+  const {el,field,button,send,render,hasLocalSheet}=ui
   const draft=state.planDraft
   const local={dirty:!!draft}
   const s=el('section',null,'tt-plan')
@@ -2378,7 +2599,7 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
   }
   if(ruleControls.length)s.append(el('small',mutable?'첫 제출이나 친구 PC 작성 전까지 바꿀 수 있어요.':'제출한 시트를 보호하기 위해 변형은 고정돼요.'))
   for(const [k,label] of Object.entries(planLabels)){
-    const input=field(s,label,draft?.plan[k]??c.plan?.[k]??'',null,true)
+    const input=field(s,label,draft?.plan?.[k]??c.plan?.[k]??'',null,true)
     input.dataset.plan=k
     input.maxLength=1200
     input.disabled=pending
@@ -2388,8 +2609,17 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
   s.append(el('small','메모에 쓴 룰은 GM과 직접 확인해요. 체크한 변형만 자동 계산에 반영돼요.'))
   const status=el('small',null,'tt-review-note')
   s.append(status)
-  const save=button(s,'캠페인 저장',()=>send('editPlan',state.planDraft),true)
+  // The draft keeps only the fields edited here, with the value each had
+  // then. Saved values that changed meanwhile (a reflection) stay unless
+  // the same field was edited; that clash is shown before saving.
+  const clashes=Object.keys(draft?.plan||{}).filter(k=>(draft.base?.[k]??'')!==(c.plan?.[k]??''))
+  if(clashes.length)s.append(el('p','편집하는 동안 저장된 값도 바뀐 칸 · '+clashes.map(k=>planLabels[k]).join(', ')+
+    '\n저장하면 지금 입력한 내용으로 덮어써요. 저장된 값을 보려면 편집 취소를 누르세요.','tt-warning'))
+  const save=button(s,'캠페인 저장',()=>send('editPlan',{plan:state.planDraft.plan,
+    ...(state.planDraft.changes?{changes:state.planDraft.changes}:{})}),true)
   const discard=button(s,'편집 취소',()=>{delete state.planDraft;render()})
+  versionPanel(s,c,'plan',kit,ui,{warning:'저장하지 않은 캠페인 편집은 사라져요.',
+    blocked:pending?'검토 중인 반영 제안을 먼저 처리해 주세요.':''})
   function sync(){
     status.textContent=pending?'검토 중인 반영 제안을 먼저 처리해 주세요.':local.dirty?'편집 중 · 대화를 반영하기 전에 저장해 주세요.':''
     save.disabled=pending||!local.dirty
@@ -2398,9 +2628,16 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
     local.update?.()
   }
   function change(){
-    state.planDraft={plan:Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value])),
-      ...(mutable?{changes:ruleControls.filter(n=>n.checked).map(n=>n.value)}:{})}
-    local.dirty=true
+    const base={...(state.planDraft?.base||{})},plan={}
+    for(const [k,n] of Object.entries(inputs)){
+      const was=k in base?base[k]:c.plan?.[k]??''
+      if(n.value!==was||k in (state.planDraft?.plan||{})){plan[k]=n.value;base[k]=was}
+    }
+    const changes=ruleControls.filter(n=>n.checked).map(n=>n.value)
+    const optionsChanged=mutable&&JSON.stringify([...changes].sort())!==JSON.stringify([...c.build.options].sort())
+    if(!Object.keys(plan).length&&!optionsChanged)delete state.planDraft
+    else state.planDraft={plan,base,...(optionsChanged?{changes}:{})}
+    local.dirty=!!state.planDraft
     sync()
   }
   sync()
@@ -2430,7 +2667,27 @@ export const responseCss=`
 .tt-table .tt-plan textarea{min-height:74px}
 .tt-table .tt-pending{color:#ffe1a1;font-weight:600;display:flex;align-items:center;gap:8px;padding:6px 0}
 .tt-table .tt-feed .tt-small-btn{margin:0 0 8px}
-.tt-table .tt-chat:has(.tt-pending) .tt-compose,.tt-table .tt-feed:has(.tt-pending) .tt-small-btn{display:none}
+.tt-table .tt-chat:has(.tt-pending) .tt-compose,.tt-table .tt-feed:has(.tt-pending) .tt-message-tools{display:none}
+.tt-table .tt-message-tools{display:flex;flex-wrap:wrap;gap:4px;opacity:.55}
+.tt-table .tt-message:hover .tt-message-tools,.tt-table .tt-message-tools:focus-within,.tt-table .tt-message:last-child .tt-message-tools{opacity:1}
+.tt-table .tt-message-tools button{margin:0;font-size:12px;padding:2px 8px;background:transparent}
+.tt-table .tt-message-tools small{flex-basis:100%;margin:0}
+.tt-table .tt-mine .tt-message-tools{align-self:flex-end;justify-content:flex-end}
+.tt-table button.tt-danger{border-color:#e39a7c;color:#ffd3c0;background:#4a2b22}
+.tt-table .tt-replacing p{opacity:.45;text-decoration:line-through}
+.tt-table .tt-editing{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin-bottom:6px;border:1px dashed #d6b57d;border-radius:8px}
+.tt-table .tt-editing small{flex:1;min-width:180px;margin:0;color:#ffe1a1}
+.tt-table .tt-editing button{margin:0}
+.tt-table .tt-legacy{margin:8px 0;padding:8px 12px;border:1px solid #6f977b;border-radius:9px}
+.tt-table .tt-versions{margin:10px 0;padding:8px 12px;border:1px solid #50695d;border-radius:9px;background:#1a3028}
+.tt-table .tt-versions>summary{cursor:pointer;color:#f4ce89;font-weight:600}
+.tt-table .tt-version{padding:8px 0;border-top:1px solid #375245}
+.tt-table .tt-version.on strong{color:#ffe2a9}
+.tt-table .tt-version .tt-row small{flex:1;margin:0}
+.tt-table .tt-version button{margin:0;font-size:12px;padding:3px 9px}
+.tt-table .tt-version-diff{font-size:13px;color:#d3e4da;margin:4px 0 0}
+.tt-table .tt-badge{font-size:12px;padding:2px 8px;border-radius:10px;background:#ebd2a0;color:#203328}
+.tt-table .tt-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .tt-table .tt-feed:has(.tt-pending) .tt-empty{display:none}
 .tt-table .tt-review-note{margin-top:4px;color:#f7d693}
 .tt-table .tt-preview{border:1px solid #6f977b;border-radius:9px;padding:10px 12px;margin:10px 0;background:#14291f}
@@ -2847,7 +3104,18 @@ export function setup(ctx){
   let chat='',list=[],cards=[],active='',page='준비방',waiting='',timer,pending=''
   const drafts=new Map()
   const editing=new Map(),desks=new Map()
-  const ui={el,button,field,send,render,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
+  // Destructive actions take two presses: the first arms the button and
+  // explains what will be lost, the second sends.
+  function confirm(parent,title,warning,action){
+    const n=button(parent,title,()=>{
+      if(n.dataset.armed){action();return}
+      n.dataset.armed='1';n.textContent='한 번 더 눌러 '+title;n.classList.add('tt-danger')
+      const hint=el('small',warning,'tt-warning');n.after(hint)
+      setTimeout(()=>{if(n.isConnected){delete n.dataset.armed;n.textContent=title;n.classList.remove('tt-danger');hint.remove()}},6000)
+    })
+    return n
+  }
+  const ui={el,button,field,send,render,confirm,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
   const aiRequests=new Set(['talk','regenerate','reflect','review','friend'])
@@ -2953,18 +3221,25 @@ export function setup(ctx){
     if(list.some(c=>c.id===req)){active=req;page='준비방'}
     const c=list.find(x=>x.id===active)
     if(pending==='chooseBuild')drafts.delete(key())
+    if(pending==='useVersion'){
+      if(currentPacket.kind==='sheet')drafts.delete(key())
+      if(currentPacket.kind==='guides')editing.delete(key())
+    }
     if(pending==='settings'&&c){
       const last=editing.get(key())
       editing.set(key(),{guides:{...c.guides},scope:last?.scope,connections:last?.connections,models:last?.models})
     }
     const desk=desks.get(key())
     if(desk){
-      if(pending==='talk')desk.forms[desk.room].text=''
+      if(pending==='talk'){desk.forms[desk.room].text='';delete desk.forms[desk.room].editing}
+      if(pending==='useVersion'&&currentPacket.kind==='plan')delete desk.planDraft
       if(['reflect','applyReflection'].includes(pending))desk.document=true
       if(pending==='editPlan')delete desk.planDraft
       if(pending==='chooseBuild')desk.doc='sheet'
     }
-    const applied=pending==='applyReflection'&&currentPacket.fields.length>0
+    // Only a chosen sheet or pick change saves the sheet; then the local
+    // edits went with it. Otherwise unsaved sheet edits stay on screen.
+    const applied=pending==='applyReflection'&&currentPacket.fields.some(t=>/^(sheet|pick)\./.test(t))
     const draft=drafts.get(key())
     if(c&&draft){
       if(applied||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
@@ -2977,10 +3252,15 @@ export function setup(ctx){
       if(column)column.scrollTop=sheetScroll||0
       input?.focus({preventScroll:true})
     }
-    if(pending==='applyReflection')note.textContent=applied?'선택한 내용을 반영해 저장했어요.':'이 방의 기억만 갱신했어요.'
+    if(pending==='applyReflection')note.textContent=applied?'선택한 내용을 반영해 시트를 저장했어요.':
+      currentPacket.fields.length?'캠페인·룰에 반영했어요. 내 시트는 그대로예요.':'이 방의 기억만 갱신했어요.'
     if(pending==='settings')note.textContent='이 모임의 연결·모델과 지침을 저장했어요.'
     if(pending==='editPlan')note.textContent='캠페인을 저장했어요.'
     if(pending==='chooseBuild')note.textContent='기준 룰을 바꿨어요.'
+    if(pending==='deleteMessage')note.textContent='메시지를 지웠어요.'
+    if(pending==='removeFriend')note.textContent='친구 PC를 지웠어요.'
+    if(pending==='deleteTable')note.textContent='모임을 삭제했어요.'
+    if(pending==='useVersion')note.textContent=currentPacket.versionId+'번 판을 지금 내용으로 바꿨어요. 이 판만 AI에게 전해요.'
   })
   function button(parent,title,click,on=false){
     const n=el('button',title,on?'on':'')
@@ -3003,6 +3283,7 @@ export function setup(ctx){
     if(!editing.has(id))editing.set(id,{guides:{...c.guides}})
     const form=editing.get(id)
     const overview=responsePanel(c,form,panel,side,ui)
+    versionPanel(panel('응답 지침 판 기록',side),c,'guides',null,ui,{warning:'저장하지 않은 지침 편집은 사라져요.'})
     const b=panel('본편 프리셋 가져오기',side)
     const saved=c.preset
     b.append(el('small','이 판에 저장된 블록'),el('p',saved?saved.name+' · '+saved.blocks.map(x=>x.name).join(', '):'없음'))
@@ -3095,7 +3376,11 @@ export function setup(ctx){
         if(x.rules)item.append(el('p',x.rules.slice(0,160)+(x.rules.length>160?'…':'')))
         item.append(el('p','GM '+x.gm.name+' · '+x.status))
         if(x.next)item.append(el('small','다음 약속 · '+x.next))
-        button(item,'이어가기',()=>{active=x.id;page='준비방';render()},true)
+        const actions=el('div',null,'tt-row')
+        item.append(actions)
+        button(actions,'이어가기',()=>{active=x.id;page='준비방';render()},true)
+        confirm(actions,'모임 삭제','대화·시트·기록이 모두 사라지고 되돌릴 수 없어요.',
+          ()=>send('deleteTable',{id:x.id,rev:x.rev,title:x.title}))
       }
       const s=panel('새 모임',side)
       const title=field(s,'모임 이름'),rules=field(s,'장르와 제작 조건','',null,true)
@@ -3156,6 +3441,18 @@ export function setup(ctx){
           if(x){drafts.set(key(),{rev:c.rev,values:kit.read(kit.visible(x.approved))});render()}
         }
       }
+      if(c.legacy){
+        const old=el('details',null,'tt-legacy')
+        old.append(el('summary','이전 양식 메모 · '+c.legacy.form))
+        old.append(el('small','0.7.0에서 양식을 하나로 합치며 새 양식에 없는 칸을 여기에 보존했어요. 필요한 내용은 위 칸으로 옮겨 적거나 대화 반영으로 옮기세요. 승인판과 이력은 그대로예요.'))
+        for(const [label,notes] of [['초안',c.legacy.draft],['승인판',c.legacy.approved]])if(notes){
+          old.append(el('h4',label))
+          for(const [k,v] of notes)old.append(el('small',k),el('p',v))
+        }
+        s.append(old)
+      }
+      versionPanel(s,c,'sheet',kit,ui,{warning:['저장하지 않은 시트 편집은 사라져요.',
+        c.status!=='작성 중'&&'제출·승인판은 이력에 남고 고른 판이 새 초안이 돼요. 다시 제출해 검수받아야 해요.'].filter(Boolean).join(' ')})
       const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),{...ui,openGuide})
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
@@ -3195,11 +3492,21 @@ export function setup(ctx){
         const shared=kit.visible(c.approved)
         showSheet(mine,shared)
       }else mine.append(el('p','아직 승인된 시트가 없어요.'))
-      if(c.friend){s.append(el('p','“'+c.reason+'”'));showSheet(s,c.friend)}
+      if(c.friend){
+        s.append(el('p','“'+c.reason+'”'));showSheet(s,c.friend)
+        const actions=el('div',null,'tt-row')
+        s.append(actions)
+        button(actions,'친구 PC 다시 받기',()=>send('friend',{again:true}))
+        confirm(actions,'친구 PC 지우기','지우면 친구가 처음부터 다시 만들어요.',()=>send('removeFriend'))
+        s.append(el('small','다시 받기는 새 PC가 검사를 통과한 뒤에만 바꿔요. 최대 2회 호출.'))
+      }
       else{
         s.append(el('p','제작 조건과 승인된 내 시트의 공개 부분을 참고해요. 응답 설정에 따라 최대 2회 호출.'))
         button(s,'친구에게 작성 맡기기',()=>send('friend'),true)
       }
+      // Kept friend PCs can be brought back without a new AI request,
+      // also after the current one was removed.
+      if(c.versions?.friend?.list.length)versionPanel(s,c,'friend',kit,ui)
     }
     if(page==='모임 기록'){
       const s=panel('준비 현황')

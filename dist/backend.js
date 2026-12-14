@@ -72,6 +72,11 @@ export const houseOptions=[
   {id:'dw.extra-hp@1',base:'dw.kr@1',label:'최대 HP에 2 추가',apply:rule=>{rule.derived[0].bonus+=2}}
 ]
 
+// Dungeon World forms retired in 0.7.0. Tables that used them open with the
+// current form; fields only those forms had are kept as read-only notes.
+export const retiredForms={'dw.pc@1':'기본 시트','dw.story@1':'이야기 시트','dw.playbook@1':'직업 시트'}
+export const retiredFields={gear:'장비 메모',hometown:'고향',habit:'말버릇',specialization:'세부 선택',starting:'시작 준비'}
+
 // dw-moves.js
 // Dungeon World (Sage LaTorra, Adam Koebel), 한국어 공개판 김성일 번역,
 // 도서출판 초여명, CC BY 3.0. https://sites.google.com/view/dwtemporary/직업
@@ -847,8 +852,19 @@ const detached=value=>JSON.parse(JSON.stringify(value))
 // Saves before 0.7.0 kept a full copy; only their ids are read back.
 export function normalizeBuild(stored){
   if(!stored)return {ruleId:'simple@1',formId:'simple.pc@1',options:[]}
-  if(typeof stored.ruleId==='string')return {ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}
-  return {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+  const build=typeof stored.ruleId==='string'?{ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}:
+    {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+  if(build.ruleId==='dw.kr@1'&&retiredForms[build.formId])build.formId='dw.playbook@2'
+  return build
+}
+
+// What a retired form held that the current one has no field for.
+export function retiredNotes(stored,sheet){
+  const formId=typeof stored?.ruleId==='string'?stored.formId:stored?.form?.id
+  if(!retiredForms[formId]||!sheet)return null
+  const notes=Object.entries(retiredFields).filter(([k])=>typeof sheet[k]==='string'&&sheet[k].trim())
+    .map(([k,label])=>[label,sheet[k].trim()])
+  return notes.length?notes:null
 }
 
 export function buildSheet(ruleId='simple@1',options=[]){
@@ -1146,7 +1162,8 @@ export function targetLabel(kit,target){
   return target
 }
 function findGroup(kit,key){
-  const data=kit.start.data
+  const data=kit.start?.data
+  if(!data)return null
   for(const source of [data.moves,data.spells,data.gear])
     for(const job of Object.values(source||{}))for(const g of job?.groups||[])if(g.key===key)return g
   return null
@@ -1327,7 +1344,13 @@ export async function roomAction(c,p,model,tools){
     return
   }
   if(p.type==='applyReflection')return roomApply(c,p,r,option,tools)
-  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  const again=p.type==='reflect'&&p.again===true
+  roomCheck(!r.proposal||again,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  if(['deleteMessage','pickAnswer'].includes(p.type)){
+    editMessages(r,p)
+    c.rooms[option.id]=r
+    return
+  }
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
@@ -1339,17 +1362,28 @@ export async function roomAction(c,p,model,tools){
       '이미 반영한 답변은 다시 받을 수 없어요.')
     const speaker=retry?last.role:p.speaker
     roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
+    // Resending an edited message replaces it and everything after it, but
+    // only once the new answer has arrived: a failed request changes nothing.
+    const from=p.replaceFrom
+    if(from!==undefined){
+      roomCheck(!retry&&Number.isInteger(from)&&from>=r.cursor&&from<r.messages.length&&
+        r.messages[from].role==='me'&&r.messages[from].text===p.replaceText,
+        '고치려던 메시지가 바뀌었거나 이미 반영됐어요. 다시 골라 주세요.')
+    }
     const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
-    const history=retry?r.messages.slice(0,-2):r.messages
-    const latest={...context,speaker,messages:history.slice(-roomBatch),text}
+    const history=retry?r.messages.slice(0,-2):from!==undefined?r.messages.slice(0,from):r.messages
+    const latest={...context,speaker,messages:history.slice(-roomBatch).map(plain),text}
     if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
     const answer=await model('talk',actors[speaker],latest,data=>{
       roomShape(data,['text'])
       return roomText(data.text,'답변')
     })
-    if(retry)last.text=answer
-    else{
+    if(retry){
+      last.alts=[last.text,...(last.alts||[])].slice(0,answerKeep-1)
+      last.text=answer
+    }else{
+      if(from!==undefined)r.messages.splice(from)
       r.messages.push({role:'me',text},{role:speaker,text:answer})
       trimRoom(r)
     }
@@ -1362,7 +1396,8 @@ export async function roomAction(c,p,model,tools){
     const scope=reflectionScope(c,tools,sheet)
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
-      messages:r.messages.slice(from,to)}
+      ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
+      messages:r.messages.slice(from,to).map(plain)}
     const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
     const base={}
     for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
@@ -1370,6 +1405,30 @@ export async function roomAction(c,p,model,tools){
   }
   c.rooms??={}
   c.rooms[option.id]=r
+}
+
+export const answerKeep=5
+// What a model sees of a message: who said it and the answer now shown.
+// Answers set aside with 다시 받기 stay in storage only.
+const plain=m=>({role:m.role,text:m.text})
+// Editing a room never touches what was already reflected: those messages
+// only live on as the room's summary. Deleting one keeps the cursor aligned.
+function editMessages(r,p){
+  const i=p.index
+  roomCheck(Number.isInteger(i)&&i>=0&&i<r.messages.length,'메시지를 찾지 못했어요.')
+  if(p.type==='deleteMessage'){
+    r.messages.splice(i,1)
+    if(i<r.cursor)r.cursor--
+    return
+  }
+  // Answers rotate: the shown one goes to the back, so repeated presses cycle.
+  // A reflected answer is part of the room's summary and stays as it is.
+  roomCheck(i>=r.cursor,'이미 반영한 답변은 바꿀 수 없어요.')
+  const m=r.messages[i]
+  roomCheck(i===r.messages.length-1&&m.role!=='me'&&m.alts?.length,'고를 수 있는 이전 답변이 없어요.')
+  const [text,...rest]=m.alts
+  m.alts=[...rest,m.text]
+  m.text=text
 }
 
 async function roomApply(c,p,r,option,tools){
@@ -1386,7 +1445,9 @@ async function roomApply(c,p,r,option,tools){
     const {state}=view.result
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
-    if(chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))||!same(tools.visible(sheet),tools.visible(c.draft))){
+    // The sheet is saved only when a sheet or pick change was chosen. A
+    // campaign or variant change leaves the draft, status and version alone.
+    if(chosen.some(x=>['sheet','pick'].includes(splitTarget(x.target)[0]))){
       const next={...sheet,...state.sheet}
       if(!state.sheet.picks)delete next.picks
       await tools.save(tools.read(next))
@@ -1418,6 +1479,92 @@ export function updatePreparation(c,tools){
   if(computed.length)lines.push(computed.map(x=>x.label+' '+x.value).join(' / '))
   if(tools.start)for(const [key,value] of tools.start.lines(sheet))lines.push(key+' · '+value)
   c.preparation={session:1,version:c.version,status:c.status,summary:lines.join('\n')}
+}
+
+// versions.js
+// Version history for the things the AI reads as settled material: my
+// sheet, the campaign, the response guides and the friend's PC. Each
+// successful request records the live value when it differs from every kept
+// version. The version equal to the live value is the one in use; choosing
+// another version makes it live, and editing from there starts a new one.
+// Chat rooms keep their own messages and are not versioned.
+export const versionKinds={sheet:{limit:20,label:'내 시트'},plan:{limit:20,label:'캠페인'},
+  guides:{limit:10,label:'응답 지침'},friend:{limit:5,label:'친구 PC'}}
+export const guideLabels={common:'공통 지침',talk:'준비방 대화 지침',reflect:'대화 반영 지침',
+  friend:'친구 PC 작성 지침',review:'GM 검수 지침'}
+
+const sameVersion=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+const emptyVersion=v=>v===null||v===undefined||(typeof v==='string'?!v.trim():Array.isArray(v)?!v.length:
+  typeof v==='object'?Object.values(v).every(emptyVersion):false)
+
+export function liveValue(c,kind){
+  const value=kind==='sheet'?c.draft:kind==='plan'?c.plan:
+    kind==='guides'?{guides:c.guides||{},preset:c.preset||null}:c.friend?{pc:c.friend,reason:c.reason||''}:null
+  return emptyVersion(value)?null:value
+}
+
+// Sheets and PCs only make sense under the rule they were written for.
+const ruled=kind=>kind==='sheet'||kind==='friend'
+export function versionFits(c,kind,item){
+  return !ruled(kind)||!item.build||item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
+}
+
+// `legacy` marks what a table made with a retired form held when first
+// opened: restored as it was, without the checks of the current form.
+export function trackVersions(c,source,at=Date.now(),legacy=false){
+  c.versions??={}
+  for(const [kind,{limit}] of Object.entries(versionKinds)){
+    const value=liveValue(c,kind)
+    const v=c.versions[kind]??={list:[],active:null,seq:0}
+    if(value===null){v.active=null;continue}
+    const hit=v.list.find(x=>versionFits(c,kind,x)&&sameVersion(x.value,value))
+    if(hit){v.active=hit.id;continue}
+    v.seq++
+    v.list.push({id:v.seq,at,source,value:JSON.parse(JSON.stringify(value)),
+      ...(ruled(kind)?{build:{ruleId:c.build.ruleId,formId:c.build.formId}}:{}),...(legacy&&ruled(kind)?{legacy:true}:{})})
+    v.active=v.seq
+    // Drop the oldest kept versions, never the one in use.
+    while(v.list.length>limit)v.list.splice(v.list.findIndex(x=>x.id!==v.active),1)
+  }
+}
+
+export function findVersion(c,kind,id){
+  return c.versions?.[kind]?.list.find(x=>x.id===id)
+}
+
+const versionText=v=>{
+  const text=typeof v==='string'?v:JSON.stringify(v)
+  return !text?'빈칸':text.length>60?text.slice(0,60)+'…':text
+}
+
+// What would change if `next` became live, as "label · before → after".
+export function ruleName(item){
+  return ruleBooks.find(r=>r.id===item.build?.ruleId)?.name||item.build?.ruleId||''
+}
+export function versionDiff(kind,kit,now,next){
+  const lines=[]
+  const add=(label,a,b,show=versionText)=>{if(!sameVersion(a??'',b??''))lines.push(label+' · '+show(a)+' → '+show(b))}
+  if(kind==='plan')for(const [k,label] of Object.entries(planLabels))add(label,now?.[k],next?.[k])
+  if(kind==='guides'){
+    for(const [k,label] of Object.entries(guideLabels))add(label,now?.guides?.[k],next?.guides?.[k])
+    // The screen gets block names and a digest of the stored copy, never text.
+    const blocks=p=>p?p.name+' · '+p.blocks.map(b=>b.name||b.id).join(', '):'사용 안 함'
+    const ids=p=>p?[p.id,...p.blocks.map(b=>b.id)]:null
+    if(!sameVersion(ids(now?.preset),ids(next?.preset)))add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    else if(now?.preset&&now.preset.digest!==next.preset.digest)lines.push('프리셋 블록 본문 · 같은 블록이지만 저장해 둔 복사본이 달라요')
+  }
+  if(kind==='sheet'||kind==='friend'){
+    const a=(kind==='friend'?now?.pc:now)||{},b=(kind==='friend'?next?.pc:next)||{}
+    for(const k of Object.keys(kit.labels))add(kit.labels[k],a[k],b[k])
+    const groups=new Set([...Object.keys(a.picks||{}),...Object.keys(b.picks||{})])
+    for(const g of groups){
+      const t='pick.'+g
+      if(!sameVersion(a.picks?.[g]??[],b.picks?.[g]??[]))
+        lines.push(targetLabel(kit,t)+' · '+describeValue(kit,a,t,a.picks?.[g]??[])+' → '+describeValue(kit,b,t,b.picks?.[g]??[]))
+    }
+    if(kind==='friend')add('선택 이유',now?.reason,next?.reason)
+  }
+  return lines
 }
 
 // response.js
@@ -1606,7 +1753,10 @@ export async function readBlocks(api,user,presetId){
 
 export function presetInfo(p){
   if(!p)return null
-  return {id:p.id,name:p.name,blocks:p.blocks.map(({id,name,enabled,size})=>({id,name,enabled,size}))}
+  // A digest tells stored copies apart without sending their text.
+  let h=2166136261
+  for(const ch of JSON.stringify(p.blocks))h=Math.imul(h^ch.codePointAt(0),16777619)>>>0
+  return {id:p.id,name:p.name,digest:h.toString(36),blocks:p.blocks.map(({id,name,enabled,size})=>({id,name,enabled,size}))}
 }
 
 // Settings never invalidate pending proposals: a proposal is checked against
@@ -1713,14 +1863,18 @@ export function compose(c,task,actor,card,latest,kit){
 
 
 
+
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
 // Records kept per table. Older entries are dropped when a request saves.
 const keep={log:300,history:10}
 function view(c) {
-  const {friend,preset,...rest}=c
+  const {friend,preset,versions,...rest}=c
   try{
-    return {...rest,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
+    // Preset text never goes to the screen, in history either.
+    const kept=versions&&Object.fromEntries(Object.entries(versions).map(([k,v])=>[k,k!=='guides'?v:
+      {...v,list:v.list.map(x=>({...x,value:{...x.value,preset:presetInfo(x.value.preset)}}))}]))
+    return {...rest,versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
   }catch{
     return {id:c.id,title:c.title,unavailable:true}
   }
@@ -1728,10 +1882,29 @@ function view(c) {
 // Bring a table saved by an older release to the current shape in memory.
 // It is written back only when a request on that table saves.
 function upgrade(c){
+  // Retired forms: keep the fields the new form lacks, once, beside the
+  // untouched approved copy, history and friend PC.
+  const old=c.build?.formId??c.build?.form?.id
+  const retired=retiredForms[old]
+  if(retired&&!c.legacy){
+    const notes={draft:retiredNotes(c.build,c.draft),approved:retiredNotes(c.build,c.approved)}
+    c.legacy={form:retired,...Object.fromEntries(Object.entries(notes).filter(([,v])=>v))}
+  }
   c.build=normalizeBuild(c.build)
+  // The draft takes the current form's shape; what it drops is in c.legacy.
+  // The approved copy, history and friend PC keep their original fields.
+  if(retired&&c.draft)try{c.draft=sheetKit(c.build).read(c.draft)}catch{}
+  // Tables saved before version history start with what they hold now.
+  if(!c.versions)trackVersions(c,'이전 저장본',c.log?.at(-1)?.at,!!retired)
   for(const key of ['suggestion','settingsVersion','planVersion'])delete c[key]
   for(const [id,r] of Object.entries(c.rooms||{}))c.rooms[id]=normalizeRoom(r)
   return c
+}
+// Where a recorded version came from, in the user's words.
+function versionSource(c,p){
+  if(p.type==='applyReflection')return (roomOptions(c).find(r=>r.id===p.room)?.label||'준비방')+' 대화 반영'
+  return {create:'모임 열기',save:'초안 저장',submit:'제출',editPlan:'직접 저장',settings:'응답 설정 저장',
+    friend:p.again?'친구 다시 작성':'친구 작성',useVersion:'판 선택',chooseBuild:'룰 변경'}[p.type]||'저장'
 }
 function members(chat) {
   const ids=chat.metadata?.character_ids
@@ -1914,6 +2087,9 @@ export function start(api){
       case 'reflect':
       case 'discardReflection':
       case 'applyReflection':
+      case 'deleteMessage':
+      case 'rewind':
+      case 'pickAnswer':
         await roomAction(c,p,model,{...kit,save})
         break
       case 'presetList': return {presets:await listPresets(api,user)}
@@ -1943,8 +2119,46 @@ export function start(api){
         check(c.status==='보완 요청'&&clean(p.text),'보완 요청에 대한 의견을 적어 주세요.')
         log(c.me.name+' · 반론 및 설명 — '+clean(p.text),true)
         break
+      case 'removeFriend':
+        check(c.friend,'지울 친구 PC가 없어요.')
+        log(c.player.name+'의 PC 삭제 · '+c.friend.name)
+        delete c.friend;delete c.reason
+        break
+      case 'useVersion': {
+        const kind=p.kind,found=findVersion(c,kind,p.versionId)
+        check(found,'고를 판을 찾지 못했어요.')
+        check(c.versions[kind].active!==found.id,'이미 사용 중인 판이에요.')
+        check(versionFits(c,kind,found),'다른 룰로 쓴 판은 지금 룰에 적용할 수 없어요.')
+        const v=structuredClone(found.value)
+        if(kind==='sheet')save(read(v))
+        if(kind==='plan')c.plan=v
+        if(kind==='guides'){c.guides=v.guides;c.preset=v.preset}
+        if(kind==='friend'){
+          check(c.player,'참가자가 없어요.')
+          const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
+          if(found.legacy){
+            // A PC from a retired form comes back as it was; choices that
+            // form never had stay unwritten. Duplicate jobs are still refused.
+            for(const k of kit.rule.unique)check(!v.pc[k]||!occupied.some(s=>s[k]===v.pc[k]),kit.labels[k]+' 항목이 겹쳐요.')
+            c.friend=v.pc
+          }else{
+            const pc=read(visible(v.pc))
+            validate(pc,occupied)
+            c.friend=pc
+          }
+          c.reason=v.reason
+        }
+        log({sheet:'내 시트',plan:'캠페인',guides:'응답 지침',friend:'친구 PC'}[kind]+' · '+found.id+'번 판 사용')
+        break
+      }
+      case 'deleteTable':
+        check(clean(p.title)===c.title,'삭제할 모임 이름을 정확히 적어 주세요.')
+        db.list=db.list.filter(x=>x!==c)
+        break
       case 'friend': {
-        check(!c.friend,'이미 친구의 시트가 있어요.')
+        const again=p.again===true
+        check(!c.friend||again,'이미 친구의 시트가 있어요.')
+        check(c.friend||!again,'다시 받을 친구 PC가 없어요.')
         check(c.player,'참가자가 없어요.')
         const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
         const unavailable=Object.fromEntries(kit.rule.unique.map(k=>[k,occupied.map(s=>s[k])]))
@@ -1958,7 +2172,7 @@ export function start(api){
         })
         c.friend=r.pc
         c.reason=r.reason
-        log(c.player.name+'의 PC 공개 · '+r.pc.name)
+        log(c.player.name+'의 PC '+(again?'다시 작성':'공개')+' · '+r.pc.name)
         break
       }
       case 'plan':
@@ -1980,6 +2194,7 @@ export function start(api){
       default: throw Error('지원하지 않는 요청이에요.')
     }
     if(['submit','review','reply'].includes(p.type))updatePreparation(c,kit)
+    if(p.type!=='deleteTable')trackVersions(c,versionSource(c,p))
     if(c.log.length>keep.log)c.log.splice(0,c.log.length-keep.log)
     if(c.history.length>keep.history)c.history.splice(0,c.history.length-keep.history)
     if(job){

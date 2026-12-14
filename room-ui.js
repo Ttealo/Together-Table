@@ -1,11 +1,12 @@
 import {buildPicker} from './sheet-ui.js'
+import {versionPanel} from './version-ui.js'
 import {houseOptions} from './packs.js'
 import {roomBatch,roomOptions,planLabels,canChangeRules,blankForBuild,previewReflection} from './rooms.js'
 
 // The room sits beside one document view (my sheet or the campaign). One
 // reflection covers both; the review shows every change and its result.
 export function roomDesk(c,kit,state,cols,main,side,read,ui){
-  const {el,button,field,send,render}=ui
+  const {el,button,field,send,render,confirm}=ui
   const rooms=roomOptions(c)
   const room=rooms.find(x=>x.id===state.room)||rooms[0]
   const id=state.room=room.id
@@ -22,6 +23,11 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   side.prepend(controls)
   const names={me:c.me.name,gm:c.gm.name,friend:c.player?.name,helper:'AI 도우미'}
   const local=state.forms[id]??={speaker:room.speakers[0],text:''}
+  // Editing a sent message happens only on screen until 보내기 succeeds.
+  const editing=local.editing
+  if(editing&&(r.messages[editing.index]?.text!==editing.text||editing.index<r.cursor)){
+    local.text=editing.saved;delete local.editing
+  }
   const rail=el('div',null,'tt-rail'),tabs=el('div',null,'tt-mobile-tabs')
   cols.classList.add('tt-desk')
   cols.prepend(rail)
@@ -72,14 +78,23 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   }
   for(const [i,m] of r.messages.entries()){
     if(r.cursor&&i===r.cursor)feed.append(el('small','여기부터 미반영 대화','tt-divider'))
-    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':''))
+    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(local.editing&&i>=local.editing.index?' tt-replacing':''))
     line.append(el('small',names[m.role]),el('p',m.text))
     feed.append(line)
-  }
-  if(!pick&&r.messages.length>=2&&r.cursor<=r.messages.length-2){
-    const regen=button(feed,'답변 다시 받기',()=>send('regenerate',{room:id}))
-    regen.classList.add('tt-small-btn')
-    regen.title='새 답변에 성공하면 직전 답변을 교체해요. 최대 2회 호출.'
+    if(pick)continue
+    const tools=el('div',null,'tt-message-tools')
+    line.append(tools)
+    const last=i===r.messages.length-1
+    if(last&&m.role!=='me'&&i>=r.cursor&&r.messages[i-1]?.role==='me')
+      button(tools,'다시 받기',()=>send('regenerate',{room:id})).title='새 답변에 성공하면 바꿔요. 이전 답변은 남아요. 최대 2회 호출.'
+    if(last&&i>=r.cursor&&m.alts?.length)button(tools,'다른 답변 '+(m.alts.length+1)+'개 중 넘기기',()=>send('pickAnswer',{room:id,index:i}))
+    if(m.role==='me'&&i>=r.cursor&&!local.editing)button(tools,'고쳐 보내기',()=>{
+      local.editing={index:i,text:m.text,saved:local.text}
+      local.text=m.text
+      render()
+    }).title='입력창에서 고친 뒤 보내면 이 메시지부터 뒤의 대화를 새 대화로 바꿔요.'
+    confirm(tools,'지우기',i<r.cursor?'이미 반영한 내용은 시트와 기억 요약에 그대로 남아요.':'이 메시지만 지워요.',
+      ()=>send('deleteMessage',{room:id,index:i}))
   }
   const compose=el('div',null,'tt-compose')
   if(pick){
@@ -99,20 +114,30 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     input.value=local.text
     input.oninput=()=>{local.text=input.value;submit.disabled=!input.value.trim()}
     const actions=el('div',null,'tt-chat-actions')
-    const post=()=>{if(input.value.trim())send('talk',{room:id,speaker:local.speaker,text:input.value})}
+    const edit=local.editing
+    const post=()=>{if(input.value.trim())send('talk',{room:id,speaker:local.speaker,text:input.value,
+      ...(edit?{replaceFrom:edit.index,replaceText:edit.text}:{})})}
     const submit=button(actions,'보내기',post,true)
     input.oninput()
     input.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();post()}
     }
     actions.prepend(input)
+    if(edit){
+      const banner=el('div',null,'tt-editing')
+      banner.append(el('small','고쳐 보내는 중 · 이 메시지부터 대화 '+(r.messages.length-edit.index)+'개를 새 대화로 바꿔요. 보내서 답을 받기 전에는 아무것도 지워지지 않아요.'))
+      button(banner,'고치기 취소',()=>{local.text=edit.saved;delete local.editing;render()})
+      compose.append(banner)
+    }
     compose.append(row,actions)
     const foot=el('div',null,'tt-reflect')
     foot.append(el('small','미반영 대화 '+pending+'개'+(pending>roomBatch?' · 앞에서 '+roomBatch+'개씩':'')))
     const trigger=button(foot,'지금까지 대화 반영',()=>send('reflect',{room:id,sheet:kit.visible(read())}))
-    trigger.disabled=!pending||!!planState?.dirty
-    if(planState)planState.update=()=>{trigger.disabled=!pending||planState.dirty}
-    compose.append(foot,el('small',planState?.dirty?'캠페인 편집을 먼저 저장하거나 취소해 주세요.':
+    // An unsaved campaign edit blocks reflection whichever document is shown.
+    const planDirty=()=>!!state.planDraft
+    trigger.disabled=!pending||planDirty()
+    if(planState)planState.update=()=>{trigger.disabled=!pending||planDirty()}
+    compose.append(foot,el('small',planDirty()?'저장하지 않은 캠페인 편집이 있어요. 캠페인·룰에서 저장하거나 취소해 주세요.':
       '시트·직업 선택·캠페인·룰 변형을 한 번에 정리해요. 공개 칸만 보내요. 최대 2회 호출.'))
   }
   chat.append(head,feed,compose)
@@ -159,19 +184,30 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
       if(groups.plan.length)result.append(el('small','캠페인·룰 · 모임 전체에 공개'),el('p',groups.plan.join('\n')))
       if(view.stats.length)result.append(el('small','다시 계산되는 값'),el('p',view.stats.join('\n')))
       for(const effect of view.effects)result.append(el('p',effect,'tt-warning'))
-      if(groups.sheet.length&&c.status!=='작성 중')result.append(el('small','제출·승인된 시트는 새 판 초안이 되고, 다시 제출해 검수받아야 해요.'))
+      if(groups.sheet.length){
+        // The sheet is saved as shown on screen, so name the other edits too.
+        const local=read(),saved=kit.read(c.draft||{})
+        const changed=new Set(view.changes.map(x=>x.target.split('.')[1]))
+        const other=Object.keys(kit.labels).filter(k=>!changed.has(k)&&(local[k]??'')!==(saved[k]??'')).map(k=>kit.labels[k])
+        if(!fields.some(t=>t.startsWith('pick.'))&&JSON.stringify(local.picks||{})!==JSON.stringify(saved.picks||{}))other.push('직업 선택')
+        if(other.length)result.append(el('small','화면에서 고친 다른 칸도 함께 저장해요 · '+other.join(', ')))
+        if(c.status!=='작성 중')result.append(el('small','제출·승인된 시트는 새 판 초안이 되고, 다시 제출해 검수받아야 해요.'))
+      }else if(fields.length)result.append(el('small','내 시트는 바뀌지 않아요. 저장하지 않은 시트 편집도 화면에 그대로 남아요.'))
     }
     apply.disabled=!!view.error
     apply.textContent=fields.length?'선택 반영 후 저장':'요약만 반영'
   }
   for(const box of boxes)box.onchange=update
   update()
+  button(review,'제안 다시 받기',()=>send('reflect',{room,again:true,sheet:kit.visible(read())})).title=
+    '새 제안이 검사를 통과한 뒤에만 바꿔요. 최대 2회 호출.'
   button(review,'제안 버리기',()=>send('discardReflection',{room}))
   if(pick.to<r.messages.length)review.append(el('small','다음에 정리할 대화 '+(r.messages.length-pick.to)+'개'))
   return review
 }
 
-function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasLocalSheet}){
+function planDocument(c,kit,state,side,pending,ui){
+  const {el,field,button,send,render,hasLocalSheet}=ui
   const draft=state.planDraft
   const local={dirty:!!draft}
   const s=el('section',null,'tt-plan')
@@ -199,7 +235,7 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
   }
   if(ruleControls.length)s.append(el('small',mutable?'첫 제출이나 친구 PC 작성 전까지 바꿀 수 있어요.':'제출한 시트를 보호하기 위해 변형은 고정돼요.'))
   for(const [k,label] of Object.entries(planLabels)){
-    const input=field(s,label,draft?.plan[k]??c.plan?.[k]??'',null,true)
+    const input=field(s,label,draft?.plan?.[k]??c.plan?.[k]??'',null,true)
     input.dataset.plan=k
     input.maxLength=1200
     input.disabled=pending
@@ -209,8 +245,17 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
   s.append(el('small','메모에 쓴 룰은 GM과 직접 확인해요. 체크한 변형만 자동 계산에 반영돼요.'))
   const status=el('small',null,'tt-review-note')
   s.append(status)
-  const save=button(s,'캠페인 저장',()=>send('editPlan',state.planDraft),true)
+  // The draft keeps only the fields edited here, with the value each had
+  // then. Saved values that changed meanwhile (a reflection) stay unless
+  // the same field was edited; that clash is shown before saving.
+  const clashes=Object.keys(draft?.plan||{}).filter(k=>(draft.base?.[k]??'')!==(c.plan?.[k]??''))
+  if(clashes.length)s.append(el('p','편집하는 동안 저장된 값도 바뀐 칸 · '+clashes.map(k=>planLabels[k]).join(', ')+
+    '\n저장하면 지금 입력한 내용으로 덮어써요. 저장된 값을 보려면 편집 취소를 누르세요.','tt-warning'))
+  const save=button(s,'캠페인 저장',()=>send('editPlan',{plan:state.planDraft.plan,
+    ...(state.planDraft.changes?{changes:state.planDraft.changes}:{})}),true)
   const discard=button(s,'편집 취소',()=>{delete state.planDraft;render()})
+  versionPanel(s,c,'plan',kit,ui,{warning:'저장하지 않은 캠페인 편집은 사라져요.',
+    blocked:pending?'검토 중인 반영 제안을 먼저 처리해 주세요.':''})
   function sync(){
     status.textContent=pending?'검토 중인 반영 제안을 먼저 처리해 주세요.':local.dirty?'편집 중 · 대화를 반영하기 전에 저장해 주세요.':''
     save.disabled=pending||!local.dirty
@@ -219,9 +264,16 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
     local.update?.()
   }
   function change(){
-    state.planDraft={plan:Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value])),
-      ...(mutable?{changes:ruleControls.filter(n=>n.checked).map(n=>n.value)}:{})}
-    local.dirty=true
+    const base={...(state.planDraft?.base||{})},plan={}
+    for(const [k,n] of Object.entries(inputs)){
+      const was=k in base?base[k]:c.plan?.[k]??''
+      if(n.value!==was||k in (state.planDraft?.plan||{})){plan[k]=n.value;base[k]=was}
+    }
+    const changes=ruleControls.filter(n=>n.checked).map(n=>n.value)
+    const optionsChanged=mutable&&JSON.stringify([...changes].sort())!==JSON.stringify([...c.build.options].sort())
+    if(!Object.keys(plan).length&&!optionsChanged)delete state.planDraft
+    else state.planDraft={plan,base,...(optionsChanged?{changes}:{})}
+    local.dirty=!!state.planDraft
     sync()
   }
   sync()

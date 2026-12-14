@@ -195,7 +195,8 @@ test('모임에는 룰 ID만 저장하고 자료는 현재 판에서 읽으며 �
   // 0.6.0 저장본은 전체 사본을 담았지만 ID만 다시 읽는다.
   const legacy={rule:{id:ruleId},form:{id:'dw.playbook@2'},patches:[{id:'dw.extra-hp@1'}],start:{moves:{}}}
   assert.deepEqual(sheetKit(legacy).derived(sheet),kit.derived(sheet))
-  assert.throws(()=>sheetKit({ruleId,formId:'dw.story@1',options:[]}),/지원하지 않아요/)
+  assert.equal(sheetKit({ruleId,formId:'dw.story@1',options:[]}).form.id,'dw.playbook@2')
+  assert.throws(()=>sheetKit({ruleId,formId:'dw.story@9',options:[]}),/지원하지 않아요/)
   const f=await table()
   sheet.picks.secret=['비공개']
   assert.equal((await f.send('save',{sheet})).ok,false)
