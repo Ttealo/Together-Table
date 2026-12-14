@@ -17,6 +17,6 @@ async function bundle(entry,modules){
   }
   await writeFile('dist/'+entry+'.js',parts.join('\n\n')+'\n')
 }
-const shared=['packs','rules','rooms']
+const shared=['packs','rules','rooms','planning','response']
 await bundle('backend',[...shared,'creation'])
-await bundle('frontend',[...shared,'sheet-ui','room-ui'])
+await bundle('frontend',[...shared,'sheet-ui','room-ui','response-ui'])

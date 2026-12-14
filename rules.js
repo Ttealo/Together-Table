@@ -121,6 +121,7 @@ export function sheetKit(build){
   }
   function guidance(task){
     const info={rule:rule.name,form:form.name,conditions:summary}
+    if(form.jobPrompts)info.jobPrompts=form.jobPrompts
     if(choices)info.options=choices.rows
     if(rule.derived?.length){
       info.computed=rule.derived

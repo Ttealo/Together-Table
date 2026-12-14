@@ -1,6 +1,7 @@
 // The host supplies full preset objects. Keep bodies on the backend and
 // import only the selected blocks, once, on explicit confirmation.
-const guideKeys = ['common','talk','reflect','assist','partner','friend','review']
+import {configureResponses} from './response.js'
+const guideKeys = ['common','talk','gmTalk','friendTalk','helperTalk','plan','reflect','assist','partner','friend','review']
 const insist = (ok, message) => { if (!ok) throw Error(message) }
 const stringValue = (v, limit, label) => {
   insist(typeof v === 'string' && v.length <= limit, label+'은 '+limit+'자 이내로 작성해 주세요.')
@@ -42,7 +43,8 @@ export function presetInfo(p){
 export async function configure(api,user,c,p){
   if(p.baseSettings!==undefined)insist(p.baseSettings===(c.settingsVersion||0),
     '다른 창에서 지침이 바뀌었어요. 입력을 복사해 두고 편집 취소 후 새 설정을 확인하세요.')
-  const before=JSON.stringify([c.guides||{},c.preset??null])
+  const before=JSON.stringify([c.guides||{},c.preset??null,c.responses??null])
+  if(p.responses!==undefined)await configureResponses(api,user,c,p)
   const guides={...c.guides}
   for(const k of guideKeys){
     if(p.guides?.[k]!==undefined) guides[k]=stringValue(p.guides[k],k==='common'?4000:2000,'추가 지침')
@@ -62,7 +64,7 @@ export async function configure(api,user,c,p){
     }
   }
   c.guides=guides
-  if(before!==JSON.stringify([c.guides,c.preset??null])){
+  if(before!==JSON.stringify([c.guides,c.preset??null,c.responses??null])){
     c.settingsVersion=(c.settingsVersion||0)+1
     if(c.suggestion)c.suggestion.outdated=true
   }
@@ -79,7 +81,7 @@ export function checkTarget(c,field,mode,writable){
   if(mode==='partner')insist(c.player,'참여 중인 친구가 없어요.')
 }
 
-const protocol = `투게더 테이블에서 시트를 함께 준비한다. 이번 작업의 역할과 작성 권한을 지킨다.
+const protocol = `투게더 테이블에서 캠페인과 규칙, 시트를 함께 준비한다. 이번 작업의 역할과 작성 권한을 지킨다.
 시트의 PC, 그 PC를 연기하는 사람, GM을 구별한다. 사용자와 다른 참가자의 반응·동의·판정·과거 경험을 대신 확정하지 않는다.
 이미 채택한 값, 고정한 설정, 제작 조건을 존중한다. 상대의 결정이 필요한 부분은 합의 전 제안으로 둔다.
 시트 문장은 극중의 기록으로 쓰고 테이블에서 하는 말은 별도 필드로 구분한다. 규칙을 모르면 꾸며내지 않는다.
@@ -105,8 +107,14 @@ comment는 지금 친구에게 건네는 짧은 한마디다. 친한 사이라�
 reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 설명한다. 각 값은 600자 이내다.`,
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
 gm은 진행자 입장에서 모호한 조건을 짚고 필요한 질문을 한다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕는다.
+모임 제목만으로 캠페인이 이미 정해졌다고 가정하지 않는다. “뭘 할까?”라면 진행을 시작하거나 시트부터 요구하지 말고, 현재 룰을 바탕으로 취향이 갈릴 만한 소재나 시작 상황을 한두 가지 제안해 함께 고른다. 룰 협의가 주제라면 원래 조건, 가능한 변형과 영향, 별도 합의가 필요한 메모를 구별한다.
+저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
 사용자가 묻는 룰, 배경, 관계, 진행 방법도 의논할 수 있다. 제안을 결정이나 승인으로 여기지 않는다. 다른 방의 사정이나 아직 공유하지 않은 시트 내용을 안다고 말하지 않는다. 시트를 고쳤다고 주장하지 않는다.
 {"text":"1000자 이내의 답장"}`,
+  plan:`공개할 캠페인 준비 기록을 정리한다. 현재 저장본을 우선하고, 이 방의 이번 messages에서 합의하거나 명시적으로 요청한 변경만 한 번씩 제안한다. 개인적인 대화나 GM의 비밀은 공개 문장에 옮기지 않는다. 아이디어, 철회, 농담과 합의는 구분한다. 결말이나 PC 선택을 미리 고정하지 않는다.
+editable에 있는 항목은 항목 전체를 1200자 이내로 작성한다. 실제 규칙 변경은 houseOptions 목록에 있는 id만 field로 쓰고 value는 true 또는 false다. 동의가 없으면 바꾸지 않는다. 기타 하우스 룰은 합의한 경우에만 agreements에 수동 메모로 넣는다. reason에 변경 근거를 600자 이내로 적는다.
+summary는 이 방에서만 볼 이전 요약과 이번 합의·미결을 합쳐 1000자 이내로 쓴다. 바꿀 것이 없으면 changes는 빈 배열이다.
+{"changes":[{"field":"premise","value":"줄거리","reason":"사용자가 선택한 근거"}],"summary":"대화 요약"}`,
   reflect:`누구도 연기하지 않는 정리자다. 이번 자료는 사용자의 PC 시트다. 현재 sheet와 방의 요약을 참고하고 이번 messages에서 구체적으로 반영을 원한 내용만 골라라.
 사용자가 직접 쓴 최신 시트를 우선한다. 반론·철회·농담·거절·미합의 상태를 존중한다. 초안의 사실과 다른 참가자의 동의를 꾸며내지 않는다.
 editable에 명시된 칸에만 한 번씩, 달라진 문장 전체를 제안한다. reason에 어떤 발언 때문에 어떻게 고쳤는지 쓴다. 각 값 600자 이내다. 수정할 것이 없으면 changes는 빈 배열이다.
@@ -130,11 +138,12 @@ export function compose(c,task,actor,card,latest,kit){
   const system=[
     protocol,
     '이 판의 공통 지침\n'+(guides.common||'없음'),
-    '모임과 제작 조건\n'+JSON.stringify({title:c.title,rules:c.rules,player:c.me.name}),
+    '모임과 제작 조건\n'+JSON.stringify({title:c.title,rules:c.rules,campaign:c.plan||{},player:c.me.name}),
     '이 모임의 룰과 시트 양식\n'+kit.guidance(task),
     ...blocks.map(b=>'선택한 프리셋 지침\n'+b),
     '이번 역할과 작업\n'+jobs[task],
-    '이 작업의 추가 지침\n'+(guides[task]||'없음')
+    '이 작업의 추가 지침\n'+(guides[task]||'없음'),
+    ...(task==='talk'?['답변자 지침\n'+(guides[latest.speaker+'Talk']||'없음')]:[])
   ].join('\n\n')
   const messages=[{role:'system',content:system}]
   if(card)messages.push({role:'user',content:JSON.stringify({

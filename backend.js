@@ -1,3 +1,6 @@
+import {listResponseConnections,listResponseModels,responseOptions} from './response.js'
+import {planningAction,canChangeRules,changeBlankBuild} from './planning.js'
+import {houseOptions} from './packs.js'
 // Together Table · Spindle backend
 import { listPresets, readBlocks, presetInfo, configure, lockList, checkTarget, compose, partialRequest, proposal } from './creation.js'
 import {buildSheet,sheetKit} from './rules.js'
@@ -38,13 +41,46 @@ function remember(c, ids) {
   }
   return summary.join(' · ').slice(0,1700)
 }
-async function generate(api,user,c,kit,task,actor,latest,parse) {
+function providerFailure(error){
+  // Never surface provider error bodies, URLs or credentials to the frontend.
+  const detail=String(error?.message||error||'')
+  const code=Number(error?.status||error?.statusCode||detail.match(/\b(401|403|404|429)\b/)?.[1])
+  const limit='요청 한도에 도달했어요. 잠시 기다리거나 연결을 바꿔 주세요.'
+  const auth='연결 인증에 실패했어요. Lumiverse의 연결과 권한을 확인해 주세요.'
+  const model='요청한 모델을 찾지 못했어요. 응답 설정의 연결과 모델 ID를 확인해 주세요.'
+  if(code===429)return limit
+  if(code===401||code===403)return auth
+  if(code===404)return model
+  if(/rate.?limit|quota/i.test(detail))return limit
+  if(/context.length|context.window|too many tokens/i.test(detail))return '입력이 모델의 문맥 한도를 넘었어요. 지침을 줄이거나 더 긴 문맥을 지원하는 모델을 선택해 주세요.'
+  if(/model not found|invalid model/i.test(detail))return model
+  if(/auth|permission|api.?key/i.test(detail))return auth
+  if(/timeout|timed out|시간 초과/i.test(detail))return '모델 응답 시간이 초과됐어요. 잠시 후 다시 시도해 주세요.'
+  return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
+}
+
+async function generate(api,user,c,kit,job,task,actor,latest,parse) {
+  const role=task==='talk'?latest.speaker+'Talk':task
+  const {signal}=job.controller
+  signal.throwIfAborted()
+  job.report('prepare',0)
   const card=actor?await api.characters.get(actor.id,user):null
   check(!actor||card,'캐릭터 카드를 찾을 수 없어요.')
+  const options=await responseOptions(api,user,c,role)
   const messages=compose(c,task,actor||{name:'AI 도우미'},card,latest,kit)
-  for(let i=0;i<2;i++){
-    const result=await api.generate.quiet({type:'quiet',userId:user,messages,parameters:{max_tokens:task==='reflect'?2600:1600,temperature:task==='reflect'?0.3:0.7}})
-    check(!result?.error,'모델 호출에 실패했어요. 본편 연결을 확인해 주세요.')
+  for(let attempt=1;attempt<=2;attempt++){
+    signal.throwIfAborted()
+    job.report('generate',attempt,options.parameters.model)
+    let result
+    try{
+      result=await api.generate.quiet({type:'quiet',userId:user,messages:[...messages],signal,
+        ...options,parameters:{...options.parameters}})
+      if(result?.error)throw result.error
+    }catch(error){
+      throw Error(providerFailure(error))
+    }
+    signal.throwIfAborted()
+    job.report('check',attempt,options.parameters.model)
     try{
       const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
       return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
@@ -52,11 +88,30 @@ async function generate(api,user,c,kit,task,actor,latest,parse) {
       messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다. 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
     }
   }
-  throw Error('두 번의 응답이 형식에 맞지 않았어요. 다시 요청해 주세요. 기존 기록은 그대로예요.')
+  throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요. 출력 한도와 지침을 확인해 주세요.')
+}
+
+// Cancelling must bypass the per-chat write queue. Even if a provider
+// ignores abort or resolves late, it cannot continue this transaction.
+async function runGeneration(job,run){
+  const {signal}=job.controller
+  const timeout=setTimeout(()=>job.controller.abort('timeout'),150000)
+  let onAbort
+  try{
+    const stopped=new Promise((_,reject)=>{
+      onAbort=()=>reject(Error('중단'))
+      signal.addEventListener('abort',onAbort,{once:true})
+    })
+    return await Promise.race([run(),stopped])
+  }finally{
+    clearTimeout(timeout)
+    signal.removeEventListener('abort',onAbort)
+  }
 }
 
 export function start(api){
-  const queues=new Map()
+  const queues=new Map(),activeJobs=new Map()
+  const aiTasks=new Set(['talk','regenerate','reflect','planReflect','suggest','review','friend'])
   const path=id=>'tables/'+id+'.json'
   async function load(user,id){
     if(!await api.userStorage.exists(path(id),user)) return {schema:1,list:[],requests:[]}
@@ -64,7 +119,7 @@ export function start(api){
     check(db?.schema===1 && Array.isArray(db.list),'저장 자료를 읽을 수 없어요.')
     return db
   }
-  async function handle(p,user){
+  async function handle(p,user,job){
     const id=p.chatId
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id),'먼저 채팅을 열어 주세요.')
     const chat=await api.chats.get(id,user)
@@ -116,7 +171,10 @@ export function start(api){
     const log=(text,privateEvent=false)=>c.log.push({text,private:privateEvent,at:Date.now(),version:c.version})
     const kit=sheetKit(c.build??legacyBuild)
     const {read,visible,writable,validate}=kit
-    const model=(...args)=>generate(api,user,c,kit,...args)
+    const model=(task,actor,latest,parse)=>{
+      if(task==='talk')latest.houseOptions=canChangeRules(c)?houseOptions.filter(o=>o.base===kit.rule.id).map(o=>o.label):[]
+      return runGeneration(job,()=>generate(api,user,c,kit,job,task,actor,latest,parse))
+    }
     const save=(next,submit=false)=>{
       if(submit)validate(next,[c.friend])
       if(c.status==='승인'||c.status==='보완 요청'||c.status==='제출'){
@@ -130,6 +188,26 @@ export function start(api){
       log(c.me.name+' · '+next.name+' 시트 '+c.status,true)
     }
     switch(p.type){
+      case 'connectionList':return {connections:await listResponseConnections(api,user)}
+      case 'modelList':return {connectionId:p.connectionId,models:await listResponseModels(api,user,p.connectionId)}
+      case 'chooseBuild':
+        if(changeBlankBuild(c,p)){
+          c.planVersion=(c.planVersion||0)+1
+          log('준비할 룰과 시트 선택 · '+c.build.rule.name+' / '+c.build.form.name)
+        }
+        break
+      case 'planReflect':
+      case 'planApply':
+      case 'planDiscard':
+      case 'editPlan':
+        if(p.type==='editPlan'&&p.basePlan!==undefined)check(p.basePlan===(c.planVersion||0),'캠페인이 바뀌었어요. 원문을 다시 확인해 주세요.')
+        if(await planningAction(c,p,model,kit)){
+          c.planVersion=(c.planVersion||0)+1
+          if(c.suggestion)c.suggestion.outdated=true
+          log('캠페인 준비안 v'+c.planVersion+' 저장 · '+(c.build?.patches.map(o=>o.label).join(', ')||'기본 룰'))
+        }
+        break
+      case 'regenerate':
       case 'talk':
       case 'reflect':
       case 'discardReflection':
@@ -221,6 +299,11 @@ export function start(api){
       default: throw Error('지원하지 않는 요청이에요.')
     }
     if(['submit','review','reply'].includes(p.type))updatePreparation(c,kit)
+    if(job){
+      job.controller.signal.throwIfAborted()
+      job.saving=true
+      job.report('save',0)
+    }
     c.rev++
     db.requests=[...db.requests.slice(-99),p.requestId]
     await api.userStorage.setJson(path(id),db,{userId:user,indent:0})
@@ -229,13 +312,36 @@ export function start(api){
   const off=api.onFrontendMessage(async(p,user,session)=>{
     if(!user||typeof p?.requestId!=='string'||!p.requestId||p.requestId.length>128)return
     const key=JSON.stringify([user,p.chatId])
-    const task=(queues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>handle(p,user))
+    const jobKey=id=>JSON.stringify([key,session,p.id,id])
+    const emit=payload=>api.sendToFrontend({...payload,requestId:p.requestId},user,session?{frontendSessionId:session}:undefined)
+    if(p.type==='stopGeneration'){
+      const running=activeJobs.get(jobKey(p.target))
+      if(running&&!running.saving)running.controller.abort('user')
+      return
+    }
+    const current=jobKey(p.requestId)
+    if(activeJobs.has(current))return
+    const job=aiTasks.has(p.type)?{
+      controller:new AbortController(),saving:false,
+      report:(stage,attempt,model)=>{
+        if(p.progress===true)emit({progress:{stage,attempt,model}})
+      }
+    }:null
+    if(job)activeJobs.set(current,job)
+    const task=(queues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>handle(p,user,job))
     queues.set(key,task)
     let result
     try{ result={ok:true,...await task} }
-    catch(e){ result={ok:false,error:e.message||'처리 실패'} }
-    finally{ if(queues.get(key)===task) queues.delete(key) }
-    api.sendToFrontend({...result,requestId:p.requestId},user,session?{frontendSessionId:session}:undefined)
+    catch(e){
+      const reason=job?.controller.signal.reason
+      const message=reason==='user'?'요청을 중단했어요.':reason==='timeout'?'150초 안에 응답을 받지 못했어요.':e.message||'처리 실패'
+      result={ok:false,error:message}
+    }
+    finally{
+      if(job)activeJobs.delete(current)
+      if(queues.get(key)===task) queues.delete(key)
+    }
+    emit(result)
   })
   const stop=api.registerInterceptor(async(messages,ctx)=>{
     try{
@@ -257,6 +363,6 @@ export function start(api){
     }catch{}
     return messages
   },{priority:84,required:false})
-  return ()=>{off?.();stop?.()}
+  return ()=>{off?.();stop?.();for(const j of activeJobs.values())if(!j.saving)j.controller.abort()}
 }
 if(typeof spindle!=='undefined') start(spindle)

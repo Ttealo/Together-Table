@@ -23,7 +23,7 @@ function host(){
     characters:{get:id=>cards.find(x=>x.id===id),list:({offset})=>({data:cards.slice(offset,offset+1),total:2})},
     generate:{quiet:({messages})=>{prompts.push(JSON.stringify(messages));return JSON.stringify(answers.shift())}},
     onFrontendMessage:cb=>{listener=cb},registerInterceptor:cb=>{inject=cb},
-    sendToFrontend:msg=>replies.get(msg.requestId)(msg)
+    sendToFrontend:msg=>{if(!msg.progress)replies.get(msg.requestId)(msg)}
   }
   start(api)
   const send=(p,user='u')=>new Promise(resolve=>{
@@ -210,13 +210,13 @@ test('지침 편집 중 모의 블록 선택 → 친구 대필 한 칸 비교 �
   }
   const fill=(n,v)=>{n.value=v;n.dispatchEvent(new window.Event('input'));n.dispatchEvent(new window.Event('change'))}
   try{
-    await tick();await click('이어가기');await click('지침')
+    await tick();await click('이어가기');await click('응답 설정')
     assert.deepEqual(reads,[])
     fill(get('.tt-guide textarea'),'테스트공통')
     await click('프리셋 목록 불러오기');await click('블록 목록 보기')
     assert.equal(root.querySelectorAll('.tt-check input').length,1)
     get('.tt-check input').click()
-    await click('지침 저장')
+    await click('응답 설정 저장')
     assert.equal(get('.tt-guide textarea').value,'테스트공통')
     assert.doesNotMatch(root.textContent,/답한다|제외할 본문/)
     await click('내 시트')

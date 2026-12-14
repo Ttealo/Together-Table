@@ -56,10 +56,74 @@ const dwFields=[
   textField('focus','직업별 선택과 시작 액션',{long:true,assist:true,usesHint:true}),
   textField('gear','장비 메모',{long:true}),secretField
 ]
+
+// These are writing prompts for one form, not additional mandatory rules.
+// All jobs use the same three visible fields. No hidden per-job draft is sent.
+const jobPrompts={
+  도적:{
+    focus:'덫 전문가로서 주로 살피는 단서',
+    specialization:'선택한 독 한 종류와 시작 보유량',
+    starting:'일행과 상의할 첫 임무와 시도할 수법'
+  },
+  드루이드:{
+    focus:'신령과 결연한 지형 한 곳',
+    specialization:'변신해도 남는 신체의 증표',
+    starting:'그 땅에 사는 동물과 첫 변신 후보'
+  },
+  마법사:{
+    focus:'주문서에 배운 1레벨 주문 세 가지',
+    specialization:'종족 특전과 간편주문',
+    starting:'준비한 주문 목록 · 1레벨 시작 시 간편주문 외 레벨 합계 2 이하'
+  },
+  사냥꾼:{
+    focus:'동물 친구의 이름과 종류',
+    specialization:'동물의 사나움·교활함·장갑·본능',
+    starting:'동물의 특성, 추가 훈련과 약점'
+  },
+  사제:{
+    focus:'섬기는 신의 이름과 관장 영역',
+    specialization:'핵심 교리 한 가지와 탄원의 조건',
+    starting:'예배로 받은 준비 주문과 암송주문을 나눠 기록'
+  },
+  성기사:{
+    focus:'신성한 임무를 맡는다면 그 목적과 대상',
+    specialization:'임무에 필요한 축복 후보 두 가지까지',
+    starting:'GM이 정할 맹세와 아직 논의 중인 조건'
+  },
+  음유시인:{
+    focus:'시인의 학식으로 고른 전문 분야 한 가지',
+    specialization:'악기와 즐겨 연주하는 곡',
+    starting:'마법의 곡조로 누구에게 어떤 도움을 줄지'
+  },
+  전사:{
+    focus:'인물의 상징인 고유병기의 이름과 외형',
+    specialization:'시트에 적을 특징과 태그',
+    starting:'종족 특전과 동료에게 알려 줄 내 역할'
+  }
+}
+
+const jobMemo=(key,label)=>textField(key,label,{long:true,assist:true,jobPrompt:true})
+const dwPlaybook={
+  id:'dw.playbook@1',family:'dw',name:'던전월드 직업 시트',jobPrompts,
+  fields:[
+    ...identity,textField('race','종족'),textField('alignment','공개할 가치관'),
+    textField('look','외모',{long:true,assist:true,placeholder:'눈빛과 머리, 옷차림, 체격 등 첫인상'}),
+    ...abilityFields({str:'근력',dex:'민첩성',con:'체력',int:'지능',wis:'지혜',cha:'매력'}),
+    {...jobMemo('focus','직업 핵심 선택'),group:'직업과 시작 액션'},
+    jobMemo('specialization','세부 선택'),jobMemo('starting','시작 준비'),
+    textField('gear','시작 장비와 소지품',{long:true,placeholder:'고른 장비, 무게와 수량을 적어 두세요.'}),
+    {...background[0],group:'소개와 인연'},
+    {...background[1],long:true},
+    textField('alignmentNote','가치관을 드러낼 행동',{long:true,assist:true,placeholder:'동료에게 공개할 행동만 적어 주세요.'}),
+    {...background[2],long:true,label:'인연',placeholder:'상대 PC와 의논한 관계를 한 줄에 하나씩 적어 주세요.'},
+    {...secretField,group:'GM 전용'}
+  ]
+}
 export const sheetForms=[
   {id:'dw.pc@1',family:'dw',name:'기본 시트',fields:dwFields},
   {id:'dw.story@1',family:'dw',name:'이야기 시트 · 고향과 말버릇 추가',
     fields:[...dwFields.slice(0,-1),textField('hometown','고향',{assist:true}),textField('habit','말버릇',{assist:true}),secretField]},
+  dwPlaybook,
   {id:'simple.pc@1',family:'simple',name:'간편 시트',fields:[
     ...identity,...background,secretField,...abilityFields({observe:'관찰',talk:'교섭',act:'행동'})
   ]}
@@ -194,6 +258,7 @@ export function sheetKit(build){
   }
   function guidance(task){
     const info={rule:rule.name,form:form.name,conditions:summary}
+    if(form.jobPrompts)info.jobPrompts=form.jobPrompts
     if(choices)info.options=choices.rows
     if(rule.derived?.length){
       info.computed=rule.derived
@@ -300,6 +365,7 @@ async function roomApply(c,p,r,tools,locks){
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
   const stored=tools.visible(c.draft)
   roomCheck(candidate.from===r.cursor && candidate.settingsVersion===(c.settingsVersion||0)
+    && (candidate.planVersion||0)===(c.planVersion||0)
     && same(candidate.locks,locks) && same(candidate.base,tools.visible(sheet))
     && (same(candidate.stored,stored)||same(candidate.base,stored)),
     '시트나 잠금, 지침이 바뀌었어요. 제안을 버리고 다시 정리해 주세요.')
@@ -339,23 +405,31 @@ export async function roomAction(c,p,model,tools){
     return
   }
   if(p.type==='applyReflection')return roomApply(c,p,r,tools,locks)
-  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  roomCheck(!r.proposal&&!r.plan?.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
   refreshRoomValues(c,tools)
   const lastApplied=(r.lastApplied||[]).map(entry=>({...entry,superseded:r.accepted[entry.field]==null}))
   const context={room:option.id,participants,summary:r.summary,lastApplied}
-  if(p.type==='talk'){
-    roomCheck(option.speakers.includes(p.speaker),'이 방에 있는 답변자를 골라 주세요.')
-    const text=roomText(p.text,'대화')
-    const latest={...context,speaker:p.speaker,messages:r.messages.slice(-roomBatch),text}
+  if(p.type==='talk'||p.type==='regenerate'){
+    const retry=p.type==='regenerate'
+    const last=r.messages.at(-1)
+    if(retry)roomCheck(r.messages.length>=2 && r.messages.at(-2).role==='me' &&
+      Math.max(r.cursor,r.plan?.cursor||0)<=r.messages.length-2,'이미 반영한 답변은 다시 받을 수 없어요.')
+    const speaker=retry?last.role:p.speaker
+    roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
+    const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
+    const history=retry?r.messages.slice(0,-2):r.messages
+    const latest={...context,speaker,messages:history.slice(-roomBatch),text,planSummary:r.plan?.summary||''}
+    if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
-    const answer=await model('talk',actors[p.speaker],latest,data=>{
+    const answer=await model('talk',actors[speaker],latest,data=>{
       roomShape(data,['text'])
       return roomText(data.text,'답변')
     })
-    r.messages.push({role:'me',text},{role:p.speaker,text:answer})
+    if(retry)last.text=answer
+    else r.messages.push({role:'me',text},{role:speaker,text:answer})
   }else{
     roomCheck(p.type==='reflect','지원하지 않는 대화 작업이에요.')
     const from=r.cursor,to=Math.min(r.messages.length,from+roomBatch)
@@ -367,7 +441,7 @@ export async function roomAction(c,p,model,tools){
       messages:r.messages.slice(from,to)}
     const answer=await model('reflect',null,latest,data=>roomProposal(data,editable,tools,base,c.friend))
     r.proposal={...answer,from,to,base,stored:tools.visible(c.draft),locks,
-      settingsVersion:c.settingsVersion||0}
+      settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
   }
   c.rooms??={}
   c.rooms[option.id]=r
@@ -388,10 +462,317 @@ export function updatePreparation(c,tools){
   c.preparation={session:1,version:c.version,status:c.status,summary:lines.join('\n')}
 }
 
+// planning.js
+export const planLabels={
+  premise:'캠페인 줄거리',
+  tone:'분위기',
+  opening:'시작 상황',
+  agreements:'합의한 하우스 룰 메모'
+}
+
+function planCheck(ok,message){
+  if(!ok)throw Error(message)
+}
+const planEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+const patchIds=c=>c.build?.patches.map(item=>item.id)??[]
+const publicPlan=c=>Object.fromEntries(Object.keys(planLabels).map(k=>[k,c.plan?.[k]??'']))
+
+// Replacing a blank form is reversible. A filled sheet needs an explicit
+// migration strategy before a different rule set can interpret its values.
+export function blankForBuild(c){
+  return c.status==='작성 중'&&c.version===1&&!c.friend&&!c.approved&&!c.history?.length&&!c.preparation&&
+    !Object.values(c.draft).some(Boolean)&&!c.suggestion&&!c.locks?.length&&
+    !Object.values(c.rooms||{}).some(room=>room.proposal||room.plan?.proposal)
+}
+
+export function changeBlankBuild(c,p){
+  planCheck(blankForBuild(c),'시트가 비어 있고 고정한 칸이나 미처리 제안이 없을 때만 룰과 양식을 바꿀 수 있어요.')
+  planCheck(typeof p.ruleId==='string'&&typeof p.formId==='string','기준 룰과 시트 양식을 선택해 주세요.')
+  const next=buildSheet(p.ruleId,p.formId,p.changes)
+  if(planEqual(c.build,next))return false
+  c.build=next
+  c.draft=Object.fromEntries(next.form.fields.map(f=>[f.key,'']))
+  return true
+}
+
+// A withdrawal after submission still has a history. Never rebuild an
+// archived edition using today's catalogue unless the whole snapshot agrees.
+export function canChangeRules(c){
+  if(!c.build||c.status!=='작성 중'||c.version>1||c.history?.length||c.approved||c.friend||c.preparation)return false
+  try{
+    const {rule,form}=c.build
+    return houseOptions.some(o=>o.base===rule.id) &&
+      planEqual(c.build,buildSheet(rule.id,form.id,patchIds(c)))
+  }catch{return false}
+}
+
+function planValue(value,label,limit=1200,empty=false){
+  planCheck(typeof value==='string' && value.length<=limit && (empty||value.trim()),
+    label+' 항목은 '+(empty?'': '한 글자 이상, ')+limit+'자 이내로 작성해 주세요.')
+  return value.trim()
+}
+
+function checkPlanKeys(obj,allowed,partial=false){
+  planCheck(obj&&typeof obj==='object'&&!Array.isArray(obj)&&
+    Object.keys(obj).every(k=>allowed.includes(k))&&
+    (partial||allowed.every(k=>Object.hasOwn(obj,k))),'캠페인 제안 형식이나 항목을 확인해 주세요.')
+}
+
+// Text agreements are public notes only. Only known ids can alter rules.
+function savePlan(c,fields,ids=patchIds(c)){
+  checkPlanKeys(fields,Object.keys(planLabels),true)
+  const current=publicPlan(c)
+  const next={...current}
+  for(const [k,v] of Object.entries(fields))next[k]=planValue(v,planLabels[k],1200,true)
+  planCheck(Array.isArray(ids)&&ids.every(id=>typeof id==='string')&&new Set(ids).size===ids.length,
+    '변형 규칙 목록을 확인해 주세요.')
+  const active=patchIds(c)
+  const changed=active.length!==ids.length||ids.some(id=>!active.includes(id))
+  if(changed){
+    planCheck(canChangeRules(c),'현재 룰 판본이 다르거나 시트가 이미 제출·확정되어 변형을 바꿀 수 없어요.')
+    c.build=buildSheet(c.build.rule.id,c.build.form.id,ids)
+  }
+  if(!changed&&planEqual(next,current))return false
+  c.plan=next
+  return true
+}
+
+function parsePlan(data,options){
+  checkPlanKeys(data,['changes','summary'])
+  const seen=new Set()
+  planCheck(Array.isArray(data.changes)&&data.changes.length<=Object.keys(planLabels).length+options.length,
+    '허용된 캠페인 항목만 제안해 주세요.')
+  const changes=data.changes.map(item=>{
+    checkPlanKeys(item,['field','value','reason'])
+    const {field}=item
+    planCheck(typeof field==='string'&&!seen.has(field),'중복된 캠페인 제안이에요.')
+    seen.add(field)
+    let value=item.value
+    if(Object.hasOwn(planLabels,field))value=planValue(value,planLabels[field])
+    else planCheck(options.some(o=>o.id===field)&&typeof value==='boolean','변형 규칙의 이름과 적용 여부를 확인해 주세요.')
+    return {field,value,reason:planValue(item.reason,'이유',600)}
+  })
+  return {changes,summary:planValue(data.summary,'요약',1000)}
+}
+
+function planBasis(c){
+  return {base:publicPlan(c),patches:patchIds(c),ruleId:c.build?.rule.id,formId:c.build?.form.id,
+    settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
+}
+
+function applyPlan(c,p,state){
+  const candidate=state.proposal
+  planCheck(candidate,'먼저 이 방의 캠페인 대화를 정리해 주세요.')
+  planCheck(candidate.from===state.cursor&&Object.entries(planBasis(c)).every(([k,v])=>planEqual(candidate[k],v)),
+    '캠페인이나 변형 규칙, 지침이 바뀌었어요. 제안을 버리고 다시 정리해 주세요.')
+  const fields=p.fields
+  planCheck(Array.isArray(fields)&&new Set(fields).size===fields.length&&
+    fields.every(k=>candidate.changes.some(item=>item.field===k)),'제안에 있는 항목만 선택해 주세요.')
+  const values={},ids=new Set(patchIds(c))
+  for(const {field,value} of candidate.changes){
+    if(!fields.includes(field))continue
+    if(Object.hasOwn(planLabels,field))values[field]=value
+    else{
+      planCheck(canChangeRules(c)&&typeof value==='boolean'&&houseOptions.some(o=>o.base===c.build.rule.id&&o.id===field),
+        '지금은 이 변형 규칙을 바꿀 수 없어요.')
+      if(value)ids.add(field)
+      else ids.delete(field)
+    }
+  }
+  const changed=savePlan(c,values,[...ids])
+  state.taken=[...fields]
+  state.deferred=candidate.changes.map(x=>x.field).filter(k=>!fields.includes(k))
+  state.summary=candidate.summary
+  state.cursor=candidate.to
+  delete state.proposal
+  return changed
+}
+
+// The outer transaction increments the document version only on true.
+// Plan and sheet proposals consume independent ranges of the same transcript.
+export async function planningAction(c,p,model,kit){
+  if(p.type==='editPlan')return savePlan(c,p.plan,p.changes)
+  const room=roomOptions(c).find(option=>option.id===p.room)
+  planCheck(room,'참여할 수 있는 방을 골라 주세요.')
+  const r=c.rooms?.[room.id]
+  const state=r?.plan??{cursor:0,summary:''}
+  if(p.type==='planDiscard'){
+    planCheck(state.proposal,'버릴 제안이 없어요.')
+    delete state.proposal
+    return false
+  }
+  if(p.type==='planApply')return applyPlan(c,p,state)
+  planCheck(p.type==='planReflect','지원하지 않는 캠페인 작업이에요.')
+  planCheck(!state.proposal,'이 방의 캠페인 제안을 먼저 반영하거나 버려 주세요.')
+  const from=state.cursor,to=Math.min(r?.messages.length??0,from+roomBatch)
+  planCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
+  const basis=planBasis(c)
+  const options=canChangeRules(c)?houseOptions.filter(o=>o.base===kit.rule.id)
+    .map(({id,label})=>({id,label,enabled:basis.patches.includes(id)})):[]
+  const participants={me:c.me.name}
+  for(const speaker of room.speakers){
+    participants[speaker]=speaker==='gm'?c.gm.name:speaker==='friend'?c.player.name:'AI 도우미'
+  }
+  const latest={room:room.id,participants,summary:state.summary,taken:state.taken||[],deferred:state.deferred||[],
+    messages:r.messages.slice(from,to).map(({role,text})=>({role,text})),
+    plan:basis.base,editable:planLabels,houseOptions:options}
+  const answer=await model('plan',null,latest,data=>parsePlan(data,options))
+  state.proposal={...answer,...basis,from,to}
+  r.plan=state
+  return false
+}
+
+// response.js
+// Spindle quiet calls resolve credentials inside the host. Never persist a
+// connection DTO or forward its endpoint, metadata or error body to the UI.
+const responseTalkTasks=['gmTalk','friendTalk','helperTalk']
+const responseTasks=['talk','reflect','assist','partner','friend','review','plan',...responseTalkTasks]
+const responseCheck=(ok,message)=>{if(!ok)throw Error(message)}
+
+function responseText(value,limit,field){
+  if(value==null)return ''
+  responseCheck(typeof value==='string' && value.length<=limit && !/[\u0000-\u001f\u007f]/.test(value),
+    field+'은 줄바꿈 없이 '+limit+'자 이내로 입력해 주세요.')
+  return value.trim()
+}
+
+function responseKeys(obj,allowed){
+  responseCheck(obj && typeof obj==='object' && !Array.isArray(obj) &&
+    Object.keys(obj).every(k=>allowed.includes(k)), '응답 설정 항목을 확인해 주세요.')
+}
+
+function responseProfile(raw={}){
+  responseKeys(raw,['connectionId','model','maxTokens','temperature'])
+  const connectionId=responseText(raw.connectionId,128,'연결 ID')
+  const model=responseText(raw.model,256,'모델 ID')
+  const number=(v,empty)=>v==null||v===''?empty:
+    typeof v==='string' && /^\d+(?:\.\d+)?$/.test(v)?Number(v):v
+  const maxTokens=number(raw.maxTokens,0)
+  const temperature=number(raw.temperature,null)
+  responseCheck(Number.isInteger(maxTokens)&&maxTokens>=0&&maxTokens<=65536,
+    '최대 출력은 1~65,536 사이의 정수로 입력하거나 상속하려면 비우세요.')
+  responseCheck(temperature===null||(Number.isFinite(temperature)&&temperature>=0&&temperature<=2),
+    '온도는 0~2 사이로 입력하거나 상속하려면 비우세요.')
+  return {connectionId,model,maxTokens,temperature}
+}
+
+function responseSettings(raw){
+  responseKeys(raw,['default','tasks'])
+  const tasks=raw.tasks===undefined?{}:raw.tasks
+  responseKeys(tasks,responseTasks)
+  return {default:responseProfile(raw.default),
+    tasks:Object.fromEntries(Object.entries(tasks).map(([key,value])=>[key,responseProfile(value)]))}
+}
+
+export function responseResolve(settings,task){
+  responseCheck(responseTasks.includes(task),'지원하지 않는 응답 작업이에요.')
+  const result={...settings.default}
+  const path=responseTalkTasks.includes(task)?['talk',task]:[task]
+  for(const name of path){
+    const next=settings.tasks[name]
+    if(!next)continue
+    // A model ID from a different connection may have no meaning here.
+    if(next.connectionId && next.connectionId!==result.connectionId){
+      result.connectionId=next.connectionId
+      result.model=''
+    }
+    if(next.model)result.model=next.model
+    if(next.maxTokens)result.maxTokens=next.maxTokens
+    if(next.temperature!=null)result.temperature=next.temperature
+  }
+  return result
+}
+
+function responseModels(rows){
+  const models=[]
+  for(const row of rows){
+    const id=typeof row==='string'?row:row?.id
+    if(typeof id!=='string'||!id.trim()||id.length>256)continue
+    const label=typeof row?.label==='string'&&row.label.trim()?row.label:id
+    models.push({id,label})
+  }
+  return models
+}
+
+export async function listResponseConnections(api,user){
+  let rows
+  try{rows=await api.connections.list(user)}catch{}
+  responseCheck(Array.isArray(rows),'연결 목록을 읽지 못했어요. 생성 권한과 연결 설정을 확인해 주세요.')
+  return rows.filter(row=>typeof row?.id==='string'&&row.id).map(row=>({
+    id:row.id,name:typeof row.name==='string'&&row.name?row.name:row.id,
+    model:typeof row.model==='string'?row.model:'',
+    provider:typeof row.provider==='string'?row.provider:'',
+    isDefault:row.is_default===true,
+    ...(Array.isArray(row.models)?{models:responseModels(row.models)}:{})
+  }))
+}
+
+async function responseConnection(api,user,id){
+  let row
+  try{
+    row=typeof api.connections?.get==='function'
+      ? await api.connections.get(id,user)
+      : (await listResponseConnections(api,user)).find(x=>x.id===id)
+  }catch{
+    throw Error('선택한 연결을 확인하지 못했어요. 생성 권한과 연결 설정을 확인해 주세요.')
+  }
+  responseCheck(row?.id===id,'선택한 연결이 없어요. 응답 설정에서 다시 선택해 주세요.')
+  return row
+}
+
+// Only run on an explicit request. The host may query the provider here.
+export async function listResponseModels(api,user,connectionId){
+  const id=responseText(connectionId,128,'연결 ID')
+  responseCheck(id,'모델을 불러올 연결을 먼저 골라 주세요.')
+  const row=await responseConnection(api,user,id)
+  responseCheck(row.provider!=='model_roulette','모델 룰렛은 각 연결에 지정된 모델을 사용해요.')
+  if(typeof api.connections.getModels!=='function'){
+    if(Array.isArray(row.models))return responseModels(row.models)
+    throw Error('이 환경에서는 모델 목록을 지원하지 않아요. 모델 ID를 직접 입력해 주세요.')
+  }
+  let models
+  try{models=await api.connections.getModels(id,user)}catch{}
+  responseCheck(Array.isArray(models),'모델 목록을 불러오지 못했어요. 연결을 확인하거나 모델 ID를 직접 입력해 주세요.')
+  return responseModels(models)
+}
+
+function responseValidateModel(row,model){
+  responseCheck(!model||row.provider!=='model_roulette','모델 룰렛에서는 모델 ID를 비워 주세요.')
+}
+
+export async function configureResponses(api,user,c,p){
+  const next=responseSettings(p.responses)
+  const profiles=[next.default,...responseTasks.map(task=>responseResolve(next,task))]
+  const checked=new Map()
+  for(const {connectionId,model} of profiles){
+    if(!connectionId)continue
+    if(!checked.has(connectionId))checked.set(connectionId,await responseConnection(api,user,connectionId))
+    responseValidateModel(checked.get(connectionId),model)
+  }
+  const configured=profile=>!!(profile.connectionId||profile.model||profile.maxTokens||profile.temperature!=null)
+  for(const key of Object.keys(next.tasks))if(!configured(next.tasks[key]))delete next.tasks[key]
+  if(!configured(next.default)&&!Object.keys(next.tasks).length)delete c.responses
+  else c.responses=next
+}
+
+export async function responseOptions(api,user,c,task){
+  const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{}),task)
+  if(connectionId)responseValidateModel(await responseConnection(api,user,connectionId),model)
+  return {
+    ...(connectionId?{connection_id:connectionId}:{}),
+    parameters:{
+      ...(model?{model}:{}),
+      max_tokens:maxTokens||(task==='reflect'?2600:1600),
+      temperature:temperature??(task==='reflect'?0.3:0.7)
+    }
+  }
+}
+
 // creation.js
 // The host supplies full preset objects. Keep bodies on the backend and
 // import only the selected blocks, once, on explicit confirmation.
-const guideKeys = ['common','talk','reflect','assist','partner','friend','review']
+
+const guideKeys = ['common','talk','gmTalk','friendTalk','helperTalk','plan','reflect','assist','partner','friend','review']
 const insist = (ok, message) => { if (!ok) throw Error(message) }
 const stringValue = (v, limit, label) => {
   insist(typeof v === 'string' && v.length <= limit, label+'은 '+limit+'자 이내로 작성해 주세요.')
@@ -433,7 +814,8 @@ export function presetInfo(p){
 export async function configure(api,user,c,p){
   if(p.baseSettings!==undefined)insist(p.baseSettings===(c.settingsVersion||0),
     '다른 창에서 지침이 바뀌었어요. 입력을 복사해 두고 편집 취소 후 새 설정을 확인하세요.')
-  const before=JSON.stringify([c.guides||{},c.preset??null])
+  const before=JSON.stringify([c.guides||{},c.preset??null,c.responses??null])
+  if(p.responses!==undefined)await configureResponses(api,user,c,p)
   const guides={...c.guides}
   for(const k of guideKeys){
     if(p.guides?.[k]!==undefined) guides[k]=stringValue(p.guides[k],k==='common'?4000:2000,'추가 지침')
@@ -453,7 +835,7 @@ export async function configure(api,user,c,p){
     }
   }
   c.guides=guides
-  if(before!==JSON.stringify([c.guides,c.preset??null])){
+  if(before!==JSON.stringify([c.guides,c.preset??null,c.responses??null])){
     c.settingsVersion=(c.settingsVersion||0)+1
     if(c.suggestion)c.suggestion.outdated=true
   }
@@ -470,7 +852,7 @@ export function checkTarget(c,field,mode,writable){
   if(mode==='partner')insist(c.player,'참여 중인 친구가 없어요.')
 }
 
-const protocol = `투게더 테이블에서 시트를 함께 준비한다. 이번 작업의 역할과 작성 권한을 지킨다.
+const protocol = `투게더 테이블에서 캠페인과 규칙, 시트를 함께 준비한다. 이번 작업의 역할과 작성 권한을 지킨다.
 시트의 PC, 그 PC를 연기하는 사람, GM을 구별한다. 사용자와 다른 참가자의 반응·동의·판정·과거 경험을 대신 확정하지 않는다.
 이미 채택한 값, 고정한 설정, 제작 조건을 존중한다. 상대의 결정이 필요한 부분은 합의 전 제안으로 둔다.
 시트 문장은 극중의 기록으로 쓰고 테이블에서 하는 말은 별도 필드로 구분한다. 규칙을 모르면 꾸며내지 않는다.
@@ -496,8 +878,14 @@ comment는 지금 친구에게 건네는 짧은 한마디다. 친한 사이라�
 reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 설명한다. 각 값은 600자 이내다.`,
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
 gm은 진행자 입장에서 모호한 조건을 짚고 필요한 질문을 한다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕는다.
+모임 제목만으로 캠페인이 이미 정해졌다고 가정하지 않는다. “뭘 할까?”라면 진행을 시작하거나 시트부터 요구하지 말고, 현재 룰을 바탕으로 취향이 갈릴 만한 소재나 시작 상황을 한두 가지 제안해 함께 고른다. 룰 협의가 주제라면 원래 조건, 가능한 변형과 영향, 별도 합의가 필요한 메모를 구별한다.
+저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
 사용자가 묻는 룰, 배경, 관계, 진행 방법도 의논할 수 있다. 제안을 결정이나 승인으로 여기지 않는다. 다른 방의 사정이나 아직 공유하지 않은 시트 내용을 안다고 말하지 않는다. 시트를 고쳤다고 주장하지 않는다.
 {"text":"1000자 이내의 답장"}`,
+  plan:`공개할 캠페인 준비 기록을 정리한다. 현재 저장본을 우선하고, 이 방의 이번 messages에서 합의하거나 명시적으로 요청한 변경만 한 번씩 제안한다. 개인적인 대화나 GM의 비밀은 공개 문장에 옮기지 않는다. 아이디어, 철회, 농담과 합의는 구분한다. 결말이나 PC 선택을 미리 고정하지 않는다.
+editable에 있는 항목은 항목 전체를 1200자 이내로 작성한다. 실제 규칙 변경은 houseOptions 목록에 있는 id만 field로 쓰고 value는 true 또는 false다. 동의가 없으면 바꾸지 않는다. 기타 하우스 룰은 합의한 경우에만 agreements에 수동 메모로 넣는다. reason에 변경 근거를 600자 이내로 적는다.
+summary는 이 방에서만 볼 이전 요약과 이번 합의·미결을 합쳐 1000자 이내로 쓴다. 바꿀 것이 없으면 changes는 빈 배열이다.
+{"changes":[{"field":"premise","value":"줄거리","reason":"사용자가 선택한 근거"}],"summary":"대화 요약"}`,
   reflect:`누구도 연기하지 않는 정리자다. 이번 자료는 사용자의 PC 시트다. 현재 sheet와 방의 요약을 참고하고 이번 messages에서 구체적으로 반영을 원한 내용만 골라라.
 사용자가 직접 쓴 최신 시트를 우선한다. 반론·철회·농담·거절·미합의 상태를 존중한다. 초안의 사실과 다른 참가자의 동의를 꾸며내지 않는다.
 editable에 명시된 칸에만 한 번씩, 달라진 문장 전체를 제안한다. reason에 어떤 발언 때문에 어떻게 고쳤는지 쓴다. 각 값 600자 이내다. 수정할 것이 없으면 changes는 빈 배열이다.
@@ -521,11 +909,12 @@ export function compose(c,task,actor,card,latest,kit){
   const system=[
     protocol,
     '이 판의 공통 지침\n'+(guides.common||'없음'),
-    '모임과 제작 조건\n'+JSON.stringify({title:c.title,rules:c.rules,player:c.me.name}),
+    '모임과 제작 조건\n'+JSON.stringify({title:c.title,rules:c.rules,campaign:c.plan||{},player:c.me.name}),
     '이 모임의 룰과 시트 양식\n'+kit.guidance(task),
     ...blocks.map(b=>'선택한 프리셋 지침\n'+b),
     '이번 역할과 작업\n'+jobs[task],
-    '이 작업의 추가 지침\n'+(guides[task]||'없음')
+    '이 작업의 추가 지침\n'+(guides[task]||'없음'),
+    ...(task==='talk'?['답변자 지침\n'+(guides[latest.speaker+'Talk']||'없음')]:[])
   ].join('\n\n')
   const messages=[{role:'system',content:system}]
   if(card)messages.push({role:'user',content:JSON.stringify({
@@ -594,13 +983,46 @@ function remember(c, ids) {
   }
   return summary.join(' · ').slice(0,1700)
 }
-async function generate(api,user,c,kit,task,actor,latest,parse) {
+function providerFailure(error){
+  // Never surface provider error bodies, URLs or credentials to the frontend.
+  const detail=String(error?.message||error||'')
+  const code=Number(error?.status||error?.statusCode||detail.match(/\b(401|403|404|429)\b/)?.[1])
+  const limit='요청 한도에 도달했어요. 잠시 기다리거나 연결을 바꿔 주세요.'
+  const auth='연결 인증에 실패했어요. Lumiverse의 연결과 권한을 확인해 주세요.'
+  const model='요청한 모델을 찾지 못했어요. 응답 설정의 연결과 모델 ID를 확인해 주세요.'
+  if(code===429)return limit
+  if(code===401||code===403)return auth
+  if(code===404)return model
+  if(/rate.?limit|quota/i.test(detail))return limit
+  if(/context.length|context.window|too many tokens/i.test(detail))return '입력이 모델의 문맥 한도를 넘었어요. 지침을 줄이거나 더 긴 문맥을 지원하는 모델을 선택해 주세요.'
+  if(/model not found|invalid model/i.test(detail))return model
+  if(/auth|permission|api.?key/i.test(detail))return auth
+  if(/timeout|timed out|시간 초과/i.test(detail))return '모델 응답 시간이 초과됐어요. 잠시 후 다시 시도해 주세요.'
+  return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
+}
+
+async function generate(api,user,c,kit,job,task,actor,latest,parse) {
+  const role=task==='talk'?latest.speaker+'Talk':task
+  const {signal}=job.controller
+  signal.throwIfAborted()
+  job.report('prepare',0)
   const card=actor?await api.characters.get(actor.id,user):null
   check(!actor||card,'캐릭터 카드를 찾을 수 없어요.')
+  const options=await responseOptions(api,user,c,role)
   const messages=compose(c,task,actor||{name:'AI 도우미'},card,latest,kit)
-  for(let i=0;i<2;i++){
-    const result=await api.generate.quiet({type:'quiet',userId:user,messages,parameters:{max_tokens:task==='reflect'?2600:1600,temperature:task==='reflect'?0.3:0.7}})
-    check(!result?.error,'모델 호출에 실패했어요. 본편 연결을 확인해 주세요.')
+  for(let attempt=1;attempt<=2;attempt++){
+    signal.throwIfAborted()
+    job.report('generate',attempt,options.parameters.model)
+    let result
+    try{
+      result=await api.generate.quiet({type:'quiet',userId:user,messages:[...messages],signal,
+        ...options,parameters:{...options.parameters}})
+      if(result?.error)throw result.error
+    }catch(error){
+      throw Error(providerFailure(error))
+    }
+    signal.throwIfAborted()
+    job.report('check',attempt,options.parameters.model)
     try{
       const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
       return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
@@ -608,11 +1030,30 @@ async function generate(api,user,c,kit,task,actor,latest,parse) {
       messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다. 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
     }
   }
-  throw Error('두 번의 응답이 형식에 맞지 않았어요. 다시 요청해 주세요. 기존 기록은 그대로예요.')
+  throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요. 출력 한도와 지침을 확인해 주세요.')
+}
+
+// Cancelling must bypass the per-chat write queue. Even if a provider
+// ignores abort or resolves late, it cannot continue this transaction.
+async function runGeneration(job,run){
+  const {signal}=job.controller
+  const timeout=setTimeout(()=>job.controller.abort('timeout'),150000)
+  let onAbort
+  try{
+    const stopped=new Promise((_,reject)=>{
+      onAbort=()=>reject(Error('중단'))
+      signal.addEventListener('abort',onAbort,{once:true})
+    })
+    return await Promise.race([run(),stopped])
+  }finally{
+    clearTimeout(timeout)
+    signal.removeEventListener('abort',onAbort)
+  }
 }
 
 export function start(api){
-  const queues=new Map()
+  const queues=new Map(),activeJobs=new Map()
+  const aiTasks=new Set(['talk','regenerate','reflect','planReflect','suggest','review','friend'])
   const path=id=>'tables/'+id+'.json'
   async function load(user,id){
     if(!await api.userStorage.exists(path(id),user)) return {schema:1,list:[],requests:[]}
@@ -620,7 +1061,7 @@ export function start(api){
     check(db?.schema===1 && Array.isArray(db.list),'저장 자료를 읽을 수 없어요.')
     return db
   }
-  async function handle(p,user){
+  async function handle(p,user,job){
     const id=p.chatId
     check(typeof id==='string' && /^[\w-]{1,128}$/.test(id),'먼저 채팅을 열어 주세요.')
     const chat=await api.chats.get(id,user)
@@ -672,7 +1113,10 @@ export function start(api){
     const log=(text,privateEvent=false)=>c.log.push({text,private:privateEvent,at:Date.now(),version:c.version})
     const kit=sheetKit(c.build??legacyBuild)
     const {read,visible,writable,validate}=kit
-    const model=(...args)=>generate(api,user,c,kit,...args)
+    const model=(task,actor,latest,parse)=>{
+      if(task==='talk')latest.houseOptions=canChangeRules(c)?houseOptions.filter(o=>o.base===kit.rule.id).map(o=>o.label):[]
+      return runGeneration(job,()=>generate(api,user,c,kit,job,task,actor,latest,parse))
+    }
     const save=(next,submit=false)=>{
       if(submit)validate(next,[c.friend])
       if(c.status==='승인'||c.status==='보완 요청'||c.status==='제출'){
@@ -686,6 +1130,26 @@ export function start(api){
       log(c.me.name+' · '+next.name+' 시트 '+c.status,true)
     }
     switch(p.type){
+      case 'connectionList':return {connections:await listResponseConnections(api,user)}
+      case 'modelList':return {connectionId:p.connectionId,models:await listResponseModels(api,user,p.connectionId)}
+      case 'chooseBuild':
+        if(changeBlankBuild(c,p)){
+          c.planVersion=(c.planVersion||0)+1
+          log('준비할 룰과 시트 선택 · '+c.build.rule.name+' / '+c.build.form.name)
+        }
+        break
+      case 'planReflect':
+      case 'planApply':
+      case 'planDiscard':
+      case 'editPlan':
+        if(p.type==='editPlan'&&p.basePlan!==undefined)check(p.basePlan===(c.planVersion||0),'캠페인이 바뀌었어요. 원문을 다시 확인해 주세요.')
+        if(await planningAction(c,p,model,kit)){
+          c.planVersion=(c.planVersion||0)+1
+          if(c.suggestion)c.suggestion.outdated=true
+          log('캠페인 준비안 v'+c.planVersion+' 저장 · '+(c.build?.patches.map(o=>o.label).join(', ')||'기본 룰'))
+        }
+        break
+      case 'regenerate':
       case 'talk':
       case 'reflect':
       case 'discardReflection':
@@ -777,6 +1241,11 @@ export function start(api){
       default: throw Error('지원하지 않는 요청이에요.')
     }
     if(['submit','review','reply'].includes(p.type))updatePreparation(c,kit)
+    if(job){
+      job.controller.signal.throwIfAborted()
+      job.saving=true
+      job.report('save',0)
+    }
     c.rev++
     db.requests=[...db.requests.slice(-99),p.requestId]
     await api.userStorage.setJson(path(id),db,{userId:user,indent:0})
@@ -785,13 +1254,36 @@ export function start(api){
   const off=api.onFrontendMessage(async(p,user,session)=>{
     if(!user||typeof p?.requestId!=='string'||!p.requestId||p.requestId.length>128)return
     const key=JSON.stringify([user,p.chatId])
-    const task=(queues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>handle(p,user))
+    const jobKey=id=>JSON.stringify([key,session,p.id,id])
+    const emit=payload=>api.sendToFrontend({...payload,requestId:p.requestId},user,session?{frontendSessionId:session}:undefined)
+    if(p.type==='stopGeneration'){
+      const running=activeJobs.get(jobKey(p.target))
+      if(running&&!running.saving)running.controller.abort('user')
+      return
+    }
+    const current=jobKey(p.requestId)
+    if(activeJobs.has(current))return
+    const job=aiTasks.has(p.type)?{
+      controller:new AbortController(),saving:false,
+      report:(stage,attempt,model)=>{
+        if(p.progress===true)emit({progress:{stage,attempt,model}})
+      }
+    }:null
+    if(job)activeJobs.set(current,job)
+    const task=(queues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>handle(p,user,job))
     queues.set(key,task)
     let result
     try{ result={ok:true,...await task} }
-    catch(e){ result={ok:false,error:e.message||'처리 실패'} }
-    finally{ if(queues.get(key)===task) queues.delete(key) }
-    api.sendToFrontend({...result,requestId:p.requestId},user,session?{frontendSessionId:session}:undefined)
+    catch(e){
+      const reason=job?.controller.signal.reason
+      const message=reason==='user'?'요청을 중단했어요.':reason==='timeout'?'150초 안에 응답을 받지 못했어요.':e.message||'처리 실패'
+      result={ok:false,error:message}
+    }
+    finally{
+      if(job)activeJobs.delete(current)
+      if(queues.get(key)===task) queues.delete(key)
+    }
+    emit(result)
   })
   const stop=api.registerInterceptor(async(messages,ctx)=>{
     try{
@@ -813,6 +1305,6 @@ export function start(api){
     }catch{}
     return messages
   },{priority:84,required:false})
-  return ()=>{off?.();stop?.()}
+  return ()=>{off?.();stop?.();for(const j of activeJobs.values())if(!j.saving)j.controller.abort()}
 }
 if(typeof spindle!=='undefined') start(spindle)

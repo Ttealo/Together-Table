@@ -82,6 +82,7 @@ async function roomApply(c,p,r,tools,locks){
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
   const stored=tools.visible(c.draft)
   roomCheck(candidate.from===r.cursor && candidate.settingsVersion===(c.settingsVersion||0)
+    && (candidate.planVersion||0)===(c.planVersion||0)
     && same(candidate.locks,locks) && same(candidate.base,tools.visible(sheet))
     && (same(candidate.stored,stored)||same(candidate.base,stored)),
     '시트나 잠금, 지침이 바뀌었어요. 제안을 버리고 다시 정리해 주세요.')
@@ -121,23 +122,31 @@ export async function roomAction(c,p,model,tools){
     return
   }
   if(p.type==='applyReflection')return roomApply(c,p,r,tools,locks)
-  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  roomCheck(!r.proposal&&!r.plan?.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
   refreshRoomValues(c,tools)
   const lastApplied=(r.lastApplied||[]).map(entry=>({...entry,superseded:r.accepted[entry.field]==null}))
   const context={room:option.id,participants,summary:r.summary,lastApplied}
-  if(p.type==='talk'){
-    roomCheck(option.speakers.includes(p.speaker),'이 방에 있는 답변자를 골라 주세요.')
-    const text=roomText(p.text,'대화')
-    const latest={...context,speaker:p.speaker,messages:r.messages.slice(-roomBatch),text}
+  if(p.type==='talk'||p.type==='regenerate'){
+    const retry=p.type==='regenerate'
+    const last=r.messages.at(-1)
+    if(retry)roomCheck(r.messages.length>=2 && r.messages.at(-2).role==='me' &&
+      Math.max(r.cursor,r.plan?.cursor||0)<=r.messages.length-2,'이미 반영한 답변은 다시 받을 수 없어요.')
+    const speaker=retry?last.role:p.speaker
+    roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
+    const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
+    const history=retry?r.messages.slice(0,-2):r.messages
+    const latest={...context,speaker,messages:history.slice(-roomBatch),text,planSummary:r.plan?.summary||''}
+    if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
-    const answer=await model('talk',actors[p.speaker],latest,data=>{
+    const answer=await model('talk',actors[speaker],latest,data=>{
       roomShape(data,['text'])
       return roomText(data.text,'답변')
     })
-    r.messages.push({role:'me',text},{role:p.speaker,text:answer})
+    if(retry)last.text=answer
+    else r.messages.push({role:'me',text},{role:speaker,text:answer})
   }else{
     roomCheck(p.type==='reflect','지원하지 않는 대화 작업이에요.')
     const from=r.cursor,to=Math.min(r.messages.length,from+roomBatch)
@@ -149,7 +158,7 @@ export async function roomAction(c,p,model,tools){
       messages:r.messages.slice(from,to)}
     const answer=await model('reflect',null,latest,data=>roomProposal(data,editable,tools,base,c.friend))
     r.proposal={...answer,from,to,base,stored:tools.visible(c.draft),locks,
-      settingsVersion:c.settingsVersion||0}
+      settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
   }
   c.rooms??={}
   c.rooms[option.id]=r
