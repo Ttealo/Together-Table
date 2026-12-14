@@ -361,3 +361,20 @@ test('막힌 선택에서 룰북 해당 항목을 열고 돌아와도 입력과 
   const active=get('[data-sheet=name]').ownerDocument.activeElement
   assert.ok(active.dataset.sheet||active.dataset.pick)
 })
+
+test('준비방에서 연 룰북은 준비방으로 돌아가고 입력이 그대로 남는다',async t=>{
+  const {get,all,click,fill}=await screen(t)
+  await click('내 시트')
+  fill(get('[data-sheet=name]'),'그림자');fill(get('[data-sheet=job]'),'도적')
+  fill(get('[data-sheet=race]'),'인간')
+  await click('준비방에서 의논하기')
+  fill(get('.tt-text'),'독을 뭘로 할까')
+  await click('룰북에서 독의 기술 찾기')
+  assert.equal(get('input[type=search]').value,'독의 기술')
+  assert.ok(!all('button').some(b=>b.textContent==='내 시트로 돌아가기'))
+  await click('준비방으로 돌아가기')
+  assert.equal(get('.tt-text').value,'독을 뭘로 할까')
+  assert.equal(get('[data-sheet=name]').value,'그림자')
+  await click('룰북')
+  assert.ok(all('button').some(b=>b.textContent==='내 시트로 돌아가기'))
+})

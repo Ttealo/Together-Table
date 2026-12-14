@@ -151,7 +151,8 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
   const offset=r.trimmed||0
   review.append(el('h3','대화 반영 · '+(offset+pick.from+1)+'~'+(offset+pick.to)+'번째'),el('p',pick.summary))
   if(!pick.changes.length)review.append(el('p','바꿀 내용은 없었어요. 반영하면 이 구간의 요약만 남겨요.'))
-  const boxes=[]
+  if(pick.held?.length)review.append(el('small','GM이 정한 발언을 찾지 못해 제안에서 뺐어요 · '+pick.held.join(', '),'tt-warning'))
+  const boxes=[],sure=[]
   const sheet=read()
   const first=previewReflection(c,kit,sheet,pick,pick.changes.map(x=>x.target))
   for(const item of pick.changes){
@@ -161,18 +162,28 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
     label.append(box,el('strong',row.label))
     const diff=el('div',null,'tt-proposal')
     diff.append(label,el('small','지금'),el('p',row.before),el('small','바꿀 내용'),el('p',row.after),el('small',item.reason))
+    // GM-decided values: show the GM's words and ask for a check of its own.
+    if(item.decidedBy==='gm'){
+      const check=el('input'),line=el('label',null,'tt-check')
+      check.type='checkbox';check.value=item.target
+      line.append(check,el('span','GM이 이 값으로 정한 게 맞아요'))
+      diff.append(el('small','GM 발언'),el('p','“'+item.quote+'”'),line)
+      sure.push(check)
+    }
     review.append(diff)
     boxes.push(box)
   }
+  const confirmed=()=>sure.filter(n=>n.checked).map(n=>n.value)
   const result=el('div',null,'tt-preview')
   result.setAttribute('aria-live','polite')
   review.append(result)
   const apply=button(review,'선택 반영 후 저장',()=>send('applyReflection',{
-    room,sheet:read(),fields:boxes.filter(n=>n.checked).map(n=>n.value)
+    room,sheet:read(),fields:boxes.filter(n=>n.checked).map(n=>n.value),
+    confirmed:confirmed().filter(t=>boxes.some(n=>n.checked&&n.value===t))
   }),true)
   function update(){
     const fields=boxes.filter(n=>n.checked).map(n=>n.value)
-    const view=previewReflection(c,kit,read(),pick,fields)
+    const view=previewReflection(c,kit,read(),pick,fields,confirmed())
     result.replaceChildren(el('strong',fields.length?'반영하면 이렇게 바뀌어요':'요약만 반영해요'))
     if(view.error){
       result.append(el('p',view.error,'tt-warning'))
@@ -197,7 +208,7 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
     apply.disabled=!!view.error
     apply.textContent=fields.length?'선택 반영 후 저장':'요약만 반영'
   }
-  for(const box of boxes)box.onchange=update
+  for(const box of [...boxes,...sure])box.onchange=update
   update()
   button(review,'제안 다시 받기',()=>send('reflect',{room,again:true,sheet:kit.visible(read())})).title=
     '새 제안이 검사를 통과한 뒤에만 바꿔요. 최대 2회 호출.'

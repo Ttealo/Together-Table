@@ -1265,14 +1265,21 @@ export function project(c,kit,state,changes){
 
 // Shared by the review screen and the save path, so what the user sees is
 // exactly what gets stored.
-export function previewReflection(c,kit,sheet,proposal,selected){
+export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const now=snapshot(c,kit,sheet)
   const chosen=proposal.changes.filter(x=>selected.includes(x.target))
+  // GM-decided values need the GM's quoted words and a separate check by the
+  // user. Proposals saved before quotes existed can't be confirmed at all.
+  const byGm=chosen.filter(x=>splitTarget(x.target)[0]==='pick'&&findGroup(kit,splitTarget(x.target)[1])?.manual)
+  const unsourced=byGm.filter(x=>!x.quote).map(x=>targetLabel(kit,x.target))
+  const unconfirmed=byGm.filter(x=>x.quote&&!confirmed.includes(x.target)).map(x=>targetLabel(kit,x.target))
   const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
   const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
     .map(x=>targetLabel(kit,x.target))
   const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
-  let error=stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
+  let error=unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
+    unconfirmed.length?unconfirmed.join(', ')+' · GM이 정한 값이 맞는지 GM 발언을 보고 따로 확인해 주세요.':
+    stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
     locked.length?locked.join(', ')+' · 고정한 칸이에요.':
     closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
   let result=null
@@ -1305,12 +1312,17 @@ function roomShape(data,keys){
     Object.keys(data).every(k=>keys.includes(k)) && keys.every(k=>Object.hasOwn(data,k)),
     '응답 형식이 맞지 않아요.')
 }
-function parseReflection(data,c,kit,state,scope){
+// A value the GM decides needs the GM's own words from this batch. Without
+// them the change is held back and named, not proposed.
+function parseReflection(data,c,kit,state,scope,messages=[]){
   roomShape(data,['changes','summary'])
   roomCheck(Array.isArray(data.changes)&&data.changes.length<=40,'제안 목록을 확인해 주세요.')
-  const seen=new Set()
+  const seen=new Set(),held=[]
+  const gmSaid=messages.filter(m=>m.role==='gm').map(m=>m.text)
   const changes=data.changes.map(item=>{
-    roomShape(item,['target','value','reason'])
+    const byGm=typeof item?.target==='string'&&splitTarget(item.target)[0]==='pick'&&
+      scope.picks[splitTarget(item.target)[1]]?.decidedBy==='gm'
+    roomShape(item,byGm&&Object.hasOwn(item,'quote')?['target','value','reason','quote']:['target','value','reason'])
     const {target}=item
     roomCheck(typeof target==='string'&&allowed(scope,target)&&!seen.has(target),
       '고정된 항목, 허용되지 않은 항목 또는 중복된 제안이 있어요.')
@@ -1329,11 +1341,18 @@ function parseReflection(data,c,kit,state,scope){
       value=[...new Set(value.map(v=>v.trim()))]
     }
     roomCheck(!same(value,valueAt(state,target)),'현재 값과 같은 제안이 있어요.')
-    return {target,value,reason:roomText(item.reason,'이유',600)}
-  })
+    const change={target,value,reason:roomText(item.reason,'이유',600)}
+    if(!byGm)return change
+    const quote=typeof item.quote==='string'?item.quote.trim():''
+    if(quote.length<2||quote.length>300||!gmSaid.some(t=>t.includes(quote))){
+      held.push(targetLabel(kit,target))
+      return null
+    }
+    return {...change,quote,decidedBy:'gm'}
+  }).filter(Boolean)
   // Every proposal must be adoptable as a whole. Users may still pick a part.
   project(c,kit,state,changes)
-  return {changes,summary:roomText(data.summary,'요약')}
+  return {changes,summary:roomText(data.summary,'요약'),...(held.length?{held}:{})}
 }
 
 // ---- room actions ---------------------------------------------------------
@@ -1420,7 +1439,7 @@ export async function roomAction(c,p,model,tools){
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
       messages:r.messages.slice(from,to).map(plain)}
-    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
+    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to)))
     const base={}
     for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
     r.proposal={format:2,...answer,from,to,base}
@@ -1459,8 +1478,10 @@ async function roomApply(c,p,r,option,tools){
   const fields=p.fields
   roomCheck(Array.isArray(fields)&&new Set(fields).size===fields.length&&
     fields.every(t=>candidate.changes.some(x=>x.target===t)),'제안에 있는 항목만 선택해 주세요.')
+  const confirmed=p.confirmed??[]
+  roomCheck(Array.isArray(confirmed)&&confirmed.every(t=>fields.includes(t)),'확인한 항목을 다시 골라 주세요.')
   const sheet=tools.read(p.sheet??c.draft)
-  const view=previewReflection(c,tools,sheet,candidate,fields)
+  const view=previewReflection(c,tools,sheet,candidate,fields,confirmed)
   roomCheck(!view.error,view.error)
   const chosen=candidate.changes.filter(x=>fields.includes(x.target))
   if(chosen.length){
@@ -1843,7 +1864,7 @@ gm은 진행자 입장에서 설정의 모순과 캠페인 약속을 살피고, 
 반영 대상은 하나로 묶여 있다. sheet는 사용자 PC 시트의 공개 칸, picks는 직업별 시작 선택, plan은 모임 전체에 공개되는 캠페인 문서, options는 룰 변형이다.
 target은 "sheet.칸", "pick.그룹", "plan.항목", "option.변형ID" 중 하나이며 editable에 있는 것만 쓴다. 같은 target은 한 번만 쓴다.
 sheet 값은 600자 이내 문자열 전체 문장이다. 선택값은 표기 그대로, 수치는 문자열로 쓰고 unavailable을 피한다. 능력 배분을 부탁하면 전체가 룰을 충족하도록 채운다. 계산값은 쓰지 않는다.
-pick 값은 그 그룹의 options ID 배열이다(직접 입력 그룹은 문장 배열). decidedBy가 gm인 그룹은 GM이 이 대화에서 직접 정한 값만 쓰고, 사용자나 다른 참가자의 희망은 반영하지 않는다. 바뀐 그룹은 남길 값까지 포함한 전체 배열로 쓴다. 한 그룹을 바꾸면 영향을 받는 그룹도 함께 제안한다. 직업을 바꾸는 제안에는 pick을 넣지 않는다.
+pick 값은 그 그룹의 options ID 배열이다(직접 입력 그룹은 문장 배열). decidedBy가 gm인 그룹은 GM이 이 대화에서 직접 정한 값만 쓰고, 그 값을 정한 GM의 발언을 messages에서 글자 그대로 quote에 옮긴다. GM이 보류했거나 정하지 않았으면 제안하지 않으며, 사용자나 다른 참가자의 희망은 반영하지 않는다. 바뀐 그룹은 남길 값까지 포함한 전체 배열로 쓴다. 한 그룹을 바꾸면 영향을 받는 그룹도 함께 제안한다. 직업을 바꾸는 제안에는 pick을 넣지 않는다.
 plan 값은 항목 전체를 1200자 이내로 쓴다. 개인적인 대화나 GM의 비밀은 공개 문장에 옮기지 않는다. 결말이나 PC 선택을 미리 고정하지 않는다. 그 밖의 하우스 룰은 합의한 경우에만 plan.agreements에 메모한다.
 option 값은 true 또는 false이며 명시적 합의가 있을 때만 쓴다.
 사용자가 직접 쓴 최신 값을 우선한다. 반론·철회·농담·거절·미합의는 반영하지 않는다. 다른 참가자의 동의를 꾸며내지 않는다. 현재 값과 같은 제안은 넣지 않는다.

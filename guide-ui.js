@@ -33,7 +33,7 @@ export const ruleGuideCss=`
 
 // Keep the book independent from the editable draft. The same entries
 // provide the chapter list and the search index for all eight classes.
-export function ruleGuide(kit,source,panel,side,{el,button,field},goBack,{query=''}={}){
+export function ruleGuide(kit,source,panel,side,{el,button,field},goBack,{query='',back='내 시트로 돌아가기'}={}){
   const data=kit.start?.data||{moves:dwMoves,gear:dwGear,spells:dwSpells}
   const rows=kit.rule.choices.rows
   const first=rows.find(row=>row.job===source?.job)||rows[0]
@@ -55,7 +55,7 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack,{query=
   nav.setAttribute('aria-label','던전월드 안내 목차')
   book.append(nav,page)
   profile.append(profileBody)
-  button(profile,'내 시트로 돌아가기',goBack,true)
+  button(profile,back,goBack,true)
   rules.append(el('strong',kit.form.name),el('p',kit.summary))
   if(!kit.start)rules.append(el('small','이 양식에서는 직업 자료를 참고해 직접 메모하고 GM과 확인해 주세요.'))
   credits.append(el('small',kit.rule.credit),el('small','1레벨 캐릭터를 만드는 데 필요한 부분을 간추리고 예시를 덧붙였어요.'))
@@ -263,7 +263,7 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack,{query=
       open(chapter+1)
       nav.scrollIntoView?.({block:'nearest'})
     })
-    else button(page,'내 시트로 돌아가기',goBack,true)
+    else button(page,back,goBack,true)
   }
   job.onchange=()=>{
     pickJob(rows.find(r=>r.job===job.value),race.value)

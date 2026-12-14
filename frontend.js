@@ -273,6 +273,8 @@ export function setup(ctx){
   const sheetViews=new Map()
   const sheetView=k=>{if(!sheetViews.has(k))sheetViews.set(k,{opened:new Map(),scroll:[]});return sheetViews.get(k)}
   let guideQuery=''
+  // Where a rulebook link was pressed: that page and its scroll positions.
+  let guideFrom=null
   // The scrolling box differs by host: the floating window scrolls .tt-body,
   // a drawer or page scrolls an ancestor.
   function scroller(){
@@ -584,21 +586,24 @@ export function setup(ctx){
     const hasGuide=!!kit.start
     const openGuide=(query='')=>{
       if(page==='내 시트')sheetView(key()).scroll=saveScroll()
+      guideFrom={page,scroll:saveScroll()}
       guideQuery=typeof query==='string'?query:'';page='룰북';render()
     }
     const pages=['준비방','내 시트',...(hasGuide?['룰북']:[]),...(c.player?['친구 PC']:[]),'모임 기록','응답 설정']
     if(!pages.includes(page))page='준비방'
     for(const name of pages){
-      button(nav,name,()=>{page=name;render()},page===name)
+      button(nav,name,()=>{page=name;guideFrom=null;render()},page===name)
     }
     intro.append(nav)
     if(page==='룰북'){
       const query=guideQuery
       guideQuery=''
+      const from=guideFrom?.page==='준비방'?guideFrom:{page:'내 시트',scroll:sheetView(key()).scroll}
       ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{
-        page='내 시트';render()
-        restoreScroll(sheetView(key()).scroll)
-      },{query})
+        guideFrom=null
+        page=from.page;render()
+        restoreScroll(from.scroll)
+      },{query,back:from.page==='준비방'?'준비방으로 돌아가기':'내 시트로 돌아가기'})
     }
     if(page==='응답 설정')guidePage(c,panel,side)
     const deskState=desks.get(key())

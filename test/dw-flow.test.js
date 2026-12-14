@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {start} from '../backend.js'
 import {buildSheet,sheetKit} from '../rules.js'
+import {previewReflection} from '../rooms.js'
 
 const ruleId='dw.kr@1',formId='dw.playbook@2'
 const jobs=['도적','드루이드','마법사','사냥꾼','사제','성기사','음유시인','전사']
@@ -252,10 +253,45 @@ test('GM과 합의하지 않은 성기사 임무와 맹세는 친구 PC에 저�
   f.answers.push(vow,vow)
   assert.equal((await f.send('reflect',{room:'group',sheet:mine})).ok,false)
   assert.equal(JSON.parse(f.prompts.at(-1).findLast(m=>m.content.includes('"editable"')).content).editable.picks.vows,undefined)
-  f.answers.push({text:'그대의 맹세는 진실이다.'})
-  await f.ok('talk',{room:'group',speaker:'gm',text:'GM이 정해 주세요.'})
+
+  // GM이 보류만 한 구간: 근거 발언이 없으면 제안에서 빠지고 이름만 남는다.
+  f.answers.push({text:'맹세는 아직 정하지 말고 다음에 정하자.'})
+  await f.ok('talk',{room:'group',speaker:'gm',text:'맹세는 어떻게 할까요?'})
   f.answers.push(vow)
-  const proposed=await f.ok('reflect',{room:'group',sheet:mine})
+  let room=(await f.ok('reflect',{room:'group',sheet:mine})).rooms.group
   assert.equal(f.latest().editable.picks.vows.decidedBy,'gm')
-  assert.deepEqual(proposed.rooms.group.proposal.changes.map(x=>x.target),['pick.vows'])
+  assert.deepEqual(room.proposal.changes,[])
+  assert.deepEqual(room.proposal.held,['GM이 정한 맹세'])
+  await f.ok('discardReflection',{room:'group'})
+
+  // 보류 발언을 근거로 인용해도 사용자가 따로 확인하지 않으면 반영되지 않는다.
+  const quoted=quote=>({summary:'맹세 이야기',changes:[
+    {target:'pick.vows',value:['truth'],reason:'진실을 맹세',quote},
+    {target:'sheet.intro',value:'수도원을 지키는 성기사',reason:'임무와 연결'}]})
+  f.answers.push(quoted('맹세는 아직 정하지 말고'))
+  room=(await f.ok('reflect',{room:'group',sheet:mine})).rooms.group
+  assert.equal(room.proposal.changes[0].quote,'맹세는 아직 정하지 말고')
+  const refused=await f.send('applyReflection',{room:'group',sheet:mine,fields:['pick.vows','sheet.intro']})
+  assert.match(refused.error,/GM 발언을 보고 따로 확인/)
+  const kept=await f.ok('applyReflection',{room:'group',sheet:mine,fields:['sheet.intro']})
+  assert.equal(kept.draft.intro,'수도원을 지키는 성기사')
+  assert.ok(!kept.draft.picks.vows)
+
+  // GM이 직접 정하고 사용자가 확인하면 반영되고 재조회 후에도 남는다.
+  f.answers.push({text:'그대의 맹세는 진실이다.'})
+  await f.ok('talk',{room:'group',speaker:'gm',text:'이제 정해 주세요.'})
+  f.answers.push({summary:'맹세 확정',changes:[{target:'pick.vows',value:['truth'],reason:'GM이 정함',quote:'그대의 맹세는 진실이다.'}]})
+  await f.ok('reflect',{room:'group',sheet:kept.draft})
+  await f.ok('applyReflection',{room:'group',sheet:kept.draft,fields:['pick.vows'],confirmed:['pick.vows']})
+  assert.deepEqual((await f.ok('open')).draft.picks.vows,['truth'])
+})
+
+test('근거 인용이 없는 이전 버전의 맹세 제안은 그 항목만 막고 다른 항목은 반영할 수 있다',()=>{
+  const kit=sheetKit(buildSheet(ruleId))
+  const sheet=kit.read({name:'빛',job:'성기사',race:'인간',alignment:'선',picks:{quest:['active'],questPurpose:['defend'],questTarget:['수도원']}})
+  const c={build:buildSheet(ruleId),locks:[],plan:{},history:[]}
+  const proposal={format:2,summary:'',from:0,to:1,base:{'pick.vows':undefined,'sheet.intro':''},changes:[
+    {target:'pick.vows',value:['truth'],reason:'친구 추천'},{target:'sheet.intro',value:'수도원 기사',reason:'임무'}]}
+  assert.match(previewReflection(c,kit,sheet,proposal,['pick.vows','sheet.intro'],['pick.vows']).error,/근거가 없는 이전 제안/)
+  assert.equal(previewReflection(c,kit,sheet,proposal,['sheet.intro']).error,'')
 })

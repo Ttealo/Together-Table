@@ -230,14 +230,21 @@ export function project(c,kit,state,changes){
 
 // Shared by the review screen and the save path, so what the user sees is
 // exactly what gets stored.
-export function previewReflection(c,kit,sheet,proposal,selected){
+export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const now=snapshot(c,kit,sheet)
   const chosen=proposal.changes.filter(x=>selected.includes(x.target))
+  // GM-decided values need the GM's quoted words and a separate check by the
+  // user. Proposals saved before quotes existed can't be confirmed at all.
+  const byGm=chosen.filter(x=>splitTarget(x.target)[0]==='pick'&&findGroup(kit,splitTarget(x.target)[1])?.manual)
+  const unsourced=byGm.filter(x=>!x.quote).map(x=>targetLabel(kit,x.target))
+  const unconfirmed=byGm.filter(x=>x.quote&&!confirmed.includes(x.target)).map(x=>targetLabel(kit,x.target))
   const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
   const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
     .map(x=>targetLabel(kit,x.target))
   const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
-  let error=stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
+  let error=unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
+    unconfirmed.length?unconfirmed.join(', ')+' · GM이 정한 값이 맞는지 GM 발언을 보고 따로 확인해 주세요.':
+    stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
     locked.length?locked.join(', ')+' · 고정한 칸이에요.':
     closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
   let result=null
@@ -270,12 +277,17 @@ function roomShape(data,keys){
     Object.keys(data).every(k=>keys.includes(k)) && keys.every(k=>Object.hasOwn(data,k)),
     '응답 형식이 맞지 않아요.')
 }
-function parseReflection(data,c,kit,state,scope){
+// A value the GM decides needs the GM's own words from this batch. Without
+// them the change is held back and named, not proposed.
+function parseReflection(data,c,kit,state,scope,messages=[]){
   roomShape(data,['changes','summary'])
   roomCheck(Array.isArray(data.changes)&&data.changes.length<=40,'제안 목록을 확인해 주세요.')
-  const seen=new Set()
+  const seen=new Set(),held=[]
+  const gmSaid=messages.filter(m=>m.role==='gm').map(m=>m.text)
   const changes=data.changes.map(item=>{
-    roomShape(item,['target','value','reason'])
+    const byGm=typeof item?.target==='string'&&splitTarget(item.target)[0]==='pick'&&
+      scope.picks[splitTarget(item.target)[1]]?.decidedBy==='gm'
+    roomShape(item,byGm&&Object.hasOwn(item,'quote')?['target','value','reason','quote']:['target','value','reason'])
     const {target}=item
     roomCheck(typeof target==='string'&&allowed(scope,target)&&!seen.has(target),
       '고정된 항목, 허용되지 않은 항목 또는 중복된 제안이 있어요.')
@@ -294,11 +306,18 @@ function parseReflection(data,c,kit,state,scope){
       value=[...new Set(value.map(v=>v.trim()))]
     }
     roomCheck(!same(value,valueAt(state,target)),'현재 값과 같은 제안이 있어요.')
-    return {target,value,reason:roomText(item.reason,'이유',600)}
-  })
+    const change={target,value,reason:roomText(item.reason,'이유',600)}
+    if(!byGm)return change
+    const quote=typeof item.quote==='string'?item.quote.trim():''
+    if(quote.length<2||quote.length>300||!gmSaid.some(t=>t.includes(quote))){
+      held.push(targetLabel(kit,target))
+      return null
+    }
+    return {...change,quote,decidedBy:'gm'}
+  }).filter(Boolean)
   // Every proposal must be adoptable as a whole. Users may still pick a part.
   project(c,kit,state,changes)
-  return {changes,summary:roomText(data.summary,'요약')}
+  return {changes,summary:roomText(data.summary,'요약'),...(held.length?{held}:{})}
 }
 
 // ---- room actions ---------------------------------------------------------
@@ -385,7 +404,7 @@ export async function roomAction(c,p,model,tools){
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
       messages:r.messages.slice(from,to).map(plain)}
-    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
+    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to)))
     const base={}
     for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
     r.proposal={format:2,...answer,from,to,base}
@@ -424,8 +443,10 @@ async function roomApply(c,p,r,option,tools){
   const fields=p.fields
   roomCheck(Array.isArray(fields)&&new Set(fields).size===fields.length&&
     fields.every(t=>candidate.changes.some(x=>x.target===t)),'제안에 있는 항목만 선택해 주세요.')
+  const confirmed=p.confirmed??[]
+  roomCheck(Array.isArray(confirmed)&&confirmed.every(t=>fields.includes(t)),'확인한 항목을 다시 골라 주세요.')
   const sheet=tools.read(p.sheet??c.draft)
-  const view=previewReflection(c,tools,sheet,candidate,fields)
+  const view=previewReflection(c,tools,sheet,candidate,fields,confirmed)
   roomCheck(!view.error,view.error)
   const chosen=candidate.changes.filter(x=>fields.includes(x.target))
   if(chosen.length){
