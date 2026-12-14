@@ -24,7 +24,8 @@ export function versionPanel(parent,c,kind,kit,{el,button,confirm,send},{warning
     if(item.id===v.active)head.append(el('span','사용 중','tt-badge'))
     else if(!versionFits(c,kind,item)){
       // Written under another rule: kept as is, never applied to this form.
-      row.append(el('p',ruleName(item)+' 룰로 쓴 판이에요. 지금 룰에서는 고를 수 없고 원본만 보관해요.','tt-version-diff'))
+      const rule=ruleName(item)
+      row.append(el('p',(rule?rule+' 룰로 쓴 판이에요.':'어느 룰로 썼는지 기록이 없는 판이에요.')+' 지금 룰에서는 고를 수 없고 원본만 보관해요.','tt-version-diff'))
     }else{
       const diff=versionDiff(kind,kit,now,item.value)
       row.append(el('p',diff.length?diff.slice(0,8).join('\n')+(diff.length>8?'\n외 '+(diff.length-8)+'개':''):

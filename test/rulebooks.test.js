@@ -382,3 +382,21 @@ test('다른 룰로 쓴 시트 판은 보관만 하고 지금 룰에는 적용�
   assert.deepEqual(c.draft.picks,hero.picks)
   assert.equal((await f.send(c,'useVersion',{kind:'sheet',versionId:2})).ok,false)
 })
+
+test('룰 기록이 없는 시트 판은 원본만 보관하고, 고르려 해도 초안·사용 중 번호·목록이 그대로다',async()=>{
+  const f=host()
+  let c=await f.create({ruleId:dw})
+  c=await f.ok(c,'save',{sheet:hero})
+  c=await f.ok(c,'save',{sheet:{}})
+  c=await f.ok(c,'chooseBuild',{ruleId:'simple@1',changes:[]})
+  delete f.stored().versions.sheet.list[0].build
+  c=await f.ok(null,'open')
+  const before=JSON.stringify([c.draft,c.versions.sheet])
+  assert.match((await f.send(c,'useVersion',{kind:'sheet',versionId:1})).error,/다른 룰/)
+  c=await f.ok(null,'open')
+  assert.equal(JSON.stringify([c.draft,c.versions.sheet]),before)
+  assert.deepEqual(f.stored().versions.sheet.list[0].value.picks,hero.picks)
+  // 원래 룰로 돌아가도 룰을 모르는 판은 적용하지 않는다.
+  c=await f.ok(c,'chooseBuild',{ruleId:dw,changes:[]})
+  assert.equal((await f.send(c,'useVersion',{kind:'sheet',versionId:1})).ok,false)
+})

@@ -27,11 +27,12 @@ function makeDwGear(){
     hint:'섬기는 신을 떠올리게 하는 모양이나 색을 적어 보세요.'
   })
   const arrows=()=>item('화살 다발',1,{detail:'발수 3'})
-  const oldBow=()=>item('낡은 활',2)
-  const huntingBow=()=>item('사냥용 활',1)
-  const shortSword=()=>item('소검',1)
-  const staff=()=>item('지팡이',1)
-  const spear=()=>item('창',1)
+  // 무기의 거리·특성 태그는 원문 직업표 그대로 detail에 적는다.
+  const oldBow=()=>item('낡은 활',2,{detail:'중거리'})
+  const huntingBow=()=>item('사냥용 활',1,{detail:'중거리, 장거리'})
+  const shortSword=()=>item('소검',1,{detail:'한걸음'})
+  const staff=()=>item('지팡이',1,{detail:'한걸음, 양손'})
+  const spear=()=>item('창',1,{detail:'몇걸음, 투척, 중거리'})
   const instrument=(id,name,detail)=>({...option(id,name,item(name,0)),detail})
 
   return {
@@ -39,11 +40,11 @@ function makeDwGear(){
       items:[ration(),leather(),item('선택한 독',0,{uses:3,choiceKey:'poison',detail:'시작 액션에서 정한 종류'}),money(10)],
       groups:[
         group('gearClose','근거리 장비','두 물품이 든 세트와 가벼운 단품 중에서 골라요.',[
-          option('pair','단도와 소검',item('단도',1),shortSword()),
-          option('rapier','레이피어',item('레이피어',1))
+          option('pair','단도와 소검',item('단도',1,{detail:'반걸음'}),shortSword()),
+          option('rapier','레이피어',item('레이피어',1,{detail:'한걸음, 정밀'}))
         ]),
         group('gearRange','원거리 장비','한 묶음의 무게를 보고 하중을 확인해요.',[
-          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3})),
+          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3,detail:'투척, 중거리'})),
           option('bow','낡은 활과 화살',oldBow(),arrows())
         ]),
         group('gearExtra','추가 물품','모험에 필요한 소품과 회복 물품 중에서 골라요.',[
@@ -59,7 +60,7 @@ function makeDwGear(){
           option('wood','나무 방패',item('나무 방패',1,{bonusArmor:1}))
         ]),
         group('gearMain','주 장비','결연한 땅과 어울리는 물건을 떠올려 보세요.',[
-          option('club','혹몽둥이',item('혹몽둥이',2)),
+          option('club','혹몽둥이',item('혹몽둥이',2,{detail:'한걸음'})),
           option('staff','지팡이',staff()),option('spear','창',spear())
         ]),
         group('gearExtra','추가 물품','일행과 나눌 물건이나 여행에 필요한 소품을 골라요.',[
@@ -76,7 +77,7 @@ function makeDwGear(){
           option('books','책 자루와 치료약 세 병',item('책 자루',2,{uses:5}),potion(3))
         ]),
         group('gearMain','주 장비','두 선택의 무게가 같아요. 인물의 외모와 어울리는 쪽을 골라요.',[
-          option('dagger','단검',item('단검',1)),option('staff','지팡이',staff())
+          option('dagger','단검',item('단검',1,{detail:'반걸음'})),option('staff','지팡이',staff())
         ]),
         group('gearExtra','추가 물품','앞에서 고른 물품과 합쳐서 수량을 확인해요.',[
           option('potion','치료약',potion()),option('antidote','해독제 세 병',antidote(3))
@@ -103,7 +104,7 @@ function makeDwGear(){
           option('mail','사슬 갑옷',mail()),option('shield','방패',shield())
         ]),
         group('gearMain','주 장비','지팡이 묶음에는 붕대도 들어 있어요.',[
-          option('hammer','전투망치',item('전투망치',1)),option('mace','철퇴',item('철퇴',1)),
+          option('hammer','전투망치',item('전투망치',1,{detail:'한걸음'})),option('mace','철퇴',item('철퇴',1,{detail:'한걸음'})),
           option('staff','지팡이와 붕대',staff(),bandage())
         ]),
         group('gearExtra','추가 물품','여행 준비물과 회복 물품 중에서 골라요.',[
@@ -116,8 +117,8 @@ function makeDwGear(){
       groups:[
         describeSymbol(),
         group('gearMain','주 장비','방패가 든 세트는 장갑과 무게가 각각 1만큼 더 커요.',[
-          option('halberd','할버드',item('할버드',2)),
-          option('sword','장검과 방패',item('장검',1,{detail:'시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
+          option('halberd','할버드',item('할버드',2,{detail:'몇걸음, +1 피해, 양손'})),
+          option('sword','장검과 방패',item('장검',1,{detail:'한걸음, +1 피해 · 시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
         ]),
         group('gearExtra','추가 물품','필요한 모험 소품과 소모품 세트 중에서 골라요.',[
           option('supplies','모험 장비',supplies()),option('travel','식량과 치료약',ration(),potion())
@@ -139,7 +140,7 @@ function makeDwGear(){
           option('leather','가죽 갑옷',leather()),option('outfit','눈에 띄는 옷',item('눈에 띄는 옷',0))
         ]),
         group('gearMain','주 장비','단품과 세 물품이 든 세트의 무게 차이를 확인해요.',[
-          option('rapier','결투용 레이피어',item('결투용 레이피어',2)),
+          option('rapier','결투용 레이피어',item('결투용 레이피어',2,{detail:'한걸음, 정밀'})),
           option('bow','낡은 활, 화살과 소검',oldBow(),arrows(),shortSword())
         ]),
         group('gearExtra','추가 물품','여행에 쓸 소지품이나 여윳돈을 고르세요.',[
@@ -152,7 +153,7 @@ function makeDwGear(){
       items:[item('고유병기',2,{signature:true,detail:'시작 액션에서 고른 특징에 따라 무게가 바뀌어요.'}),ration()],
       groups:[
         group('gearProtection','보호구','모험 준비물이 함께 든 묶음과 장갑이 더 높은 복장 중에서 골라요.',[
-          option('mail','사슬 갑옷과 모험 도구',mail(),item('모험 도구',1)),
+          option('mail','사슬 갑옷과 모험 장비',mail(),supplies()),
           option('scale','미늘 갑옷',scale())
         ]),
         group('gearExtra','추가 물품','서로 다른 두 묶음을 고르세요. 한 묶음의 물품은 모두 받아요.',[

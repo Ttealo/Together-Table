@@ -100,3 +100,13 @@ test('룰북은 종족에 따라 인간 특전 주문과 자동 주문, 출처�
   assert.ok(ui.find('a[href*="creativecommons.org/licenses/by/3.0"]'))
   assert.ok(ui.find('a[href="https://sites.google.com/view/dwtemporary/"]'))
 })
+
+test('첫걸음의 낱말 안내는 언제·지금 정할 것·예 순서로 읽고, 검색어를 받아 바로 펼친다',t=>{
+  const build=buildSheet('dw.kr@1')
+  const ui=bookFixture(t,build,{job:'마법사',race:'엘프'})
+  const words=[...ui.page.querySelectorAll('details')].find(d=>/처음 보는 낱말/.test(d.textContent))
+  assert.ok(words)
+  for(const entry of words.querySelectorAll('.tt-book-entry'))assert.match(entry.textContent,/언제 · .*지금 정할 것 · .*예 · /s)
+  ui.search('예비')
+  assert.ok([...ui.page.querySelectorAll('.tt-book-hit')].some(b=>/처음 보는 낱말/.test(b.textContent)))
+})

@@ -124,10 +124,10 @@ export const dwMoves={
     },
     groups:[
       dwMoveGroup('poison','독의 기술',[
-        ['tagit','타기트 기름','대상이 얕은 잠에 들어요.'],
-        ['blood','박혈초','효과가 끝날 때까지 대상이 주는 피해가 1d4 줄어요.'],
-        ['gold','황금근','처음 본 존재를 친구로 믿어요. 친구답지 않게 행동하면 풀려요.'],
-        ['tears','뱀눈물','대상이 받는 피해를 두 번 굴려 더 큰 값을 써요.']
+        ['tagit','타기트 기름','투여 · 음식에 타거나 조심스럽게 발라요. 대상이 얕은 잠에 들어요.'],
+        ['blood','박혈초','접촉 · 날붙이에 발라 쓸 수 있어요. 효과가 끝날 때까지 대상이 주는 피해가 1d4 줄어요.'],
+        ['gold','황금근','투여 · 음식에 타거나 조심스럽게 발라요. 처음 본 존재를 친구로 믿어요. 친구답지 않게 행동하면 풀려요.'],
+        ['tears','뱀눈물','접촉 · 날붙이에 발라 쓸 수 있어요. 대상이 받는 피해를 두 번 굴려 더 큰 값을 써요.']
       ],{hint:'여기서 고른 종류가 시작 장비의 독 3회분이에요.'})
     ]
   },
@@ -163,7 +163,10 @@ export const dwMoves={
         ['north','얼어붙은 북방','눈보라 속을 걸어 다니는 짐승은 어떤 모습일까요?'],
         ['wastes','황량한 불모지','바위틈에서 물과 먹이를 찾아내는 동물을 떠올려 보세요.']
       ],{hint:'엘프는 다른 땅을 골라도 거대한 숲과 결연해요. 이곳에 사는 동물은 GM과 함께 상상해 보세요.'}),
-      dwMoveText('mark','드루이드의 증표','어느 모습으로 변해도 남는 특징을 적어요. 예를 들어 늪의 물빛이 감도는 눈동자처럼요.')
+      dwMoveText('mark','드루이드의 증표','어느 모습으로 변해도 남는 특징을 적어요. 예를 들어 늪의 물빛이 감도는 눈동자처럼요.'),
+      // 원문에 없는 상상용 질문이다. 비워 둬도 제출할 수 있다.
+      {...dwMoveText('firstShape','처음 변신해 보고 싶은 모습',
+        '결연한 땅에서 처음 빌려 볼 동물은 무엇일까요? 그 몸으로 무엇을 해 보고 싶나요? 떠오르지 않으면 비워 두세요.'),min:0}
     ]
   },
   마법사:{
@@ -450,11 +453,12 @@ function makeDwGear(){
     hint:'섬기는 신을 떠올리게 하는 모양이나 색을 적어 보세요.'
   })
   const arrows=()=>item('화살 다발',1,{detail:'발수 3'})
-  const oldBow=()=>item('낡은 활',2)
-  const huntingBow=()=>item('사냥용 활',1)
-  const shortSword=()=>item('소검',1)
-  const staff=()=>item('지팡이',1)
-  const spear=()=>item('창',1)
+  // 무기의 거리·특성 태그는 원문 직업표 그대로 detail에 적는다.
+  const oldBow=()=>item('낡은 활',2,{detail:'중거리'})
+  const huntingBow=()=>item('사냥용 활',1,{detail:'중거리, 장거리'})
+  const shortSword=()=>item('소검',1,{detail:'한걸음'})
+  const staff=()=>item('지팡이',1,{detail:'한걸음, 양손'})
+  const spear=()=>item('창',1,{detail:'몇걸음, 투척, 중거리'})
   const instrument=(id,name,detail)=>({...option(id,name,item(name,0)),detail})
 
   return {
@@ -462,11 +466,11 @@ function makeDwGear(){
       items:[ration(),leather(),item('선택한 독',0,{uses:3,choiceKey:'poison',detail:'시작 액션에서 정한 종류'}),money(10)],
       groups:[
         group('gearClose','근거리 장비','두 물품이 든 세트와 가벼운 단품 중에서 골라요.',[
-          option('pair','단도와 소검',item('단도',1),shortSword()),
-          option('rapier','레이피어',item('레이피어',1))
+          option('pair','단도와 소검',item('단도',1,{detail:'반걸음'}),shortSword()),
+          option('rapier','레이피어',item('레이피어',1,{detail:'한걸음, 정밀'}))
         ]),
         group('gearRange','원거리 장비','한 묶음의 무게를 보고 하중을 확인해요.',[
-          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3})),
+          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3,detail:'투척, 중거리'})),
           option('bow','낡은 활과 화살',oldBow(),arrows())
         ]),
         group('gearExtra','추가 물품','모험에 필요한 소품과 회복 물품 중에서 골라요.',[
@@ -482,7 +486,7 @@ function makeDwGear(){
           option('wood','나무 방패',item('나무 방패',1,{bonusArmor:1}))
         ]),
         group('gearMain','주 장비','결연한 땅과 어울리는 물건을 떠올려 보세요.',[
-          option('club','혹몽둥이',item('혹몽둥이',2)),
+          option('club','혹몽둥이',item('혹몽둥이',2,{detail:'한걸음'})),
           option('staff','지팡이',staff()),option('spear','창',spear())
         ]),
         group('gearExtra','추가 물품','일행과 나눌 물건이나 여행에 필요한 소품을 골라요.',[
@@ -499,7 +503,7 @@ function makeDwGear(){
           option('books','책 자루와 치료약 세 병',item('책 자루',2,{uses:5}),potion(3))
         ]),
         group('gearMain','주 장비','두 선택의 무게가 같아요. 인물의 외모와 어울리는 쪽을 골라요.',[
-          option('dagger','단검',item('단검',1)),option('staff','지팡이',staff())
+          option('dagger','단검',item('단검',1,{detail:'반걸음'})),option('staff','지팡이',staff())
         ]),
         group('gearExtra','추가 물품','앞에서 고른 물품과 합쳐서 수량을 확인해요.',[
           option('potion','치료약',potion()),option('antidote','해독제 세 병',antidote(3))
@@ -526,7 +530,7 @@ function makeDwGear(){
           option('mail','사슬 갑옷',mail()),option('shield','방패',shield())
         ]),
         group('gearMain','주 장비','지팡이 묶음에는 붕대도 들어 있어요.',[
-          option('hammer','전투망치',item('전투망치',1)),option('mace','철퇴',item('철퇴',1)),
+          option('hammer','전투망치',item('전투망치',1,{detail:'한걸음'})),option('mace','철퇴',item('철퇴',1,{detail:'한걸음'})),
           option('staff','지팡이와 붕대',staff(),bandage())
         ]),
         group('gearExtra','추가 물품','여행 준비물과 회복 물품 중에서 골라요.',[
@@ -539,8 +543,8 @@ function makeDwGear(){
       groups:[
         describeSymbol(),
         group('gearMain','주 장비','방패가 든 세트는 장갑과 무게가 각각 1만큼 더 커요.',[
-          option('halberd','할버드',item('할버드',2)),
-          option('sword','장검과 방패',item('장검',1,{detail:'시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
+          option('halberd','할버드',item('할버드',2,{detail:'몇걸음, +1 피해, 양손'})),
+          option('sword','장검과 방패',item('장검',1,{detail:'한걸음, +1 피해 · 시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
         ]),
         group('gearExtra','추가 물품','필요한 모험 소품과 소모품 세트 중에서 골라요.',[
           option('supplies','모험 장비',supplies()),option('travel','식량과 치료약',ration(),potion())
@@ -562,7 +566,7 @@ function makeDwGear(){
           option('leather','가죽 갑옷',leather()),option('outfit','눈에 띄는 옷',item('눈에 띄는 옷',0))
         ]),
         group('gearMain','주 장비','단품과 세 물품이 든 세트의 무게 차이를 확인해요.',[
-          option('rapier','결투용 레이피어',item('결투용 레이피어',2)),
+          option('rapier','결투용 레이피어',item('결투용 레이피어',2,{detail:'한걸음, 정밀'})),
           option('bow','낡은 활, 화살과 소검',oldBow(),arrows(),shortSword())
         ]),
         group('gearExtra','추가 물품','여행에 쓸 소지품이나 여윳돈을 고르세요.',[
@@ -575,7 +579,7 @@ function makeDwGear(){
       items:[item('고유병기',2,{signature:true,detail:'시작 액션에서 고른 특징에 따라 무게가 바뀌어요.'}),ration()],
       groups:[
         group('gearProtection','보호구','모험 준비물이 함께 든 묶음과 장갑이 더 높은 복장 중에서 골라요.',[
-          option('mail','사슬 갑옷과 모험 도구',mail(),item('모험 도구',1)),
+          option('mail','사슬 갑옷과 모험 장비',mail(),supplies()),
           option('scale','미늘 갑옷',scale())
         ]),
         group('gearExtra','추가 물품','서로 다른 두 묶음을 고르세요. 한 묶음의 물품은 모두 받아요.',[
@@ -610,9 +614,9 @@ const dwDetect=dwSpell('detect','마법 탐지','한 가지 감각으로 주변 
 const dwArcane=[
   dwSpell('spirit','혼령 소환','이름을 부른 혼령에게 질문 하나의 답을 받는다.'),
   dwDetect,
-  dwSpell('mind','마음의 대화','접촉한 한 명과 생각을 주고받는다. 연결은 하나만 유지한다.'),
-  dwSpell('charm','매혹','접촉한 사람이 나를 친구로 여긴다. 배신하거나 그 사람이 다치면 풀린다.'),
-  dwSpell('invisible','투명화','대상이 공격하기 전까지 모습을 감춘다. 유지 중에는 다른 주문을 쓸 수 없다.'),
+  dwSpell('mind','마음의 대화','유지형. 접촉한 한 명과 생각을 주고받는다. 연결은 하나만 유지한다.'),
+  dwSpell('charm','매혹','유지형. 접촉한 사람이 나를 친구로 여긴다. 괴물·짐승에는 쓸 수 없고, 배신하거나 그 사람이 다치면 풀린다.'),
+  dwSpell('invisible','투명화','유지형. 대상이 공격하기 전까지 모습을 감춘다. 유지 중에는 다른 주문을 쓸 수 없다.'),
   dwSpell('missile','마탄','한 대상에게 마법으로 2d4 피해를 준다.'),
   dwSpell('alarm','경보','다음 주문 준비 전까지 정한 경계를 누가 넘으면 자다가도 알아챈다.')
 ]
@@ -705,7 +709,7 @@ export function activeGroup(g,s,section){
   const min=count??g.min,max=count??g.max
   const invalid=values.length>max||new Set(values).size!==values.length||values.length!==labels.length
   const issue=values.length<min||invalid
-    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요.'):''
+    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요. 지금 '+values.length+'개예요.'):''
   return [{...g,options,min,max,section,values,labels,issue,invalid}]
 }
 
@@ -1133,12 +1137,14 @@ function pickGroups(kit,sheet){
 }
 
 // What the editor may touch in this room, given locks and the table state.
-export function reflectionScope(c,kit,sheet){
+// Groups the GM decides (a paladin's vows) are open only where the GM talks.
+export function reflectionScope(c,kit,sheet,withGm=true){
   const locks=c.locks||[]
   const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
     picks:{},plan:planLabels,options:{}}
   for(const g of pickGroups(kit,sheet)){
-    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,
+    if(g.manual&&!withGm)continue
+    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,...(g.manual?{decidedBy:'gm'}:{}),
       options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
   }
   if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
@@ -1393,7 +1399,7 @@ export async function roomAction(c,p,model,tools){
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
     const state=snapshot(c,tools,sheet)
-    const scope=reflectionScope(c,tools,sheet)
+    const scope=reflectionScope(c,tools,sheet,option.speakers.includes('gm'))
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
@@ -1504,9 +1510,10 @@ export function liveValue(c,kind){
 }
 
 // Sheets and PCs only make sense under the rule they were written for.
+// One with no recorded rule (early 0.8 work copies) is kept, never applied.
 const ruled=kind=>kind==='sheet'||kind==='friend'
 export function versionFits(c,kind,item){
-  return !ruled(kind)||!item.build||item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
+  return !ruled(kind)||!!item.build&&item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
 }
 
 // `legacy` marks what a table made with a retired form held when first
@@ -1539,7 +1546,8 @@ const versionText=v=>{
 
 // What would change if `next` became live, as "label · before → after".
 export function ruleName(item){
-  return ruleBooks.find(r=>r.id===item.build?.ruleId)?.name||item.build?.ruleId||''
+  if(!item.build)return ''
+  return ruleBooks.find(r=>r.id===item.build.ruleId)?.name||item.build.ruleId
 }
 export function versionDiff(kind,kit,now,next){
   const lines=[]
@@ -1550,7 +1558,11 @@ export function versionDiff(kind,kit,now,next){
     // The screen gets block names and a digest of the stored copy, never text.
     const blocks=p=>p?p.name+' · '+p.blocks.map(b=>b.name||b.id).join(', '):'사용 안 함'
     const ids=p=>p?[p.id,...p.blocks.map(b=>b.id)]:null
-    if(!sameVersion(ids(now?.preset),ids(next?.preset)))add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    if(!sameVersion(ids(now?.preset),ids(next?.preset))){
+      // Blocks can share a display name: the change is still reported.
+      if(blocks(now?.preset)===blocks(next?.preset))lines.push('프리셋 블록 · 이름은 같지만 고른 블록이나 순서가 달라요')
+      else add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    }
     else if(now?.preset&&now.preset.digest!==next.preset.digest)lines.push('프리셋 블록 본문 · 같은 블록이지만 저장해 둔 복사본이 달라요')
   }
   if(kind==='sheet'||kind==='friend'){
@@ -1806,7 +1818,7 @@ const jobs={
 start가 있으면 고른 직업의 start.jobs에 맞춰 picks를 완성한다. 직접 입력하는 필수 값도 빠뜨리지 않는다. 자동 지급은 적지 않는다.
 reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 설명한다. 각 값은 600자 이내다.`,
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
-gm은 진행자 입장에서 모호한 조건을 짚고 필요한 질문을 한다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕는다.
+gm은 진행자 입장에서 설정의 모순과 캠페인 약속을 살피고, 한 번에 답하거나 고칠 수 있는 질문을 하나만 건넨다. 개인 취향이나 비워 둬도 되는 칸을 조건으로 만들지 않는다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕고, 합의한 내용과 그 이유를 짧게 정리해 준다.
 모임 제목만으로 캠페인이 이미 정해졌다고 가정하지 않는다. “뭘 할까?”라면 진행을 시작하거나 시트부터 요구하지 말고, 현재 룰을 바탕으로 취향이 갈릴 만한 소재나 시작 상황을 한두 가지 제안해 함께 고른다. 룰 협의가 주제라면 원래 조건, 가능한 변형과 영향, 별도 합의가 필요한 메모를 구별한다.
 저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
 사용자가 묻는 룰, 배경, 관계, 진행 방법도 의논할 수 있다. 제안을 결정이나 승인으로 여기지 않는다. 다른 방의 사정이나 아직 공유하지 않은 시트 내용을 안다고 말하지 않는다. 시트를 고쳤다고 주장하지 않는다.
@@ -1815,7 +1827,7 @@ gm은 진행자 입장에서 모호한 조건을 짚고 필요한 질문을 한�
 반영 대상은 하나로 묶여 있다. sheet는 사용자 PC 시트의 공개 칸, picks는 직업별 시작 선택, plan은 모임 전체에 공개되는 캠페인 문서, options는 룰 변형이다.
 target은 "sheet.칸", "pick.그룹", "plan.항목", "option.변형ID" 중 하나이며 editable에 있는 것만 쓴다. 같은 target은 한 번만 쓴다.
 sheet 값은 600자 이내 문자열 전체 문장이다. 선택값은 표기 그대로, 수치는 문자열로 쓰고 unavailable을 피한다. 능력 배분을 부탁하면 전체가 룰을 충족하도록 채운다. 계산값은 쓰지 않는다.
-pick 값은 그 그룹의 options ID 배열이다(직접 입력 그룹은 문장 배열). 바뀐 그룹은 남길 값까지 포함한 전체 배열로 쓴다. 한 그룹을 바꾸면 영향을 받는 그룹도 함께 제안한다. 직업을 바꾸는 제안에는 pick을 넣지 않는다.
+pick 값은 그 그룹의 options ID 배열이다(직접 입력 그룹은 문장 배열). decidedBy가 gm인 그룹은 GM이 이 대화에서 직접 정한 값만 쓰고, 사용자나 다른 참가자의 희망은 반영하지 않는다. 바뀐 그룹은 남길 값까지 포함한 전체 배열로 쓴다. 한 그룹을 바꾸면 영향을 받는 그룹도 함께 제안한다. 직업을 바꾸는 제안에는 pick을 넣지 않는다.
 plan 값은 항목 전체를 1200자 이내로 쓴다. 개인적인 대화나 GM의 비밀은 공개 문장에 옮기지 않는다. 결말이나 PC 선택을 미리 고정하지 않는다. 그 밖의 하우스 룰은 합의한 경우에만 plan.agreements에 메모한다.
 option 값은 true 또는 false이며 명시적 합의가 있을 때만 쓴다.
 사용자가 직접 쓴 최신 값을 우선한다. 반론·철회·농담·거절·미합의는 반영하지 않는다. 다른 참가자의 동의를 꾸며내지 않는다. 현재 값과 같은 제안은 넣지 않는다.
@@ -1823,7 +1835,7 @@ reason에는 어떤 발언 때문에 무엇을 바꿨는지 600자 이내로 쓴
 summary는 이 방의 이전 summary와 이번 대화를 합쳐 합의와 미결을 구분한 1000자 이내 기록이다. 제안의 채택을 가정하지 않는다.
 {"changes":[{"target":"pick.spellPrepared","value":["mind","charm"],"reason":"오늘 쓸 두 주문을 직접 골랐다."}],"summary":"대화 요약"}`,
   review:`GM으로서 제출판과 제작 조건을 대조한다. 수치는 이미 검사했다. 개인 취향을 필수 조건으로 만들지 않는다.
-최근 반론과 수정으로 해결된 이견은 되풀이하지 않는다. 보완이 필요하면 항목, 충돌 근거, 최소한의 수정 방향을 짚는다.
+최근 반론과 수정으로 해결된 이견은 되풀이하지 않는다. 비워 둬도 되는 선택 메모나 공개하지 않은 내용을 필수로 요구하지 않는다. 보완이 필요하면 한 번에 고칠 수 있게 항목, 충돌 근거, 최소한의 수정 방향을 묶어 짚는다.
 문제가 없으면 승인하고 어떤 설명이나 수정이 납득됐는지 너의 말투로 알려 준다. 비밀 원문을 공개하거나 대신 고치지 않는다.
 {"approve":true,"comment":"승인 이유 또는 보완할 항목과 근거"}`
 }

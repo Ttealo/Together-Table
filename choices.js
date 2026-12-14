@@ -13,7 +13,7 @@ export function activeGroup(g,s,section){
   const min=count??g.min,max=count??g.max
   const invalid=values.length>max||new Set(values).size!==values.length||values.length!==labels.length
   const issue=values.length<min||invalid
-    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요.'):''
+    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요. 지금 '+values.length+'개예요.'):''
   return [{...g,options,min,max,section,values,labels,issue,invalid}]
 }
 

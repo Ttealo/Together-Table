@@ -1,3 +1,5 @@
+import {reflectionScope} from '../rooms.js'
+import {buildSheet,sheetKit} from '../rules.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {dwMoves} from '../dw-moves.js'
@@ -149,4 +151,38 @@ test('도적은 고른 종류의 독 하나만 3회분으로 받고 다른 직�
     assert.equal(kit.view(s).issue,'')
     assert.ok(kit.lines(s,true).some(([label,value])=>label===g.label&&value.includes(g.labels[0])))
   }
+})
+
+test('GM이 정하는 맹세는 GM이 있는 방에서만 대화 반영 대상이 되고 빈 선택 채우기에서도 비워 둔다',()=>{
+  const kit=sheetKit(buildSheet('dw.kr@1'))
+  const sheet=kit.read({name:'빛',job:'성기사',race:'인간',alignment:'선',picks:{quest:['active']}})
+  const c={build:buildSheet('dw.kr@1'),locks:[],submitted:false,history:[]}
+  assert.equal(reflectionScope(c,kit,sheet,true).picks.vows.decidedBy,'gm')
+  assert.equal(reflectionScope(c,kit,sheet,false).picks.vows,undefined)
+  assert.ok(reflectionScope(c,kit,sheet,false).picks.blessings)
+  assert.equal(kit.start.recommend(sheet).vows,undefined)
+})
+
+test('공개판 대조 · 독의 사용법, 유지형 주문, 무기 거리 태그를 시트 설명에 담는다',()=>{
+  const kit=sheetKit(buildSheet('dw.kr@1'))
+  const poison=kit.start.view({job:'도적',race:'인간',picks:{}}).groups.find(g=>g.key==='poison')
+  assert.deepEqual(poison.options.map(o=>o.detail.split(' · ')[0]),['투여','접촉','투여','접촉'])
+  const rogue=kit.start.view({job:'도적',race:'인간',picks:{poison:['blood'],gearClose:['rapier'],gearRange:['knives'],gearExtra:['potion']}})
+  assert.equal(rogue.items.filter(i=>/박혈초|독/.test(i.name)).length,1)
+  assert.match(kit.start.lines({job:'도적',race:'인간',picks:{gearClose:['rapier']}},true).map(x=>x[1]).join('\n'),/레이피어 · 한걸음, 정밀/)
+  const wizard=kit.start.view({job:'마법사',race:'엘프',picks:{}}).groups.find(g=>g.key==='spellBook')
+  assert.match(wizard.options.find(o=>o.id==='charm').detail,/^유지형.*괴물·짐승/)
+  const fighter=kit.start.view({job:'전사',race:'인간',picks:{gearProtection:['mail']}})
+  assert.ok(fighter.items.some(i=>i.name==='모험 장비'&&i.uses===5))
+})
+
+test('친구 작성 지침은 비어 있는 직업만 담고 길이를 일정 범위로 유지하며, GM이 정할 맹세를 만들지 말라고 적는다',()=>{
+  const kit=sheetKit(buildSheet('dw.kr@1'))
+  const all=kit.guidance('friend',{job:[]}),taken=kit.guidance('friend',{job:['사냥꾼']})
+  // 0.8.0 기준 약 10,600자. 자료를 늘릴 때 이 상한을 함께 검토한다.
+  assert.ok(all.length<12000,'친구 작성 지침 '+all.length+'자')
+  assert.ok(taken.length<all.length-1500)
+  assert.doesNotMatch(taken,/companionStats/)
+  assert.match(all,/GM과 합의하지 않은 신성한 임무와 맹세를 만들지 않는다/)
+  for(const task of ['talk','reflect','review'])assert.ok(kit.guidance(task).length<2500,task)
 })

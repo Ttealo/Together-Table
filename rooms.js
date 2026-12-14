@@ -117,12 +117,14 @@ function pickGroups(kit,sheet){
 }
 
 // What the editor may touch in this room, given locks and the table state.
-export function reflectionScope(c,kit,sheet){
+// Groups the GM decides (a paladin's vows) are open only where the GM talks.
+export function reflectionScope(c,kit,sheet,withGm=true){
   const locks=c.locks||[]
   const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
     picks:{},plan:planLabels,options:{}}
   for(const g of pickGroups(kit,sheet)){
-    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,
+    if(g.manual&&!withGm)continue
+    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,...(g.manual?{decidedBy:'gm'}:{}),
       options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
   }
   if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
@@ -377,7 +379,7 @@ export async function roomAction(c,p,model,tools){
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
     const state=snapshot(c,tools,sheet)
-    const scope=reflectionScope(c,tools,sheet)
+    const scope=reflectionScope(c,tools,sheet,option.speakers.includes('gm'))
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),

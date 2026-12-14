@@ -23,9 +23,10 @@ export function liveValue(c,kind){
 }
 
 // Sheets and PCs only make sense under the rule they were written for.
+// One with no recorded rule (early 0.8 work copies) is kept, never applied.
 const ruled=kind=>kind==='sheet'||kind==='friend'
 export function versionFits(c,kind,item){
-  return !ruled(kind)||!item.build||item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
+  return !ruled(kind)||!!item.build&&item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
 }
 
 // `legacy` marks what a table made with a retired form held when first
@@ -58,7 +59,8 @@ const versionText=v=>{
 
 // What would change if `next` became live, as "label · before → after".
 export function ruleName(item){
-  return ruleBooks.find(r=>r.id===item.build?.ruleId)?.name||item.build?.ruleId||''
+  if(!item.build)return ''
+  return ruleBooks.find(r=>r.id===item.build.ruleId)?.name||item.build.ruleId
 }
 export function versionDiff(kind,kit,now,next){
   const lines=[]
@@ -69,7 +71,11 @@ export function versionDiff(kind,kit,now,next){
     // The screen gets block names and a digest of the stored copy, never text.
     const blocks=p=>p?p.name+' · '+p.blocks.map(b=>b.name||b.id).join(', '):'사용 안 함'
     const ids=p=>p?[p.id,...p.blocks.map(b=>b.id)]:null
-    if(!sameVersion(ids(now?.preset),ids(next?.preset)))add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    if(!sameVersion(ids(now?.preset),ids(next?.preset))){
+      // Blocks can share a display name: the change is still reported.
+      if(blocks(now?.preset)===blocks(next?.preset))lines.push('프리셋 블록 · 이름은 같지만 고른 블록이나 순서가 달라요')
+      else add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    }
     else if(now?.preset&&now.preset.digest!==next.preset.digest)lines.push('프리셋 블록 본문 · 같은 블록이지만 저장해 둔 복사본이 달라요')
   }
   if(kind==='sheet'||kind==='friend'){

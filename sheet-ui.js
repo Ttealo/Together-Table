@@ -171,8 +171,30 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     const issue=kit.issue(sheet,[other])
     info.textContent=issue||'제출 조건을 충족했어요.'
     info.className=issue?'tt-warning':'tt-success'
+    jump.hidden=!issue
   }
+  // Opens the first field that blocks submission: base fields in order,
+  // then the first starting choice with a problem, inside its chapter.
+  function firstProblem(){
+    const sheet=read()
+    const field=fields.map(f=>f.key).find(k=>kit.rule.required?.includes(k)&&!sheet[k])||
+      fields.map(f=>f.key).find(k=>{const o=values(k,sheet);return o&&sheet[k]&&!o.includes(sheet[k])})||
+      (kit.issue(sheet,[other])===scores.issue(sheet)&&scores.issue(sheet)?scores.keys.find(k=>!sheet[k]||scores.keys.some(x=>x!==k&&sheet[x]===sheet[k])):null)
+    let node=field&&inputs[field]
+    if(!node&&kit.start){
+      const v=kit.start.view(sheet)
+      const g=v.groups.find(x=>x.issue)||(v.issue&&v.groups.find(x=>x.key==='spellPrepared'))
+      node=g&&s.querySelector('[data-pick="'+g.key+'"]')
+    }
+    if(!node)return
+    for(let d=node.closest('details');d;d=d.parentElement?.closest('details'))d.open=true
+    node.focus()
+    node.scrollIntoView?.({block:'center'})
+  }
+  const jump=ui.button(s,'문제 칸으로 이동',firstProblem)
+  jump.classList.add('tt-jump')
   s.append(info)
+  info.after(jump)
   if(kit.start){
     drawStart=startEditor(startNode,kit,read,next=>{
       picks=next

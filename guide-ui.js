@@ -20,7 +20,7 @@ export const ruleGuideCss=`
 .tt-table .tt-book .tt-book-entry{padding:10px 0;border-top:1px solid #3d564a}
 .tt-table .tt-book .tt-book-entry:first-child{border:0}
 .tt-table .tt-book .tt-book-entry b{display:block;color:#f9eace}
-.tt-table .tt-book .tt-book-entry p{font-size:14px;color:#d3e4da;margin:2px 0 0}
+.tt-table .tt-book .tt-book-entry p{font-size:14px;color:#d3e4da;margin:2px 0 0;white-space:pre-line}
 .tt-table .tt-book details{margin:0;padding:10px 0;border-top:1px solid #3d564a}
 .tt-table .tt-book details>div{margin:7px 0 0;padding:6px 14px;background:var(--paper);border-radius:8px}
 .tt-table .tt-book details small{margin-top:6px}
@@ -33,7 +33,7 @@ export const ruleGuideCss=`
 
 // Keep the book independent from the editable draft. The same entries
 // provide the chapter list and the search index for all eight classes.
-export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
+export function ruleGuide(kit,source,panel,side,{el,button,field},goBack,{query=''}={}){
   const data=kit.start?.data||{moves:dwMoves,gear:dwGear,spells:dwSpells}
   const rows=kit.rule.choices.rows
   const first=rows.find(row=>row.job===source?.job)||rows[0]
@@ -89,6 +89,28 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
     section('05　동료에게 한 가지 물어보세요','“우리가 막배를 놓쳤던 그날을 인연으로 써도 될까?”처럼 상대가 답할 여지를 주세요. 같은 상대와 맺은 인연은 내 시트에서 그 사람을 언급한 인연의 수로 세요.'),
     section('06　준비방에서 초안을 다듬어요','대화 반영을 눌러 마음에 드는 칸만 고르세요. 직접 수정한 뒤 제출하면 GM이 검수해요. GM에게만 알릴 이야기는 비밀 칸에 적으세요.')
   ]
+  // First-time words: when it comes up, what to decide now, one scene.
+  const word=(name,when,decide,scene)=>entry(name,'언제 · '+when+'\n지금 정할 것 · '+decide+'\n예 · '+scene)
+  const words=section('처음 보는 낱말','모르는 말이 나오면 여기서 먼저 찾아보세요. 언제 쓰는지, 지금 무엇을 정하면 되는지, 한 장면의 예 순서예요.',[
+    word('액션','이야기 속 행동이 규칙에 적힌 조건과 맞을 때 그 규칙을 따라요.','따로 없어요. 시작 액션은 직업이 정해 줘요.',
+      '“문틈으로 안쪽을 살펴볼게요.”라고 말하면 상황 파악 액션이 발동해 주사위를 굴려요.'),
+    word('수정치','판정할 때 2d6에 더하는 값이에요. 능력 수치에서 나와요.','여섯 수치를 어디에 둘지 정해요. 자주 할 행동의 능력에 높은 수치를 두세요.',
+      '민첩성 16이면 수정치 +2예요. 활을 쏠 때 주사위 합에 2를 더해요.'),
+    word('하중','짐을 얼마나 무리 없이 들 수 있는지 볼 때 써요.','장비 묶음을 고르면 짐 무게가 자동으로 계산돼요.',
+      '하중 9인데 짐이 10이 되면 무엇을 동료에게 맡길지 GM과 상의해요.'),
+    word('장갑','공격을 맞아 피해를 받을 때 그만큼 줄여요.','보호구를 골라요. 갑옷 중 가장 높은 값에 방패 같은 추가 장갑을 더해요.',
+      '장갑 1인 상태로 피해 4를 받으면 3만 받아요.'),
+    word('주문서와 준비','마법사가 주문을 쓰기 전, 쉬면서 오늘 쓸 주문을 정할 때예요.','주문서에 1레벨 주문 세 개를 적고 그중 한두 개를 준비해요.',
+      '“주문서는 배운 주문을 모아 둔 책이에요. 오늘 배에 오르기 전에 쓸 주문을 한두 가지 골라 볼까요?”'),
+    word('예비','몇몇 액션이 성공했을 때 점수로 받아 두었다가 나중에 1점씩 써요.','따로 없어요. 받은 점수는 플레이 중에 기록해요.',
+      '덫 전문가로 10+가 나오면 예비 3점. 복도를 지나며 “여기 덫이 있나요?”처럼 한 번에 하나씩 물어요.'),
+    word('결연한 땅','드루이드가 어떤 동물로 변신할 수 있는지 정할 때예요.','땅 하나와 몸에 남는 증표를 정해요.',
+      '악취 나는 늪과 결연했다면 늪거북이 되어 물속 길을 먼저 살펴볼 수 있어요.'),
+    word('인연','동료와 어떤 사이인지 이야기할 때, 회차가 끝나 관계를 돌아볼 때예요.','인연 칸에 한 줄에 하나씩 적고, 상대에게 그렇게 써도 되는지 물어보세요.',
+      '“아침은 내게서 중요한 비밀을 감추고 있다.” 다음 회차에 그 비밀을 캐묻는 장면이 생겨요.'),
+    word('가치관','내 인물이 믿는 것을 행동으로 보여 줄 때예요. 회차가 끝날 때 그렇게 행동했다면 경험치를 받아요.',
+      '직업마다 정해진 가치관 중 하나를 고르고, 그걸 드러낼 행동을 적어요.','중립 마법사가 유적 문양의 뜻을 밝혀내면 가치관대로 행동한 거예요.')
+  ])
   const basics=[
     section('능력치와 수정치','체력 13은 최대 HP에 13을 더해요. +체 판정에는 그 수치에 대응하는 수정치 +1만 더해요.',
       kit.rule.scores.distribution.map(n=>entry(n+'점', '수정치 '+(kit.modifier(n)>0?'+':'')+kit.modifier(n)))),
@@ -100,7 +122,7 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
     section('장갑과 하중','장갑은 피해를 줄이는 값이고, 하중은 무리 없이 들 수 있는 무게예요. 하중에는 근력 수정치를 더해요. 직업 미리보기에서 실제 숫자로 확인해 보세요.')
   ]
   function content(index,row,ancestry){
-    if(index===0)return firstSteps
+    if(index===0)return [...firstSteps,words]
     if(index===1)return basics
     if(index===2){
       const m=data.moves[row.job]
@@ -249,5 +271,6 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
   }
   race.onchange=()=>open(chapter<2?2:chapter)
   search.oninput=()=>draw()
+  search.value=query
   draw()
 }

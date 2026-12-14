@@ -318,6 +318,10 @@ test('재검수 2·3 · 다른 룰의 판이 남아도 새 룰 시트가 열리�
   assert.ok(get('[data-sheet=observe]'))
   assert.match(get('.tt-versions').textContent,/던전월드 룰로 쓴 판이에요/)
   assert.equal(all('.tt-versions button').length,0)
+  delete f.c.versions.sheet.list[0].build
+  await click('새로고침');await click('이어가기');await click('내 시트')
+  assert.match(get('.tt-versions').textContent,/어느 룰로 썼는지 기록이 없는 판이에요/)
+  assert.equal(all('.tt-versions button').length,0)
   const pc={name:'별',job:'탐정',intro:'비 오는 날의 탐정',observe:'3',talk:'3',act:'3',reason:'해보고 싶어'}
   await click('친구 PC')
   answers.push(pc)
@@ -336,4 +340,24 @@ test('재검수 2·3 · 다른 룰의 판이 남아도 새 룰 시트가 열리�
   assert.equal(f.c.friend.name,'달')
   assert.match(get('section').textContent,/이번엔 다르게/)
   assert.equal(calls.length,used)
+})
+
+test('막힌 선택에서 룰북 해당 항목을 열고 돌아와도 입력과 접은 장이 그대로이며, 문제 칸으로 이동한다',async t=>{
+  const f=await screen(t)
+  const {get,all,click,fill}=f
+  await click('내 시트')
+  fill(get('[data-sheet=name]'),'그림자');fill(get('[data-sheet=job]'),'도적')
+  fill(get('[data-sheet=race]'),'인간')
+  const chapter=()=>all('.tt-chapter').find(d=>/시작 장비/.test(d.querySelector('summary').textContent))
+  chapter().open=false
+  chapter().dispatchEvent(new (get('[data-sheet=name]').ownerDocument.defaultView.Event)('toggle'))
+  await click('룰북에서 독의 기술 찾기')
+  assert.equal(get('input[type=search]').value,'독의 기술')
+  assert.ok(all('.tt-book-hit').some(b=>/독의 기술/.test(b.textContent)))
+  await click('내 시트로 돌아가기')
+  assert.equal(get('[data-sheet=name]').value,'그림자')
+  assert.equal(chapter().open,false)
+  await click('문제 칸으로 이동')
+  const active=get('[data-sheet=name]').ownerDocument.activeElement
+  assert.ok(active.dataset.sheet||active.dataset.pick)
 })

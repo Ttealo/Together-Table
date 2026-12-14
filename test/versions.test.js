@@ -176,3 +176,11 @@ test('지침 판 비교는 블록 구성과 저장한 복사본의 차이를 원
   assert.match(f.prompts.at(-1),/프리셋원문_B/)
   assert.doesNotMatch(f.prompts.at(-1),/바뀐원문_B/)
 })
+
+test('이름이 같은 다른 블록과 순서 변경도 다르다고 알리고, 완전히 같을 때만 같다고 본다',()=>{
+  const preset=(...ids)=>({guides:{},preset:{id:'p',name:'문체',digest:'x',blocks:ids.map(id=>({id,name:'Same'}))}})
+  const same='프리셋 블록 · 이름은 같지만 고른 블록이나 순서가 달라요'
+  assert.deepEqual(versionDiff('guides',null,preset('a'),preset('b')),[same])
+  assert.deepEqual(versionDiff('guides',null,preset('a','b'),preset('b','a')),[same])
+  assert.deepEqual(versionDiff('guides',null,preset('a','b'),preset('a','b')),[])
+})

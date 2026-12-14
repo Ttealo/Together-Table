@@ -112,10 +112,33 @@ test('종족과 주문서를 바꾸면 차용·자동 준비·선택 주문의 �
   assert.throws(()=>kit.validate(read()),/주문서/)
   pick('spellBook','charm').click()
   assert.equal(pick('spellPrepared','charm'),null)
+  // 주문서에서 빼면 함께 풀린 준비 주문의 이름을 알려 준다.
+  assert.match(find('.tt-lead').textContent,/준비한 주문 · 매혹/)
   assert.equal(read().picks.spellPrepared,undefined)
   set(sheet('race'),'인간')
   assert.equal(pick('spellBorrowed').value,'')
   assert.equal(pick('spellBook','detect').checked,false)
   assert.equal(pick('spellBook','heal'),null)
   assert.match(find('.tt-start').textContent,/자동 준비 3개/)
+})
+
+test('동물 친구 능력치를 바꾸면 빠진 특성 이름을 알리고 동물의 장갑은 PC 장갑에 넣지 않는다',t=>{
+  const {pick,find,set,read,kit}=fixture(t,{...pc,job:'사냥꾼',race:'인간'})
+  set(pick('companionStats'),'fierce')
+  for(const id of ['keen','strong','fast'])pick('companionTraits',id).click()
+  const armor=kit.start.view(read()).armor
+  set(pick('companionStats'),'sturdy')
+  assert.deepEqual(read().picks.companionTraits,['keen','strong'])
+  assert.match(find('.tt-lead').textContent,/동물 친구의 특성 · 빠름/)
+  assert.equal(kit.start.view(read()).armor,armor)
+})
+
+test('드루이드의 첫 변신 질문은 비워도 제출할 수 있고 적으면 그대로 남는다',t=>{
+  const {pick,set,read,kit}=fixture(t)
+  const s=kit.read({...read(),picks:{...kit.start.recommend(read()),mark:['이끼 낀 손등']}})
+  set(pick('land'),'swamp')
+  assert.ok(pick('firstShape'))
+  kit.validate({...s,picks:{...s.picks,land:['swamp']}})
+  kit.validate({...s,picks:{...s.picks,land:['swamp'],firstShape:['늪을 미끄러지는 수달']}})
+  assert.match(kit.start.lines({...s,picks:{...s.picks,firstShape:['수달']}}).map(x=>x.join(' ')).join('\n'),/처음 변신해 보고 싶은 모습 수달/)
 })

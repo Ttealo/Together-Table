@@ -124,10 +124,10 @@ export const dwMoves={
     },
     groups:[
       dwMoveGroup('poison','독의 기술',[
-        ['tagit','타기트 기름','대상이 얕은 잠에 들어요.'],
-        ['blood','박혈초','효과가 끝날 때까지 대상이 주는 피해가 1d4 줄어요.'],
-        ['gold','황금근','처음 본 존재를 친구로 믿어요. 친구답지 않게 행동하면 풀려요.'],
-        ['tears','뱀눈물','대상이 받는 피해를 두 번 굴려 더 큰 값을 써요.']
+        ['tagit','타기트 기름','투여 · 음식에 타거나 조심스럽게 발라요. 대상이 얕은 잠에 들어요.'],
+        ['blood','박혈초','접촉 · 날붙이에 발라 쓸 수 있어요. 효과가 끝날 때까지 대상이 주는 피해가 1d4 줄어요.'],
+        ['gold','황금근','투여 · 음식에 타거나 조심스럽게 발라요. 처음 본 존재를 친구로 믿어요. 친구답지 않게 행동하면 풀려요.'],
+        ['tears','뱀눈물','접촉 · 날붙이에 발라 쓸 수 있어요. 대상이 받는 피해를 두 번 굴려 더 큰 값을 써요.']
       ],{hint:'여기서 고른 종류가 시작 장비의 독 3회분이에요.'})
     ]
   },
@@ -163,7 +163,10 @@ export const dwMoves={
         ['north','얼어붙은 북방','눈보라 속을 걸어 다니는 짐승은 어떤 모습일까요?'],
         ['wastes','황량한 불모지','바위틈에서 물과 먹이를 찾아내는 동물을 떠올려 보세요.']
       ],{hint:'엘프는 다른 땅을 골라도 거대한 숲과 결연해요. 이곳에 사는 동물은 GM과 함께 상상해 보세요.'}),
-      dwMoveText('mark','드루이드의 증표','어느 모습으로 변해도 남는 특징을 적어요. 예를 들어 늪의 물빛이 감도는 눈동자처럼요.')
+      dwMoveText('mark','드루이드의 증표','어느 모습으로 변해도 남는 특징을 적어요. 예를 들어 늪의 물빛이 감도는 눈동자처럼요.'),
+      // 원문에 없는 상상용 질문이다. 비워 둬도 제출할 수 있다.
+      {...dwMoveText('firstShape','처음 변신해 보고 싶은 모습',
+        '결연한 땅에서 처음 빌려 볼 동물은 무엇일까요? 그 몸으로 무엇을 해 보고 싶나요? 떠오르지 않으면 비워 두세요.'),min:0}
     ]
   },
   마법사:{
@@ -450,11 +453,12 @@ function makeDwGear(){
     hint:'섬기는 신을 떠올리게 하는 모양이나 색을 적어 보세요.'
   })
   const arrows=()=>item('화살 다발',1,{detail:'발수 3'})
-  const oldBow=()=>item('낡은 활',2)
-  const huntingBow=()=>item('사냥용 활',1)
-  const shortSword=()=>item('소검',1)
-  const staff=()=>item('지팡이',1)
-  const spear=()=>item('창',1)
+  // 무기의 거리·특성 태그는 원문 직업표 그대로 detail에 적는다.
+  const oldBow=()=>item('낡은 활',2,{detail:'중거리'})
+  const huntingBow=()=>item('사냥용 활',1,{detail:'중거리, 장거리'})
+  const shortSword=()=>item('소검',1,{detail:'한걸음'})
+  const staff=()=>item('지팡이',1,{detail:'한걸음, 양손'})
+  const spear=()=>item('창',1,{detail:'몇걸음, 투척, 중거리'})
   const instrument=(id,name,detail)=>({...option(id,name,item(name,0)),detail})
 
   return {
@@ -462,11 +466,11 @@ function makeDwGear(){
       items:[ration(),leather(),item('선택한 독',0,{uses:3,choiceKey:'poison',detail:'시작 액션에서 정한 종류'}),money(10)],
       groups:[
         group('gearClose','근거리 장비','두 물품이 든 세트와 가벼운 단품 중에서 골라요.',[
-          option('pair','단도와 소검',item('단도',1),shortSword()),
-          option('rapier','레이피어',item('레이피어',1))
+          option('pair','단도와 소검',item('단도',1,{detail:'반걸음'}),shortSword()),
+          option('rapier','레이피어',item('레이피어',1,{detail:'한걸음, 정밀'}))
         ]),
         group('gearRange','원거리 장비','한 묶음의 무게를 보고 하중을 확인해요.',[
-          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3})),
+          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3,detail:'투척, 중거리'})),
           option('bow','낡은 활과 화살',oldBow(),arrows())
         ]),
         group('gearExtra','추가 물품','모험에 필요한 소품과 회복 물품 중에서 골라요.',[
@@ -482,7 +486,7 @@ function makeDwGear(){
           option('wood','나무 방패',item('나무 방패',1,{bonusArmor:1}))
         ]),
         group('gearMain','주 장비','결연한 땅과 어울리는 물건을 떠올려 보세요.',[
-          option('club','혹몽둥이',item('혹몽둥이',2)),
+          option('club','혹몽둥이',item('혹몽둥이',2,{detail:'한걸음'})),
           option('staff','지팡이',staff()),option('spear','창',spear())
         ]),
         group('gearExtra','추가 물품','일행과 나눌 물건이나 여행에 필요한 소품을 골라요.',[
@@ -499,7 +503,7 @@ function makeDwGear(){
           option('books','책 자루와 치료약 세 병',item('책 자루',2,{uses:5}),potion(3))
         ]),
         group('gearMain','주 장비','두 선택의 무게가 같아요. 인물의 외모와 어울리는 쪽을 골라요.',[
-          option('dagger','단검',item('단검',1)),option('staff','지팡이',staff())
+          option('dagger','단검',item('단검',1,{detail:'반걸음'})),option('staff','지팡이',staff())
         ]),
         group('gearExtra','추가 물품','앞에서 고른 물품과 합쳐서 수량을 확인해요.',[
           option('potion','치료약',potion()),option('antidote','해독제 세 병',antidote(3))
@@ -526,7 +530,7 @@ function makeDwGear(){
           option('mail','사슬 갑옷',mail()),option('shield','방패',shield())
         ]),
         group('gearMain','주 장비','지팡이 묶음에는 붕대도 들어 있어요.',[
-          option('hammer','전투망치',item('전투망치',1)),option('mace','철퇴',item('철퇴',1)),
+          option('hammer','전투망치',item('전투망치',1,{detail:'한걸음'})),option('mace','철퇴',item('철퇴',1,{detail:'한걸음'})),
           option('staff','지팡이와 붕대',staff(),bandage())
         ]),
         group('gearExtra','추가 물품','여행 준비물과 회복 물품 중에서 골라요.',[
@@ -539,8 +543,8 @@ function makeDwGear(){
       groups:[
         describeSymbol(),
         group('gearMain','주 장비','방패가 든 세트는 장갑과 무게가 각각 1만큼 더 커요.',[
-          option('halberd','할버드',item('할버드',2)),
-          option('sword','장검과 방패',item('장검',1,{detail:'시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
+          option('halberd','할버드',item('할버드',2,{detail:'몇걸음, +1 피해, 양손'})),
+          option('sword','장검과 방패',item('장검',1,{detail:'한걸음, +1 피해 · 시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
         ]),
         group('gearExtra','추가 물품','필요한 모험 소품과 소모품 세트 중에서 골라요.',[
           option('supplies','모험 장비',supplies()),option('travel','식량과 치료약',ration(),potion())
@@ -562,7 +566,7 @@ function makeDwGear(){
           option('leather','가죽 갑옷',leather()),option('outfit','눈에 띄는 옷',item('눈에 띄는 옷',0))
         ]),
         group('gearMain','주 장비','단품과 세 물품이 든 세트의 무게 차이를 확인해요.',[
-          option('rapier','결투용 레이피어',item('결투용 레이피어',2)),
+          option('rapier','결투용 레이피어',item('결투용 레이피어',2,{detail:'한걸음, 정밀'})),
           option('bow','낡은 활, 화살과 소검',oldBow(),arrows(),shortSword())
         ]),
         group('gearExtra','추가 물품','여행에 쓸 소지품이나 여윳돈을 고르세요.',[
@@ -575,7 +579,7 @@ function makeDwGear(){
       items:[item('고유병기',2,{signature:true,detail:'시작 액션에서 고른 특징에 따라 무게가 바뀌어요.'}),ration()],
       groups:[
         group('gearProtection','보호구','모험 준비물이 함께 든 묶음과 장갑이 더 높은 복장 중에서 골라요.',[
-          option('mail','사슬 갑옷과 모험 도구',mail(),item('모험 도구',1)),
+          option('mail','사슬 갑옷과 모험 장비',mail(),supplies()),
           option('scale','미늘 갑옷',scale())
         ]),
         group('gearExtra','추가 물품','서로 다른 두 묶음을 고르세요. 한 묶음의 물품은 모두 받아요.',[
@@ -610,9 +614,9 @@ const dwDetect=dwSpell('detect','마법 탐지','한 가지 감각으로 주변 
 const dwArcane=[
   dwSpell('spirit','혼령 소환','이름을 부른 혼령에게 질문 하나의 답을 받는다.'),
   dwDetect,
-  dwSpell('mind','마음의 대화','접촉한 한 명과 생각을 주고받는다. 연결은 하나만 유지한다.'),
-  dwSpell('charm','매혹','접촉한 사람이 나를 친구로 여긴다. 배신하거나 그 사람이 다치면 풀린다.'),
-  dwSpell('invisible','투명화','대상이 공격하기 전까지 모습을 감춘다. 유지 중에는 다른 주문을 쓸 수 없다.'),
+  dwSpell('mind','마음의 대화','유지형. 접촉한 한 명과 생각을 주고받는다. 연결은 하나만 유지한다.'),
+  dwSpell('charm','매혹','유지형. 접촉한 사람이 나를 친구로 여긴다. 괴물·짐승에는 쓸 수 없고, 배신하거나 그 사람이 다치면 풀린다.'),
+  dwSpell('invisible','투명화','유지형. 대상이 공격하기 전까지 모습을 감춘다. 유지 중에는 다른 주문을 쓸 수 없다.'),
   dwSpell('missile','마탄','한 대상에게 마법으로 2d4 피해를 준다.'),
   dwSpell('alarm','경보','다음 주문 준비 전까지 정한 경계를 누가 넘으면 자다가도 알아챈다.')
 ]
@@ -705,7 +709,7 @@ export function activeGroup(g,s,section){
   const min=count??g.min,max=count??g.max
   const invalid=values.length>max||new Set(values).size!==values.length||values.length!==labels.length
   const issue=values.length<min||invalid
-    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요.'):''
+    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요. 지금 '+values.length+'개예요.'):''
   return [{...g,options,min,max,section,values,labels,issue,invalid}]
 }
 
@@ -1133,12 +1137,14 @@ function pickGroups(kit,sheet){
 }
 
 // What the editor may touch in this room, given locks and the table state.
-export function reflectionScope(c,kit,sheet){
+// Groups the GM decides (a paladin's vows) are open only where the GM talks.
+export function reflectionScope(c,kit,sheet,withGm=true){
   const locks=c.locks||[]
   const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
     picks:{},plan:planLabels,options:{}}
   for(const g of pickGroups(kit,sheet)){
-    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,
+    if(g.manual&&!withGm)continue
+    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,...(g.manual?{decidedBy:'gm'}:{}),
       options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
   }
   if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
@@ -1393,7 +1399,7 @@ export async function roomAction(c,p,model,tools){
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
     const state=snapshot(c,tools,sheet)
-    const scope=reflectionScope(c,tools,sheet)
+    const scope=reflectionScope(c,tools,sheet,option.speakers.includes('gm'))
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
@@ -1504,9 +1510,10 @@ export function liveValue(c,kind){
 }
 
 // Sheets and PCs only make sense under the rule they were written for.
+// One with no recorded rule (early 0.8 work copies) is kept, never applied.
 const ruled=kind=>kind==='sheet'||kind==='friend'
 export function versionFits(c,kind,item){
-  return !ruled(kind)||!item.build||item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
+  return !ruled(kind)||!!item.build&&item.build.ruleId===c.build.ruleId&&item.build.formId===c.build.formId
 }
 
 // `legacy` marks what a table made with a retired form held when first
@@ -1539,7 +1546,8 @@ const versionText=v=>{
 
 // What would change if `next` became live, as "label · before → after".
 export function ruleName(item){
-  return ruleBooks.find(r=>r.id===item.build?.ruleId)?.name||item.build?.ruleId||''
+  if(!item.build)return ''
+  return ruleBooks.find(r=>r.id===item.build.ruleId)?.name||item.build.ruleId
 }
 export function versionDiff(kind,kit,now,next){
   const lines=[]
@@ -1550,7 +1558,11 @@ export function versionDiff(kind,kit,now,next){
     // The screen gets block names and a digest of the stored copy, never text.
     const blocks=p=>p?p.name+' · '+p.blocks.map(b=>b.name||b.id).join(', '):'사용 안 함'
     const ids=p=>p?[p.id,...p.blocks.map(b=>b.id)]:null
-    if(!sameVersion(ids(now?.preset),ids(next?.preset)))add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    if(!sameVersion(ids(now?.preset),ids(next?.preset))){
+      // Blocks can share a display name: the change is still reported.
+      if(blocks(now?.preset)===blocks(next?.preset))lines.push('프리셋 블록 · 이름은 같지만 고른 블록이나 순서가 달라요')
+      else add('프리셋 블록',blocks(now?.preset),blocks(next?.preset),x=>x)
+    }
     else if(now?.preset&&now.preset.digest!==next.preset.digest)lines.push('프리셋 블록 본문 · 같은 블록이지만 저장해 둔 복사본이 달라요')
   }
   if(kind==='sheet'||kind==='friend'){
@@ -1795,9 +1807,8 @@ function pickField(parent,g,choose,el){
   box.append(options)
 }
 
-export function startEditor(host,kit,read,commit,{el,button,openGuide}){
+export function startEditor(host,kit,read,commit,{el,button,openGuide,opened=new Map()}){
   const {start}=kit
-  const opened=new Map()
   let previous,notice=''
   function choose(g,values,input){
     const s=read(),picks={...s.picks}
@@ -1810,7 +1821,15 @@ export function startEditor(host,kit,read,commit,{el,button,openGuide}){
     }
     const next=start.prune({...s,picks})
     const removed=Object.keys(picks).filter(k=>next[k]?.length!==picks[k].length)
-    notice=removed.length?'앞의 선택이 바뀌어 더는 맞지 않는 항목을 비웠어요. '+start.view(s).groups.filter(x=>removed.includes(x.key)).map(x=>x.label).join(', '):''
+    // Name what was cleared, e.g. a prepared spell that left the spellbook.
+    const before=[...start.view(s).groups,...start.view({...s,picks}).groups]
+    const dropped=removed.map(k=>{
+      const old=before.find(x=>x.key===k),gone=picks[k].filter(v=>!next[k]?.includes(v))
+      const label=v=>before.filter(x=>x.key===k).flatMap(x=>x.options).find(o=>o.id===v)?.label||v
+      const names=gone.map(v=>old?.text?v:label(v))
+      return (old?.label||k)+' · '+names.join(', ')
+    })
+    notice=removed.length?'앞의 선택이 바뀌어 더는 맞지 않는 항목을 비웠어요. '+dropped.join(' / '):''
     const y=input.getBoundingClientRect().top
     commit(next)
     draw(read())
@@ -1830,7 +1849,7 @@ export function startEditor(host,kit,read,commit,{el,button,openGuide}){
     }
   }
   function draw(s){
-    if(previous!==s.job)opened.clear()
+    if(previous!==undefined&&previous!==s.job)opened.clear()
     previous=s.job
     host.replaceChildren()
     const v=start.view(s),lead=el('div',null,'tt-lead')
@@ -1878,7 +1897,11 @@ export function startEditor(host,kit,read,commit,{el,button,openGuide}){
         inner.append(el('small',v.spellSummary),el('small','아래 주문은 자동으로 준비돼요. 준비 한도에 들어가지 않아요.'))
         glossary(inner,v.automatic)
       }
-      for(const g of groups)pickField(inner,g,choose,el)
+      for(const g of groups){
+        pickField(inner,g,choose,el)
+        // A blocked choice links to the rulebook entry with the same name.
+        if(g.issue&&openGuide&&!g.text)button(inner.lastChild,'룰북에서 '+g.label+' 찾기',()=>openGuide(g.label)).classList.add('tt-link')
+      }
       if(section==='장비'){
         const bag=el('div',null,'tt-bag')
         const load=kit.derived(s).find(x=>x.label==='하중')?.value
@@ -1910,7 +1933,7 @@ export const ruleGuideCss=`
 .tt-table .tt-book .tt-book-entry{padding:10px 0;border-top:1px solid #3d564a}
 .tt-table .tt-book .tt-book-entry:first-child{border:0}
 .tt-table .tt-book .tt-book-entry b{display:block;color:#f9eace}
-.tt-table .tt-book .tt-book-entry p{font-size:14px;color:#d3e4da;margin:2px 0 0}
+.tt-table .tt-book .tt-book-entry p{font-size:14px;color:#d3e4da;margin:2px 0 0;white-space:pre-line}
 .tt-table .tt-book details{margin:0;padding:10px 0;border-top:1px solid #3d564a}
 .tt-table .tt-book details>div{margin:7px 0 0;padding:6px 14px;background:var(--paper);border-radius:8px}
 .tt-table .tt-book details small{margin-top:6px}
@@ -1923,7 +1946,7 @@ export const ruleGuideCss=`
 
 // Keep the book independent from the editable draft. The same entries
 // provide the chapter list and the search index for all eight classes.
-export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
+export function ruleGuide(kit,source,panel,side,{el,button,field},goBack,{query=''}={}){
   const data=kit.start?.data||{moves:dwMoves,gear:dwGear,spells:dwSpells}
   const rows=kit.rule.choices.rows
   const first=rows.find(row=>row.job===source?.job)||rows[0]
@@ -1979,6 +2002,28 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
     section('05　동료에게 한 가지 물어보세요','“우리가 막배를 놓쳤던 그날을 인연으로 써도 될까?”처럼 상대가 답할 여지를 주세요. 같은 상대와 맺은 인연은 내 시트에서 그 사람을 언급한 인연의 수로 세요.'),
     section('06　준비방에서 초안을 다듬어요','대화 반영을 눌러 마음에 드는 칸만 고르세요. 직접 수정한 뒤 제출하면 GM이 검수해요. GM에게만 알릴 이야기는 비밀 칸에 적으세요.')
   ]
+  // First-time words: when it comes up, what to decide now, one scene.
+  const word=(name,when,decide,scene)=>entry(name,'언제 · '+when+'\n지금 정할 것 · '+decide+'\n예 · '+scene)
+  const words=section('처음 보는 낱말','모르는 말이 나오면 여기서 먼저 찾아보세요. 언제 쓰는지, 지금 무엇을 정하면 되는지, 한 장면의 예 순서예요.',[
+    word('액션','이야기 속 행동이 규칙에 적힌 조건과 맞을 때 그 규칙을 따라요.','따로 없어요. 시작 액션은 직업이 정해 줘요.',
+      '“문틈으로 안쪽을 살펴볼게요.”라고 말하면 상황 파악 액션이 발동해 주사위를 굴려요.'),
+    word('수정치','판정할 때 2d6에 더하는 값이에요. 능력 수치에서 나와요.','여섯 수치를 어디에 둘지 정해요. 자주 할 행동의 능력에 높은 수치를 두세요.',
+      '민첩성 16이면 수정치 +2예요. 활을 쏠 때 주사위 합에 2를 더해요.'),
+    word('하중','짐을 얼마나 무리 없이 들 수 있는지 볼 때 써요.','장비 묶음을 고르면 짐 무게가 자동으로 계산돼요.',
+      '하중 9인데 짐이 10이 되면 무엇을 동료에게 맡길지 GM과 상의해요.'),
+    word('장갑','공격을 맞아 피해를 받을 때 그만큼 줄여요.','보호구를 골라요. 갑옷 중 가장 높은 값에 방패 같은 추가 장갑을 더해요.',
+      '장갑 1인 상태로 피해 4를 받으면 3만 받아요.'),
+    word('주문서와 준비','마법사가 주문을 쓰기 전, 쉬면서 오늘 쓸 주문을 정할 때예요.','주문서에 1레벨 주문 세 개를 적고 그중 한두 개를 준비해요.',
+      '“주문서는 배운 주문을 모아 둔 책이에요. 오늘 배에 오르기 전에 쓸 주문을 한두 가지 골라 볼까요?”'),
+    word('예비','몇몇 액션이 성공했을 때 점수로 받아 두었다가 나중에 1점씩 써요.','따로 없어요. 받은 점수는 플레이 중에 기록해요.',
+      '덫 전문가로 10+가 나오면 예비 3점. 복도를 지나며 “여기 덫이 있나요?”처럼 한 번에 하나씩 물어요.'),
+    word('결연한 땅','드루이드가 어떤 동물로 변신할 수 있는지 정할 때예요.','땅 하나와 몸에 남는 증표를 정해요.',
+      '악취 나는 늪과 결연했다면 늪거북이 되어 물속 길을 먼저 살펴볼 수 있어요.'),
+    word('인연','동료와 어떤 사이인지 이야기할 때, 회차가 끝나 관계를 돌아볼 때예요.','인연 칸에 한 줄에 하나씩 적고, 상대에게 그렇게 써도 되는지 물어보세요.',
+      '“아침은 내게서 중요한 비밀을 감추고 있다.” 다음 회차에 그 비밀을 캐묻는 장면이 생겨요.'),
+    word('가치관','내 인물이 믿는 것을 행동으로 보여 줄 때예요. 회차가 끝날 때 그렇게 행동했다면 경험치를 받아요.',
+      '직업마다 정해진 가치관 중 하나를 고르고, 그걸 드러낼 행동을 적어요.','중립 마법사가 유적 문양의 뜻을 밝혀내면 가치관대로 행동한 거예요.')
+  ])
   const basics=[
     section('능력치와 수정치','체력 13은 최대 HP에 13을 더해요. +체 판정에는 그 수치에 대응하는 수정치 +1만 더해요.',
       kit.rule.scores.distribution.map(n=>entry(n+'점', '수정치 '+(kit.modifier(n)>0?'+':'')+kit.modifier(n)))),
@@ -1990,7 +2035,7 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
     section('장갑과 하중','장갑은 피해를 줄이는 값이고, 하중은 무리 없이 들 수 있는 무게예요. 하중에는 근력 수정치를 더해요. 직업 미리보기에서 실제 숫자로 확인해 보세요.')
   ]
   function content(index,row,ancestry){
-    if(index===0)return firstSteps
+    if(index===0)return [...firstSteps,words]
     if(index===1)return basics
     if(index===2){
       const m=data.moves[row.job]
@@ -2139,6 +2184,7 @@ export function ruleGuide(kit,source,panel,side,{el,button,field},goBack){
   }
   race.onchange=()=>open(chapter<2?2:chapter)
   search.oninput=()=>draw()
+  search.value=query
   draw()
 }
 
@@ -2312,8 +2358,30 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     const issue=kit.issue(sheet,[other])
     info.textContent=issue||'제출 조건을 충족했어요.'
     info.className=issue?'tt-warning':'tt-success'
+    jump.hidden=!issue
   }
+  // Opens the first field that blocks submission: base fields in order,
+  // then the first starting choice with a problem, inside its chapter.
+  function firstProblem(){
+    const sheet=read()
+    const field=fields.map(f=>f.key).find(k=>kit.rule.required?.includes(k)&&!sheet[k])||
+      fields.map(f=>f.key).find(k=>{const o=values(k,sheet);return o&&sheet[k]&&!o.includes(sheet[k])})||
+      (kit.issue(sheet,[other])===scores.issue(sheet)&&scores.issue(sheet)?scores.keys.find(k=>!sheet[k]||scores.keys.some(x=>x!==k&&sheet[x]===sheet[k])):null)
+    let node=field&&inputs[field]
+    if(!node&&kit.start){
+      const v=kit.start.view(sheet)
+      const g=v.groups.find(x=>x.issue)||(v.issue&&v.groups.find(x=>x.key==='spellPrepared'))
+      node=g&&s.querySelector('[data-pick="'+g.key+'"]')
+    }
+    if(!node)return
+    for(let d=node.closest('details');d;d=d.parentElement?.closest('details'))d.open=true
+    node.focus()
+    node.scrollIntoView?.({block:'center'})
+  }
+  const jump=ui.button(s,'문제 칸으로 이동',firstProblem)
+  jump.classList.add('tt-jump')
   s.append(info)
+  info.after(jump)
   if(kit.start){
     drawStart=startEditor(startNode,kit,read,next=>{
       picks=next
@@ -2352,7 +2420,8 @@ export function versionPanel(parent,c,kind,kit,{el,button,confirm,send},{warning
     if(item.id===v.active)head.append(el('span','사용 중','tt-badge'))
     else if(!versionFits(c,kind,item)){
       // Written under another rule: kept as is, never applied to this form.
-      row.append(el('p',ruleName(item)+' 룰로 쓴 판이에요. 지금 룰에서는 고를 수 없고 원본만 보관해요.','tt-version-diff'))
+      const rule=ruleName(item)
+      row.append(el('p',(rule?rule+' 룰로 쓴 판이에요.':'어느 룰로 썼는지 기록이 없는 판이에요.')+' 지금 룰에서는 고를 수 없고 원본만 보관해요.','tt-version-diff'))
     }else{
       const diff=versionDiff(kind,kit,now,item.value)
       row.append(el('p',diff.length?diff.slice(0,8).join('\n')+(diff.length>8?'\n외 '+(diff.length-8)+'개':''):
@@ -3104,6 +3173,20 @@ export function setup(ctx){
   let chat='',list=[],cards=[],active='',page='준비방',waiting='',timer,pending=''
   const drafts=new Map()
   const editing=new Map(),desks=new Map()
+  // Per table: which sheet chapters are open and where the page was, kept
+  // while the rulebook is open so coming back lands in the same place.
+  const sheetViews=new Map()
+  const sheetView=k=>{if(!sheetViews.has(k))sheetViews.set(k,{opened:new Map(),scroll:0});return sheetViews.get(k)}
+  let guideQuery=''
+  // The scrolling box differs by host: the floating window scrolls .tt-body,
+  // a drawer or page scrolls an ancestor.
+  function scroller(){
+    for(let n=body;n;n=n.parentElement){
+      const y=win.getComputedStyle(n).overflowY
+      if(n.scrollHeight>n.clientHeight&&(y==='auto'||y==='scroll'))return n
+    }
+    return document.scrollingElement||document.documentElement
+  }
   // Destructive actions take two presses: the first arms the button and
   // explains what will be lost, the second sends.
   function confirm(parent,title,warning,action){
@@ -3399,14 +3482,24 @@ export function setup(ctx){
     intro.append(heading)
     const nav=el('nav')
     const hasGuide=!!kit.start
-    const openGuide=()=>{page='룰북';render()}
+    const openGuide=(query='')=>{
+      if(page==='내 시트')sheetView(key()).scroll=scroller().scrollTop
+      guideQuery=typeof query==='string'?query:'';page='룰북';render()
+    }
     const pages=['준비방','내 시트',...(hasGuide?['룰북']:[]),...(c.player?['친구 PC']:[]),'모임 기록','응답 설정']
     if(!pages.includes(page))page='준비방'
     for(const name of pages){
       button(nav,name,()=>{page=name;render()},page===name)
     }
     intro.append(nav)
-    if(page==='룰북')ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{page='내 시트';render()})
+    if(page==='룰북'){
+      const query=guideQuery
+      guideQuery=''
+      ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{
+        page='내 시트';render()
+        scroller().scrollTop=sheetView(key()).scroll
+      },{query})
+    }
     if(page==='응답 설정')guidePage(c,panel,side)
     const deskState=desks.get(key())
     const localSheet=()=>drafts.get(key())?.values||c.draft
@@ -3453,7 +3546,7 @@ export function setup(ctx){
       }
       versionPanel(s,c,'sheet',kit,ui,{warning:['저장하지 않은 시트 편집은 사라져요.',
         c.status!=='작성 중'&&'제출·승인판은 이력에 남고 고른 판이 새 초안이 돼요. 다시 제출해 검수받아야 해요.'].filter(Boolean).join(' ')})
-      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),{...ui,openGuide})
+      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),{...ui,openGuide,opened:sheetView(key()).opened})
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)

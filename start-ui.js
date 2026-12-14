@@ -82,9 +82,8 @@ function pickField(parent,g,choose,el){
   box.append(options)
 }
 
-export function startEditor(host,kit,read,commit,{el,button,openGuide}){
+export function startEditor(host,kit,read,commit,{el,button,openGuide,opened=new Map()}){
   const {start}=kit
-  const opened=new Map()
   let previous,notice=''
   function choose(g,values,input){
     const s=read(),picks={...s.picks}
@@ -97,7 +96,15 @@ export function startEditor(host,kit,read,commit,{el,button,openGuide}){
     }
     const next=start.prune({...s,picks})
     const removed=Object.keys(picks).filter(k=>next[k]?.length!==picks[k].length)
-    notice=removed.length?'앞의 선택이 바뀌어 더는 맞지 않는 항목을 비웠어요. '+start.view(s).groups.filter(x=>removed.includes(x.key)).map(x=>x.label).join(', '):''
+    // Name what was cleared, e.g. a prepared spell that left the spellbook.
+    const before=[...start.view(s).groups,...start.view({...s,picks}).groups]
+    const dropped=removed.map(k=>{
+      const old=before.find(x=>x.key===k),gone=picks[k].filter(v=>!next[k]?.includes(v))
+      const label=v=>before.filter(x=>x.key===k).flatMap(x=>x.options).find(o=>o.id===v)?.label||v
+      const names=gone.map(v=>old?.text?v:label(v))
+      return (old?.label||k)+' · '+names.join(', ')
+    })
+    notice=removed.length?'앞의 선택이 바뀌어 더는 맞지 않는 항목을 비웠어요. '+dropped.join(' / '):''
     const y=input.getBoundingClientRect().top
     commit(next)
     draw(read())
@@ -117,7 +124,7 @@ export function startEditor(host,kit,read,commit,{el,button,openGuide}){
     }
   }
   function draw(s){
-    if(previous!==s.job)opened.clear()
+    if(previous!==undefined&&previous!==s.job)opened.clear()
     previous=s.job
     host.replaceChildren()
     const v=start.view(s),lead=el('div',null,'tt-lead')
@@ -165,7 +172,11 @@ export function startEditor(host,kit,read,commit,{el,button,openGuide}){
         inner.append(el('small',v.spellSummary),el('small','아래 주문은 자동으로 준비돼요. 준비 한도에 들어가지 않아요.'))
         glossary(inner,v.automatic)
       }
-      for(const g of groups)pickField(inner,g,choose,el)
+      for(const g of groups){
+        pickField(inner,g,choose,el)
+        // A blocked choice links to the rulebook entry with the same name.
+        if(g.issue&&openGuide&&!g.text)button(inner.lastChild,'룰북에서 '+g.label+' 찾기',()=>openGuide(g.label)).classList.add('tt-link')
+      }
       if(section==='장비'){
         const bag=el('div',null,'tt-bag')
         const load=kit.derived(s).find(x=>x.label==='하중')?.value
