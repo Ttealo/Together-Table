@@ -378,3 +378,42 @@ test('준비방에서 연 룰북은 준비방으로 돌아가고 입력이 그�
   await click('룰북')
   assert.ok(all('button').some(b=>b.textContent==='내 시트로 돌아가기'))
 })
+
+test('반영 제안 검토 중 시트를 고치면 미리보기가 바로 바뀌고, 다른 방의 미저장 캠페인 편집이 있으면 변형 반영을 막는다',async t=>{
+  const f=await screen(t)
+  const {get,all,click,fill,answers}=f
+  const preview=()=>get('.tt-preview').textContent
+  const apply=()=>all('button').find(b=>b.textContent==='선택 반영 후 저장')
+  fill(get('[data-sheet=name]'),'노을');fill(get('[data-sheet=job]'),'마법사');fill(get('[data-sheet=race]'),'인간')
+  await click('초안 저장')
+  await click('준비방')
+  fill(get('.tt-text'),'성기사로 바꿀까')
+  answers.push({text:'좋아'})
+  await click('보내기')
+  answers.push({summary:'직업 변경',changes:[
+    {target:'sheet.job',value:'성기사',reason:'직업 변경'},
+    {target:'option.dw.extra-hp@1',value:true,reason:'HP 합의'}]})
+  await click('지금까지 대화 반영')
+  assert.doesNotMatch(preview(),/이전 직업의 선택과 장비를 비워요/)
+  // 같은 화면의 시트에서 선택을 채우면 지워질 내용이 미리보기에 바로 나온다.
+  await click('빈 선택 채우기')
+  assert.match(preview(),/이전 직업의 선택과 장비를 비워요/)
+  fill(get('[data-sheet=intro]'),'겨울 마법사')
+  assert.match(preview(),/화면에서 고친 다른 칸도 함께 저장해요 · .*공개 소개/)
+  assert.equal(apply().disabled,false)
+
+  // GM 방의 캠페인·룰에서 다른 변형을 저장하지 않고 돌아오면 변형 반영은 막힌다.
+  await click('GM · 진행자')
+  await click('캠페인·룰')
+  const shared=get('input[value="dw.shared-job@1"]')
+  shared.checked=true;shared.dispatchEvent(new (get('.tt-text').ownerDocument.defaultView.Event)('change',{bubbles:true}))
+  await click('전체방')
+  assert.match(preview(),/저장하지 않은 캠페인·룰 편집이 있어요/)
+  assert.equal(apply().disabled,true)
+  const box=all('.tt-reflection input[type=checkbox]').find(n=>n.value==='option.dw.extra-hp@1')
+  box.checked=false;box.dispatchEvent(new (box.ownerDocument.defaultView.Event)('change'))
+  assert.equal(apply().disabled,false)
+  await click('선택 반영 후 저장')
+  assert.equal(f.c.draft.job,'성기사')
+  assert.deepEqual(f.c.build.options,[])
+})

@@ -1182,6 +1182,17 @@ export function targetLabel(kit,target){
   }
   return target
 }
+// What a pick proposal assumed besides its own value: the job, race and the
+// choices it depends on. A GM-decided group also depends on its siblings
+// (a vow on the quest's purpose and target).
+function pickContext(kit,sheet,key){
+  const groups=pickGroups(kit,sheet)
+  const g=groups.find(x=>x.key===key)||findGroup(kit,key)
+  const keys=new Set([g?.when?.key,g?.countBy?.key,g?.excludeKey].filter(Boolean))
+  if(g?.manual&&g.when?.key)for(const x of groups)if(x.when?.key===g.when.key&&x.key!==key)keys.add(x.key)
+  const picks=sheet.picks||{}
+  return {job:sheet.job||'',race:sheet.race||'',picks:Object.fromEntries([...keys].sort().map(k=>[k,picks[k]||[]]))}
+}
 function findGroup(kit,key){
   const data=kit.start?.data
   if(!data)return null
@@ -1265,6 +1276,9 @@ export function project(c,kit,state,changes){
 
 // Shared by the review screen and the save path, so what the user sees is
 // exactly what gets stored.
+// What the user saw before pressing apply. If the server's preview differs
+// (the sheet or campaign changed meanwhile), the apply stops and redraws.
+export const previewKey=view=>JSON.stringify([view.error,view.changes,view.effects,view.stats])
 export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const now=snapshot(c,kit,sheet)
   const chosen=proposal.changes.filter(x=>selected.includes(x.target))
@@ -1274,12 +1288,15 @@ export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const unsourced=byGm.filter(x=>!x.quote).map(x=>targetLabel(kit,x.target))
   const unconfirmed=byGm.filter(x=>x.quote&&!confirmed.includes(x.target)).map(x=>targetLabel(kit,x.target))
   const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
+  const moved=chosen.filter(x=>proposal.context?.[x.target]&&
+    !same(pickContext(kit,now.sheet,splitTarget(x.target)[1]),proposal.context[x.target])).map(x=>targetLabel(kit,x.target))
   const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
     .map(x=>targetLabel(kit,x.target))
   const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
   let error=unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
     unconfirmed.length?unconfirmed.join(', ')+' · GM이 정한 값이 맞는지 GM 발언을 보고 따로 확인해 주세요.':
     stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
+    moved.length?moved.join(', ')+' · 제안 이후 직업이나 앞선 선택이 바뀌었어요. 이 항목은 체크를 풀거나 제안을 다시 받아 주세요.':
     locked.length?locked.join(', ')+' · 고정한 칸이에요.':
     closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
   let result=null
@@ -1344,11 +1361,12 @@ function parseReflection(data,c,kit,state,scope,messages=[]){
     const change={target,value,reason:roomText(item.reason,'이유',600)}
     if(!byGm)return change
     const quote=typeof item.quote==='string'?item.quote.trim():''
-    if(quote.length<2||quote.length>300||!gmSaid.some(t=>t.includes(quote))){
-      held.push(targetLabel(kit,target))
+    const said=quote.length>=2?gmSaid.filter(t=>t.includes(quote)):[]
+    if(!said.length){
+      held.push(target)
       return null
     }
-    return {...change,quote,decidedBy:'gm'}
+    return {...change,quote,said:said.slice(-3),decidedBy:'gm'}
   }).filter(Boolean)
   // Every proposal must be adoptable as a whole. Users may still pick a part.
   project(c,kit,state,changes)
@@ -1372,6 +1390,9 @@ function memory(c,kit,r){
     return {item:e.label,reason:e.reason,...(changed?{later:'이후 다른 곳에서 바뀜'}:{})}
   })
 }
+// Proposed but not adopted: held back for lack of the GM's words, or left
+// unchecked. The summary may still read as if they were settled.
+const notAdopted=r=>(r.notAdopted||[]).slice(-12).map(e=>({item:e.label,why:e.why}))
 
 export async function roomAction(c,p,model,tools){
   const option=roomOptions(c).find(item=>item.id===p.room)
@@ -1394,7 +1415,8 @@ export async function roomAction(c,p,model,tools){
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r)}
+  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
+    ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
     const last=r.messages.at(-1)
@@ -1441,8 +1463,13 @@ export async function roomAction(c,p,model,tools){
       messages:r.messages.slice(from,to).map(plain)}
     const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to)))
     const base={}
-    for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
-    r.proposal={format:2,...answer,from,to,base}
+    const assumed={}
+    for(const x of answer.changes){
+      base[x.target]=valueAt(state,x.target)
+      const [kind,key]=splitTarget(x.target)
+      if(kind==='pick')assumed[x.target]=pickContext(tools,state.sheet,key)
+    }
+    r.proposal={format:2,...answer,from,to,base,context:assumed}
   }
   c.rooms??={}
   c.rooms[option.id]=r
@@ -1483,6 +1510,7 @@ async function roomApply(c,p,r,option,tools){
   const sheet=tools.read(p.sheet??c.draft)
   const view=previewReflection(c,tools,sheet,candidate,fields,confirmed)
   roomCheck(!view.error,view.error)
+  roomCheck(p.seen===undefined||p.seen===previewKey(view),'미리보기 이후 바뀐 내용이 있어요. 새 미리보기를 확인한 뒤 다시 눌러 주세요.')
   const chosen=candidate.changes.filter(x=>fields.includes(x.target))
   if(chosen.length){
     const {state}=view.result
@@ -1502,6 +1530,12 @@ async function roomApply(c,p,r,option,tools){
     c.log.push({text:option.label+' · 대화 반영 · '+labels,kind:'contribution',at,version:c.version})
     if(option.id==='friend')c.lastHelp=labels
   }
+  const when=Date.now()
+  const skipped=[...(candidate.held||[]).map(target=>({target,why:'GM이 정한 발언을 찾지 못해 제안에서 뺌'})),
+    ...candidate.changes.filter(x=>!fields.includes(x.target)).map(x=>({target:x.target,why:'사용자가 반영하지 않음'}))]
+  r.notAdopted=[...(r.notAdopted||[]).filter(e=>!chosen.some(x=>x.target===e.target)&&!skipped.some(x=>x.target===e.target)),
+    ...skipped.map(x=>({...x,label:targetLabel(tools,x.target),at:when}))].slice(-20)
+  if(!r.notAdopted.length)delete r.notAdopted
   r.summary=candidate.summary
   r.cursor=candidate.to
   delete r.proposal
@@ -2615,15 +2649,19 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   chat.append(head,feed,compose)
   main.append(chat)
   feed.scrollTop=feed.scrollHeight
-  if(pick)controls.after(reflectionReview(c,kit,r,pick,id,read,ui))
+  if(pick){
+    const review=reflectionReview(c,kit,r,pick,id,read,ui,()=>!!state.planDraft)
+    controls.after(review)
+    if(planState){const before=planState.update;planState.update=()=>{before?.();review.refresh()}}
+  }
 }
 
-function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
+function reflectionReview(c,kit,r,pick,room,read,{el,button,send,watchSheet},planDirty){
   const review=el('section',null,'tt-reflection')
   const offset=r.trimmed||0
   review.append(el('h3','대화 반영 · '+(offset+pick.from+1)+'~'+(offset+pick.to)+'번째'),el('p',pick.summary))
   if(!pick.changes.length)review.append(el('p','바꿀 내용은 없었어요. 반영하면 이 구간의 요약만 남겨요.'))
-  if(pick.held?.length)review.append(el('small','GM이 정한 발언을 찾지 못해 제안에서 뺐어요 · '+pick.held.join(', '),'tt-warning'))
+  if(pick.held?.length)review.append(el('small','GM이 정한 발언을 찾지 못해 제안에서 뺐어요 · '+pick.held.map(t=>targetLabel(kit,t)).join(', '),'tt-warning'))
   const boxes=[],sure=[]
   const sheet=read()
   const first=previewReflection(c,kit,sheet,pick,pick.changes.map(x=>x.target))
@@ -2639,7 +2677,18 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
       const check=el('input'),line=el('label',null,'tt-check')
       check.type='checkbox';check.value=item.target
       line.append(check,el('span','GM이 이 값으로 정한 게 맞아요'))
-      diff.append(el('small','GM 발언'),el('p','“'+item.quote+'”'),line)
+      // The whole message, with the quoted part marked: a cut quote can read
+      // as approval when the GM went on to refuse or postpone.
+      diff.append(el('small',item.said?.length?'GM 발언 전체 · 인용한 부분 표시':'GM 발언 · 인용'))
+      for(const text of item.said||['“'+item.quote+'”']){
+        const p=el('p'),parts=text.split(item.quote)
+        parts.forEach((part,i)=>{
+          p.append(part)
+          if(i<parts.length-1)p.append(el('mark',item.quote))
+        })
+        diff.append(p)
+      }
+      diff.append(line)
       sure.push(check)
     }
     review.append(diff)
@@ -2649,13 +2698,21 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
   const result=el('div',null,'tt-preview')
   result.setAttribute('aria-live','polite')
   review.append(result)
-  const apply=button(review,'선택 반영 후 저장',()=>send('applyReflection',{
-    room,sheet:read(),fields:boxes.filter(n=>n.checked).map(n=>n.value),
-    confirmed:confirmed().filter(t=>boxes.some(n=>n.checked&&n.value===t))
-  }),true)
+  let seen=''
+  const apply=button(review,'선택 반영 후 저장',()=>{
+    const fields=boxes.filter(n=>n.checked).map(n=>n.value)
+    send('applyReflection',{room,sheet:read(),fields,confirmed:confirmed().filter(t=>fields.includes(t)),seen})
+  },true)
+  // Redrawn on every check and every sheet edit on this screen, so what is
+  // shown is what will be saved.
   function update(){
     const fields=boxes.filter(n=>n.checked).map(n=>n.value)
     const view=previewReflection(c,kit,read(),pick,fields,confirmed())
+    seen=previewKey(view)
+    // A campaign draft holds the whole variant list: applying a plan or
+    // variant change now would be undone when that draft is saved.
+    const blocked=planDirty()&&fields.some(t=>/^(plan|option)\./.test(t))
+    if(blocked&&!view.error)view.error='저장하지 않은 캠페인·룰 편집이 있어요. 캠페인·룰에서 저장하거나 취소한 뒤 반영하거나, 캠페인·룰 항목의 체크를 풀어 주세요.'
     result.replaceChildren(el('strong',fields.length?'반영하면 이렇게 바뀌어요':'요약만 반영해요'))
     if(view.error){
       result.append(el('p',view.error,'tt-warning'))
@@ -2682,6 +2739,8 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
   }
   for(const box of [...boxes,...sure])box.onchange=update
   update()
+  review.refresh=update
+  watchSheet?.(update)
   button(review,'제안 다시 받기',()=>send('reflect',{room,again:true,sheet:kit.visible(read())})).title=
     '새 제안이 검사를 통과한 뒤에만 바꿔요. 최대 2회 호출.'
   button(review,'제안 버리기',()=>send('discardReflection',{room}))
@@ -2993,6 +3052,7 @@ const css=responseCss+playbookCss+startCss+ruleGuideCss+`
 .tt-table .tt-success{color:#b1e9c4}
 .tt-table .tt-proposal{border-left:3px solid #efce8e;padding-left:14px;margin:15px 0}
 .tt-table .tt-proposal p{white-space:pre-wrap}
+.tt-table .tt-proposal mark{background:#efce8e26;color:inherit;border-bottom:2px solid #efce8e;padding:0 2px}
 .tt-table .tt-locks{display:flex;gap:6px;flex-wrap:wrap}
 .tt-table .tt-locks button{font-size:12px}
 .tt-table .tt-guide small{margin-bottom:7px}
@@ -3606,7 +3666,9 @@ export function setup(ctx){
       }
       versionPanel(s,c,'sheet',kit,ui,{warning:['저장하지 않은 시트 편집은 사라져요.',
         c.status!=='작성 중'&&'제출·승인판은 이력에 남고 고른 판이 새 초안이 돼요. 다시 제출해 검수받아야 해요.'].filter(Boolean).join(' ')})
-      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),{...ui,openGuide,opened:sheetView(key()).opened})
+      // The room's proposal preview listens to edits made beside it.
+      let onSheet=null
+      const read=sheetEditor(s,kit,source,c.friend,values=>{drafts.set(key(),{rev:c.rev,values});onSheet?.()},{...ui,openGuide,opened:sheetView(key()).opened})
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
@@ -3614,7 +3676,7 @@ export function setup(ctx){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }
       if(desk){
-        roomDesk(c,kit,desks.get(key()),cols,main,side,read,ui)
+        roomDesk(c,kit,desks.get(key()),cols,main,side,read,{...ui,watchSheet:f=>{onSheet=f}})
       }else{
         const guide=panel('제작 조건',side)
         guide.append(el('p',c.rules||'자유 설정'),el('small',kit.summary))

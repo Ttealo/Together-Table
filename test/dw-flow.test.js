@@ -261,8 +261,13 @@ test('GM과 합의하지 않은 성기사 임무와 맹세는 친구 PC에 저�
   let room=(await f.ok('reflect',{room:'group',sheet:mine})).rooms.group
   assert.equal(f.latest().editable.picks.vows.decidedBy,'gm')
   assert.deepEqual(room.proposal.changes,[])
-  assert.deepEqual(room.proposal.held,['GM이 정한 맹세'])
-  await f.ok('discardReflection',{room:'group'})
+  assert.deepEqual(room.proposal.held,['pick.vows'])
+  // 요약이 확정처럼 적어도 반영 후 다음 요청에는 미결로 따로 간다.
+  room=(await f.ok('applyReflection',{room:'group',sheet:mine,fields:[]})).rooms.group
+  assert.deepEqual(room.notAdopted.map(x=>[x.label,x.why]),[['GM이 정한 맹세','GM이 정한 발언을 찾지 못해 제안에서 뺌']])
+  f.answers.push({text:'맹세는 아직 정하지 말고 다음에 정하자.'})
+  await f.ok('talk',{room:'group',speaker:'gm',text:'다시 묻지만 맹세는요?'})
+  assert.deepEqual(f.latest().notAdopted,[{item:'GM이 정한 맹세',why:'GM이 정한 발언을 찾지 못해 제안에서 뺌'}])
 
   // 보류 발언을 근거로 인용해도 사용자가 따로 확인하지 않으면 반영되지 않는다.
   const quoted=quote=>({summary:'맹세 이야기',changes:[
@@ -271,11 +276,16 @@ test('GM과 합의하지 않은 성기사 임무와 맹세는 친구 PC에 저�
   f.answers.push(quoted('맹세는 아직 정하지 말고'))
   room=(await f.ok('reflect',{room:'group',sheet:mine})).rooms.group
   assert.equal(room.proposal.changes[0].quote,'맹세는 아직 정하지 말고')
+  assert.deepEqual(room.proposal.changes[0].said,['맹세는 아직 정하지 말고 다음에 정하자.'])
   const refused=await f.send('applyReflection',{room:'group',sheet:mine,fields:['pick.vows','sheet.intro']})
   assert.match(refused.error,/GM 발언을 보고 따로 확인/)
   const kept=await f.ok('applyReflection',{room:'group',sheet:mine,fields:['sheet.intro']})
   assert.equal(kept.draft.intro,'수도원을 지키는 성기사')
   assert.ok(!kept.draft.picks.vows)
+  // 반영하지 않은 맹세는 다음 요청에 미결로 따로 간다.
+  f.answers.push({text:'좋아.'})
+  await f.ok('talk',{room:'group',speaker:'friend',text:'다음은?'})
+  assert.deepEqual(f.latest().notAdopted,[{item:'GM이 정한 맹세',why:'사용자가 반영하지 않음'}])
 
   // GM이 직접 정하고 사용자가 확인하면 반영되고 재조회 후에도 남는다.
   f.answers.push({text:'그대의 맹세는 진실이다.'})
@@ -294,4 +304,40 @@ test('근거 인용이 없는 이전 버전의 맹세 제안은 그 항목만 �
     {target:'pick.vows',value:['truth'],reason:'친구 추천'},{target:'sheet.intro',value:'수도원 기사',reason:'임무'}]}
   assert.match(previewReflection(c,kit,sheet,proposal,['pick.vows','sheet.intro'],['pick.vows']).error,/근거가 없는 이전 제안/)
   assert.equal(previewReflection(c,kit,sheet,proposal,['sheet.intro']).error,'')
+})
+
+test('제안 뒤 직업이나 임무가 바뀌면 그 선택 제안만 막고, 미리보기와 다른 반영은 거절한다',async()=>{
+  const f=await table()
+  // 음유시인 기준 추가 물품 제안 뒤 전사로 바꾸면 같은 ID라도 막힌다.
+  const bard=f.kit.read({name:'노래',job:'음유시인',race:'인간',alignment:'선',...stats})
+  await f.ok('save',{sheet:bard})
+  f.answers.push({text:'돈을 챙겨.'})
+  await f.ok('talk',{room:'gm',speaker:'gm',text:'추가 물품은?'})
+  f.answers.push({summary:'물품',changes:[{target:'pick.gearExtra',value:['money'],reason:'돈'},{target:'sheet.intro',value:'떠돌이 가수',reason:'소개'}]})
+  await f.ok('reflect',{room:'gm',sheet:bard})
+  const fighter={...bard,job:'전사'}
+  const moved=await f.send('applyReflection',{room:'gm',sheet:fighter,fields:['pick.gearExtra','sheet.intro']})
+  assert.match(moved.error,/직업이나 앞선 선택이 바뀌었어요/)
+  const intro=await f.ok('applyReflection',{room:'gm',sheet:fighter,fields:['sheet.intro']})
+  assert.equal(intro.draft.job,'전사')
+  assert.equal(intro.draft.intro,'떠돌이 가수')
+  assert.ok(!intro.draft.picks?.gearExtra)
+
+  // 맹세 제안 뒤 임무 대상이 바뀌면 확인해도 막힌다. GM의 긴 발언 전체 인용도 받는다.
+  const paladin=f.kit.read({name:'빛',job:'성기사',race:'인간',alignment:'선',...stats,
+    picks:{quest:['active'],questPurpose:['defend'],questTarget:['수도원']}})
+  await f.ok('save',{sheet:paladin})
+  const long='수도원을 지키는 동안 '+'거짓 없이 '.repeat(60)+'그대의 맹세는 진실이다.'
+  f.answers.push({text:long})
+  await f.ok('talk',{room:'gm',speaker:'gm',text:'맹세를 정해 주세요.'})
+  f.answers.push({summary:'진실의 맹세로 확정했다.',changes:[{target:'pick.vows',value:['truth'],reason:'GM',quote:long}]})
+  const room=(await f.ok('reflect',{room:'gm',sheet:paladin})).rooms.gm
+  assert.deepEqual(room.proposal.changes[0].said,[long])
+  const lighthouse={...paladin,picks:{...paladin.picks,questTarget:['등대']}}
+  const refused=await f.send('applyReflection',{room:'gm',sheet:lighthouse,fields:['pick.vows'],confirmed:['pick.vows']})
+  assert.match(refused.error,/직업이나 앞선 선택이 바뀌었어요/)
+  const seen=await f.send('applyReflection',{room:'gm',sheet:paladin,fields:['pick.vows'],confirmed:['pick.vows'],seen:'예전 미리보기'})
+  assert.match(seen.error,/미리보기 이후 바뀐 내용/)
+  await f.ok('applyReflection',{room:'gm',sheet:paladin,fields:['pick.vows'],confirmed:['pick.vows']})
+  assert.deepEqual((await f.ok('open')).draft.picks.vows,['truth'])
 })

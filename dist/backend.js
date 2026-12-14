@@ -1182,6 +1182,17 @@ export function targetLabel(kit,target){
   }
   return target
 }
+// What a pick proposal assumed besides its own value: the job, race and the
+// choices it depends on. A GM-decided group also depends on its siblings
+// (a vow on the quest's purpose and target).
+function pickContext(kit,sheet,key){
+  const groups=pickGroups(kit,sheet)
+  const g=groups.find(x=>x.key===key)||findGroup(kit,key)
+  const keys=new Set([g?.when?.key,g?.countBy?.key,g?.excludeKey].filter(Boolean))
+  if(g?.manual&&g.when?.key)for(const x of groups)if(x.when?.key===g.when.key&&x.key!==key)keys.add(x.key)
+  const picks=sheet.picks||{}
+  return {job:sheet.job||'',race:sheet.race||'',picks:Object.fromEntries([...keys].sort().map(k=>[k,picks[k]||[]]))}
+}
 function findGroup(kit,key){
   const data=kit.start?.data
   if(!data)return null
@@ -1265,6 +1276,9 @@ export function project(c,kit,state,changes){
 
 // Shared by the review screen and the save path, so what the user sees is
 // exactly what gets stored.
+// What the user saw before pressing apply. If the server's preview differs
+// (the sheet or campaign changed meanwhile), the apply stops and redraws.
+export const previewKey=view=>JSON.stringify([view.error,view.changes,view.effects,view.stats])
 export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const now=snapshot(c,kit,sheet)
   const chosen=proposal.changes.filter(x=>selected.includes(x.target))
@@ -1274,12 +1288,15 @@ export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const unsourced=byGm.filter(x=>!x.quote).map(x=>targetLabel(kit,x.target))
   const unconfirmed=byGm.filter(x=>x.quote&&!confirmed.includes(x.target)).map(x=>targetLabel(kit,x.target))
   const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
+  const moved=chosen.filter(x=>proposal.context?.[x.target]&&
+    !same(pickContext(kit,now.sheet,splitTarget(x.target)[1]),proposal.context[x.target])).map(x=>targetLabel(kit,x.target))
   const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
     .map(x=>targetLabel(kit,x.target))
   const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
   let error=unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
     unconfirmed.length?unconfirmed.join(', ')+' · GM이 정한 값이 맞는지 GM 발언을 보고 따로 확인해 주세요.':
     stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
+    moved.length?moved.join(', ')+' · 제안 이후 직업이나 앞선 선택이 바뀌었어요. 이 항목은 체크를 풀거나 제안을 다시 받아 주세요.':
     locked.length?locked.join(', ')+' · 고정한 칸이에요.':
     closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
   let result=null
@@ -1344,11 +1361,12 @@ function parseReflection(data,c,kit,state,scope,messages=[]){
     const change={target,value,reason:roomText(item.reason,'이유',600)}
     if(!byGm)return change
     const quote=typeof item.quote==='string'?item.quote.trim():''
-    if(quote.length<2||quote.length>300||!gmSaid.some(t=>t.includes(quote))){
-      held.push(targetLabel(kit,target))
+    const said=quote.length>=2?gmSaid.filter(t=>t.includes(quote)):[]
+    if(!said.length){
+      held.push(target)
       return null
     }
-    return {...change,quote,decidedBy:'gm'}
+    return {...change,quote,said:said.slice(-3),decidedBy:'gm'}
   }).filter(Boolean)
   // Every proposal must be adoptable as a whole. Users may still pick a part.
   project(c,kit,state,changes)
@@ -1372,6 +1390,9 @@ function memory(c,kit,r){
     return {item:e.label,reason:e.reason,...(changed?{later:'이후 다른 곳에서 바뀜'}:{})}
   })
 }
+// Proposed but not adopted: held back for lack of the GM's words, or left
+// unchecked. The summary may still read as if they were settled.
+const notAdopted=r=>(r.notAdopted||[]).slice(-12).map(e=>({item:e.label,why:e.why}))
 
 export async function roomAction(c,p,model,tools){
   const option=roomOptions(c).find(item=>item.id===p.room)
@@ -1394,7 +1415,8 @@ export async function roomAction(c,p,model,tools){
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r)}
+  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
+    ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
     const last=r.messages.at(-1)
@@ -1441,8 +1463,13 @@ export async function roomAction(c,p,model,tools){
       messages:r.messages.slice(from,to).map(plain)}
     const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to)))
     const base={}
-    for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
-    r.proposal={format:2,...answer,from,to,base}
+    const assumed={}
+    for(const x of answer.changes){
+      base[x.target]=valueAt(state,x.target)
+      const [kind,key]=splitTarget(x.target)
+      if(kind==='pick')assumed[x.target]=pickContext(tools,state.sheet,key)
+    }
+    r.proposal={format:2,...answer,from,to,base,context:assumed}
   }
   c.rooms??={}
   c.rooms[option.id]=r
@@ -1483,6 +1510,7 @@ async function roomApply(c,p,r,option,tools){
   const sheet=tools.read(p.sheet??c.draft)
   const view=previewReflection(c,tools,sheet,candidate,fields,confirmed)
   roomCheck(!view.error,view.error)
+  roomCheck(p.seen===undefined||p.seen===previewKey(view),'미리보기 이후 바뀐 내용이 있어요. 새 미리보기를 확인한 뒤 다시 눌러 주세요.')
   const chosen=candidate.changes.filter(x=>fields.includes(x.target))
   if(chosen.length){
     const {state}=view.result
@@ -1502,6 +1530,12 @@ async function roomApply(c,p,r,option,tools){
     c.log.push({text:option.label+' · 대화 반영 · '+labels,kind:'contribution',at,version:c.version})
     if(option.id==='friend')c.lastHelp=labels
   }
+  const when=Date.now()
+  const skipped=[...(candidate.held||[]).map(target=>({target,why:'GM이 정한 발언을 찾지 못해 제안에서 뺌'})),
+    ...candidate.changes.filter(x=>!fields.includes(x.target)).map(x=>({target:x.target,why:'사용자가 반영하지 않음'}))]
+  r.notAdopted=[...(r.notAdopted||[]).filter(e=>!chosen.some(x=>x.target===e.target)&&!skipped.some(x=>x.target===e.target)),
+    ...skipped.map(x=>({...x,label:targetLabel(tools,x.target),at:when}))].slice(-20)
+  if(!r.notAdopted.length)delete r.notAdopted
   r.summary=candidate.summary
   r.cursor=candidate.to
   delete r.proposal
@@ -1857,7 +1891,7 @@ reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 �
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
 gm은 진행자 입장에서 설정의 모순과 캠페인 약속을 살피고, 한 번에 답하거나 고칠 수 있는 질문을 하나만 건넨다. 개인 취향이나 비워 둬도 되는 칸을 조건으로 만들지 않는다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕고, 합의한 내용과 그 이유를 짧게 정리해 준다.
 모임 제목만으로 캠페인이 이미 정해졌다고 가정하지 않는다. “뭘 할까?”라면 진행을 시작하거나 시트부터 요구하지 말고, 현재 룰을 바탕으로 취향이 갈릴 만한 소재나 시작 상황을 한두 가지 제안해 함께 고른다. 룰 협의가 주제라면 원래 조건, 가능한 변형과 영향, 별도 합의가 필요한 메모를 구별한다.
-저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
+저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. notAdopted의 항목은 summary에 정해진 것처럼 적혀 있어도 반영되지 않은 미결이다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
 사용자가 묻는 룰, 배경, 관계, 진행 방법도 의논할 수 있다. 제안을 결정이나 승인으로 여기지 않는다. 다른 방의 사정이나 아직 공유하지 않은 시트 내용을 안다고 말하지 않는다. 시트를 고쳤다고 주장하지 않는다.
 {"text":"1000자 이내의 답장"}`,
   reflect:`누구도 연기하지 않는 정리자다. 이 방의 이번 messages에서 참가자가 구체적으로 정하거나 반영을 원한 내용을 current에 대한 변경으로 정리한다.
@@ -1869,7 +1903,7 @@ plan 값은 항목 전체를 1200자 이내로 쓴다. 개인적인 대화나 GM
 option 값은 true 또는 false이며 명시적 합의가 있을 때만 쓴다.
 사용자가 직접 쓴 최신 값을 우선한다. 반론·철회·농담·거절·미합의는 반영하지 않는다. 다른 참가자의 동의를 꾸며내지 않는다. 현재 값과 같은 제안은 넣지 않는다.
 reason에는 어떤 발언 때문에 무엇을 바꿨는지 600자 이내로 쓴다. 바꿀 것이 없으면 changes는 빈 배열이다.
-summary는 이 방의 이전 summary와 이번 대화를 합쳐 합의와 미결을 구분한 1000자 이내 기록이다. 제안의 채택을 가정하지 않는다.
+summary는 이 방의 이전 summary와 이번 대화를 합쳐 합의와 미결을 구분한 1000자 이내 기록이다. 제안의 채택을 가정하지 않는다. notAdopted의 항목과 GM이 정하지 않은 값은 확정으로 쓰지 않는다.
 {"changes":[{"target":"pick.spellPrepared","value":["mind","charm"],"reason":"오늘 쓸 두 주문을 직접 골랐다."}],"summary":"대화 요약"}`,
   review:`GM으로서 제출판과 제작 조건을 대조한다. 수치는 이미 검사했다. 개인 취향을 필수 조건으로 만들지 않는다.
 최근 반론과 수정으로 해결된 이견은 되풀이하지 않는다. 비워 둬도 되는 선택 메모나 공개하지 않은 내용을 필수로 요구하지 않는다. 보완이 필요하면 한 번에 고칠 수 있게 항목, 충돌 근거, 최소한의 수정 방향을 묶어 짚는다.

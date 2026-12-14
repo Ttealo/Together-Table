@@ -1,7 +1,7 @@
 import {buildPicker} from './sheet-ui.js'
 import {versionPanel} from './version-ui.js'
 import {houseOptions} from './packs.js'
-import {roomBatch,roomOptions,planLabels,canChangeRules,blankForBuild,previewReflection} from './rooms.js'
+import {roomBatch,roomOptions,planLabels,canChangeRules,blankForBuild,previewReflection,previewKey,targetLabel} from './rooms.js'
 
 // The room sits beside one document view (my sheet or the campaign). One
 // reflection covers both; the review shows every change and its result.
@@ -143,15 +143,19 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   chat.append(head,feed,compose)
   main.append(chat)
   feed.scrollTop=feed.scrollHeight
-  if(pick)controls.after(reflectionReview(c,kit,r,pick,id,read,ui))
+  if(pick){
+    const review=reflectionReview(c,kit,r,pick,id,read,ui,()=>!!state.planDraft)
+    controls.after(review)
+    if(planState){const before=planState.update;planState.update=()=>{before?.();review.refresh()}}
+  }
 }
 
-function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
+function reflectionReview(c,kit,r,pick,room,read,{el,button,send,watchSheet},planDirty){
   const review=el('section',null,'tt-reflection')
   const offset=r.trimmed||0
   review.append(el('h3','대화 반영 · '+(offset+pick.from+1)+'~'+(offset+pick.to)+'번째'),el('p',pick.summary))
   if(!pick.changes.length)review.append(el('p','바꿀 내용은 없었어요. 반영하면 이 구간의 요약만 남겨요.'))
-  if(pick.held?.length)review.append(el('small','GM이 정한 발언을 찾지 못해 제안에서 뺐어요 · '+pick.held.join(', '),'tt-warning'))
+  if(pick.held?.length)review.append(el('small','GM이 정한 발언을 찾지 못해 제안에서 뺐어요 · '+pick.held.map(t=>targetLabel(kit,t)).join(', '),'tt-warning'))
   const boxes=[],sure=[]
   const sheet=read()
   const first=previewReflection(c,kit,sheet,pick,pick.changes.map(x=>x.target))
@@ -167,7 +171,18 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
       const check=el('input'),line=el('label',null,'tt-check')
       check.type='checkbox';check.value=item.target
       line.append(check,el('span','GM이 이 값으로 정한 게 맞아요'))
-      diff.append(el('small','GM 발언'),el('p','“'+item.quote+'”'),line)
+      // The whole message, with the quoted part marked: a cut quote can read
+      // as approval when the GM went on to refuse or postpone.
+      diff.append(el('small',item.said?.length?'GM 발언 전체 · 인용한 부분 표시':'GM 발언 · 인용'))
+      for(const text of item.said||['“'+item.quote+'”']){
+        const p=el('p'),parts=text.split(item.quote)
+        parts.forEach((part,i)=>{
+          p.append(part)
+          if(i<parts.length-1)p.append(el('mark',item.quote))
+        })
+        diff.append(p)
+      }
+      diff.append(line)
       sure.push(check)
     }
     review.append(diff)
@@ -177,13 +192,21 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
   const result=el('div',null,'tt-preview')
   result.setAttribute('aria-live','polite')
   review.append(result)
-  const apply=button(review,'선택 반영 후 저장',()=>send('applyReflection',{
-    room,sheet:read(),fields:boxes.filter(n=>n.checked).map(n=>n.value),
-    confirmed:confirmed().filter(t=>boxes.some(n=>n.checked&&n.value===t))
-  }),true)
+  let seen=''
+  const apply=button(review,'선택 반영 후 저장',()=>{
+    const fields=boxes.filter(n=>n.checked).map(n=>n.value)
+    send('applyReflection',{room,sheet:read(),fields,confirmed:confirmed().filter(t=>fields.includes(t)),seen})
+  },true)
+  // Redrawn on every check and every sheet edit on this screen, so what is
+  // shown is what will be saved.
   function update(){
     const fields=boxes.filter(n=>n.checked).map(n=>n.value)
     const view=previewReflection(c,kit,read(),pick,fields,confirmed())
+    seen=previewKey(view)
+    // A campaign draft holds the whole variant list: applying a plan or
+    // variant change now would be undone when that draft is saved.
+    const blocked=planDirty()&&fields.some(t=>/^(plan|option)\./.test(t))
+    if(blocked&&!view.error)view.error='저장하지 않은 캠페인·룰 편집이 있어요. 캠페인·룰에서 저장하거나 취소한 뒤 반영하거나, 캠페인·룰 항목의 체크를 풀어 주세요.'
     result.replaceChildren(el('strong',fields.length?'반영하면 이렇게 바뀌어요':'요약만 반영해요'))
     if(view.error){
       result.append(el('p',view.error,'tt-warning'))
@@ -210,6 +233,8 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
   }
   for(const box of [...boxes,...sure])box.onchange=update
   update()
+  review.refresh=update
+  watchSheet?.(update)
   button(review,'제안 다시 받기',()=>send('reflect',{room,again:true,sheet:kit.visible(read())})).title=
     '새 제안이 검사를 통과한 뒤에만 바꿔요. 최대 2회 호출.'
   button(review,'제안 버리기',()=>send('discardReflection',{room}))

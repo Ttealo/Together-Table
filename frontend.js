@@ -38,6 +38,7 @@ const css=responseCss+playbookCss+startCss+ruleGuideCss+`
 .tt-table .tt-success{color:#b1e9c4}
 .tt-table .tt-proposal{border-left:3px solid #efce8e;padding-left:14px;margin:15px 0}
 .tt-table .tt-proposal p{white-space:pre-wrap}
+.tt-table .tt-proposal mark{background:#efce8e26;color:inherit;border-bottom:2px solid #efce8e;padding:0 2px}
 .tt-table .tt-locks{display:flex;gap:6px;flex-wrap:wrap}
 .tt-table .tt-locks button{font-size:12px}
 .tt-table .tt-guide small{margin-bottom:7px}
@@ -651,7 +652,9 @@ export function setup(ctx){
       }
       versionPanel(s,c,'sheet',kit,ui,{warning:['저장하지 않은 시트 편집은 사라져요.',
         c.status!=='작성 중'&&'제출·승인판은 이력에 남고 고른 판이 새 초안이 돼요. 다시 제출해 검수받아야 해요.'].filter(Boolean).join(' ')})
-      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),{...ui,openGuide,opened:sheetView(key()).opened})
+      // The room's proposal preview listens to edits made beside it.
+      let onSheet=null
+      const read=sheetEditor(s,kit,source,c.friend,values=>{drafts.set(key(),{rev:c.rev,values});onSheet?.()},{...ui,openGuide,opened:sheetView(key()).opened})
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
@@ -659,7 +662,7 @@ export function setup(ctx){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }
       if(desk){
-        roomDesk(c,kit,desks.get(key()),cols,main,side,read,ui)
+        roomDesk(c,kit,desks.get(key()),cols,main,side,read,{...ui,watchSheet:f=>{onSheet=f}})
       }else{
         const guide=panel('제작 조건',side)
         guide.append(el('p',c.rules||'자유 설정'),el('small',kit.summary))
