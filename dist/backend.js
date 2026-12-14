@@ -119,11 +119,20 @@ const dwPlaybook={
     {...secretField,group:'GM 전용'}
   ]
 }
+const dwCreation={
+  id:'dw.playbook@2',family:'dw',name:'던전월드 · 1레벨 캐릭터',startId:'dw.start@1',
+  fields:[
+    ...dwPlaybook.fields.filter(f=>!f.jobPrompt&&f.key!=='gear').flatMap(f=>f.key==='intro'?[
+      textField('focus','시작 액션과 장비 메모',{group:'모험 준비',long:true,assist:true,
+        placeholder:'어떻게 힘을 얻었나요? 물건에 얽힌 사연이나 GM과 상의할 점을 적어도 좋아요.'}),f
+    ]:[f])
+  ]
+}
 export const sheetForms=[
   {id:'dw.pc@1',family:'dw',name:'기본 시트',fields:dwFields},
   {id:'dw.story@1',family:'dw',name:'이야기 시트 · 고향과 말버릇 추가',
     fields:[...dwFields.slice(0,-1),textField('hometown','고향',{assist:true}),textField('habit','말버릇',{assist:true}),secretField]},
-  dwPlaybook,
+  dwPlaybook,dwCreation,
   {id:'simple.pc@1',family:'simple',name:'간편 시트',fields:[
     ...identity,...background,secretField,...abilityFields({observe:'관찰',talk:'교섭',act:'행동'})
   ]}
@@ -135,6 +144,770 @@ export const houseOptions=[
   {id:'dw.shared-job@1',base:'dw.kr@1',label:'같은 직업 허용',path:['unique'],expect:['job'],value:[]},
   {id:'dw.extra-hp@1',base:'dw.kr@1',label:'최대 HP에 2 추가',path:['derived',0,'bonus'],expect:0,value:2}
 ]
+
+// dw-moves.js
+// Dungeon World (Sage LaTorra, Adam Koebel), 한국어 공개판 김성일 번역,
+// 도서출판 초여명, CC BY 3.0. https://sites.google.com/view/dwtemporary/직업
+// 1레벨 핵심 액션과 제작 선택을 요약하고 연기 도움말을 덧붙였다.
+// 플레이 중 판정으로 고르는 결과는 시트 제출 요건에 넣지 않는다.
+const dwMove=(name,detail)=>({name,detail})
+const dwMoveGroup=(key,label,entries,extra={})=>({
+  key,label,min:1,max:1,options:entries.map(([id,label,detail])=>({id,label,detail})),...extra
+})
+const dwMoveText=(key,label,hint,when)=>({
+  key,label,min:1,max:1,text:true,hint,...(when?{when}:{})
+})
+
+// 동물 친구의 사나움, 교활함, 장갑, 본능. 표시와 선택 수는 같은 표를 쓴다.
+const dwCompanions=[
+  ['sturdy',2,1,1,1],['clever',2,2,0,1],['steady',1,2,1,1],['fierce',3,1,1,2]
+]
+const dwCompanionCount=index=>({
+  key:'companionStats',counts:Object.fromEntries(dwCompanions.map(row=>[row[0],row[index]]))
+})
+const dwReachOptions=[
+  ['hand','반걸음','바로 맞닿은 장면에 어울리는 거리 태그예요.'],
+  ['close','한걸음','한 걸음 사이를 두는 장면에 어울려요.'],
+  ['reach','몇걸음','여러 걸음 떨어진 장면을 나타내요.']
+]
+
+export const dwMoves={
+  도적:{
+    guide:'남들이 지나친 이상한 낌새를 알아채고 일행에게 귀띔하는 재미가 있어요. 몰래 지나가고 싶다면 타기트 기름을, 잠시 아는 척을 하고 싶다면 황금근을 눈여겨보세요.',
+    races:{
+      하플링:'원거리 공격의 피해에 2를 더해요.',
+      인간:'범죄에 관한 지식 더듬기와 상황 파악 판정에 +1을 받아요.'
+    },
+    moves:[
+      dwMove('덫 전문가','위험한 곳을 살필 때 +민. 10+면 예비 3점, 7~9면 1점을 얻고 1점마다 덫이나 숨은 것에 관해 한 가지 물어요.'),
+      dwMove('프로의 솜씨','잠금이나 덫을 풀 때 +민. 10+면 깔끔하게 성공하고 7~9면 성공하되 GM이 의심·위험·대가 중 둘을 제시해요.'),
+      dwMove('암습','빈틈을 보인 상대와 근접했을 때 일반 피해 대신 +민을 굴릴 수 있어요. 10+면 효과 둘, 7~9면 하나를 골라요.'),
+      dwMove('희박한 도덕관념','누가 내 가치관을 탐지하면 실제와 다른 가치관을 보여 줄 수 있어요.'),
+      dwMove('독의 기술','고른 독은 위험 없이 다뤄요. 재료와 시간, 안전한 공간이 갖춰지면 비용 없이 3회분을 보충할 수 있어요.')
+    ],
+    alignments:{
+      혼돈:'계획도 없이 위험에 뛰어들어요.',
+      중립:'들키지 않고 이동하거나 잠입해요.',
+      악:'내 잘못이나 내 몫의 위험을 남에게 떠넘겨요.'
+    },
+    groups:[
+      dwMoveGroup('poison','독의 기술',[
+        ['tagit','타기트 기름','대상이 얕은 잠에 들어요.'],
+        ['blood','박혈초','효과가 끝날 때까지 대상이 주는 피해가 1d4 줄어요.'],
+        ['gold','황금근','처음 본 존재를 친구로 믿어요. 친구답지 않게 행동하면 풀려요.'],
+        ['tears','뱀눈물','대상이 받는 피해를 두 번 굴려 더 큰 값을 써요.']
+      ],{hint:'여기서 고른 종류가 시작 장비의 독 3회분이에요.'})
+    ]
+  },
+  드루이드:{
+    guide:'동물의 눈으로 일행이 놓친 길을 발견하고 신령의 목소리를 들을 수 있어요. 가장 먼저 변신하고 싶은 동물을 떠올린 뒤 그 동물이 사는 땅을 고르세요.',
+    races:{
+      엘프:'결연한 땅에 거대한 숲이 항상 포함돼요.',
+      인간:'결연한 땅과 상관없이 가축으로도 변신할 수 있어요.',
+      하플링:'야영할 때 나와 일행 모두 HP를 1d6씩 더 회복해요.'
+    },
+    moves:[
+      dwMove('대지의 아들/딸','결연한 땅에 사는 짐승이라면 어떤 모습이든 취할 수 있어요. 모습을 바꿔도 증표가 남아요.'),
+      dwMove('자연의 보살핌','먹고 마시지 않아도 살 수 있어요. 식량을 소비할 때 내 몫을 빼요.'),
+      dwMove('신령어','결연한 땅의 동물이나 본질을 연구한 동물이 내는 소리를 말처럼 알아들어요.'),
+      dwMove('변신','신령에게 변신을 청할 때 +혜. 10+면 예비 3점, 7~9면 2점, 6-면 1점과 GM의 개입이 있어요. 1점으로 새 모습의 액션을 쓰고 소진하면 돌아와요.'),
+      dwMove('본질의 연구','한 동물의 신령에 대해 시간을 들여 명상하면 그 종류로도 변신할 수 있어요.')
+    ],
+    alignments:{
+      혼돈:'문명을 상징하는 것을 무너뜨려요.',
+      선:'사람이나 다른 존재가 자라도록 도와요.',
+      중립:'자연의 질서를 거스르는 위협을 없애요.'
+    },
+    groups:[
+      dwMoveGroup('land','결연한 땅',[
+        ['forest','거대한 숲','나무 사이로 날거나 가지를 타고 다니는 동물을 떠올려 보세요.'],
+        ['plain','속삭이는 평야','풀숲에 숨거나 탁 트인 들판을 달리는 동물이 어울려요.'],
+        ['desert','광활한 사막','낮 더위를 피해 모래 속으로 파고드는 짐승은 어때요?'],
+        ['swamp','악취 나는 늪','진흙과 얕은 물을 오가는 동물을 떠올려 보세요.'],
+        ['delta','너른 삼각주','강줄기가 갈라지는 모래톱에서 물새가 뭘 봤을까요?'],
+        ['depths','땅 속 깊은 곳','빛이 없는 동굴에서도 길을 찾는 동물이 어울려요.'],
+        ['isles','초록빛 섬들','섬 사이를 건너다니는 바닷새나 바다짐승을 생각해 보세요.'],
+        ['peaks','솟아오른 산맥','가파른 비탈에서도 발을 헛디디지 않는 동물이 어울려요.'],
+        ['north','얼어붙은 북방','눈보라 속을 걸어 다니는 짐승은 어떤 모습일까요?'],
+        ['wastes','황량한 불모지','바위틈에서 물과 먹이를 찾아내는 동물을 떠올려 보세요.']
+      ],{hint:'엘프는 다른 땅을 골라도 거대한 숲과 결연해요. 이곳에 사는 동물은 GM과 함께 상상해 보세요.'}),
+      dwMoveText('mark','드루이드의 증표','어느 모습으로 변해도 남는 특징을 적어요. 예를 들어 늪의 물빛이 감도는 눈동자처럼요.')
+    ]
+  },
+  마법사:{
+    guide:'어떤 주문을 챙겼는지에 따라 같은 난관도 다른 방식으로 풀어낼 수 있어요. 주문서에 세 가지를 적은 뒤 첫 장면에서 쓸 한두 가지를 준비해 보세요.',
+    races:{
+      엘프:'마법 탐지를 간편주문으로 익혀 늘 준비해 둬요.',
+      인간:'사제 주문 하나를 골라 마법사 주문으로 쓸 수 있어요.'
+    },
+    moves:[
+      dwMove('주문서','간편주문 전부와 1레벨 주문 세 개를 기록하고 시작해요. 레벨이 오를 때마다 주문 하나를 더 배워요.'),
+      dwMove('주문 준비','한 시간 동안 정독해 준비 목록을 바꿔요. 내 레벨 이하 주문을 하나 이상, 레벨 합계는 내 레벨+1까지예요. 간편주문은 전부 따로 준비돼요.'),
+      dwMove('주문 시전','준비한 주문을 쓸 때 +지. 10+면 그대로 성공하고 7~9면 성공과 함께 곤경, 시전 -1, 해당 주문 망각 중 하나를 골라요.'),
+      dwMove('주문 방어','공격받을 때 유지 중인 주문을 끝내고 그 주문의 레벨만큼 피해를 덜 받아요.'),
+      dwMove('마법 의식','힘이 깃든 곳에서 원하는 마법 효과를 이야기하면 GM이 실현 조건을 1~4가지 정해요.')
+    ],
+    alignments:{
+      선:'내 마법으로 다른 사람을 직접 도와요.',
+      중립:'마법에 얽힌 수수께끼의 단서를 밝혀내요.',
+      악:'마법으로 두려움과 혼란을 퍼뜨려요.'
+    },
+    groups:[]
+  },
+  사냥꾼:{
+    guide:'동물 친구와 신호를 주고받으며 두 캐릭터의 호흡을 연기해 보세요. 여러 역할을 맡기고 싶다면 교활함이 +2인 조합이 좋아요.',
+    races:{
+      엘프:'험난한 여정에서 어떤 역할이든 10+ 결과를 얻어요.',
+      인간:'던전이나 도시에서 야영하면 내 식량을 쓰지 않아요.'
+    },
+    moves:[
+      dwMove('사냥과 추적','사람이나 짐승의 흔적을 쫓을 때 +혜. 7+면 자취가 크게 바뀐 곳까지 따라가고 10+면 대상의 단서나 자취가 끊긴 이유도 알아요.'),
+      dwMove('정조준','무방비 상태이거나 기습당한 상대에게 원거리 특수 효과를 원하면 +민. 7~9면 효과만, 10+면 일반 피해도 적용해요.'),
+      dwMove('동물 친구','말은 못 해도 내 뜻을 따르는 동물이 곁에 있어요. 인간형 생물과의 전투는 기본으로 훈련받았어요.'),
+      dwMove('명령','훈련을 살리면 협공 피해에 사나움, 추적·상황 파악·협상에 교활함, 내 장갑에 친구의 장갑, 나를 방해하는 PC의 판정에 본능을 더해요.')
+    ],
+    alignments:{
+      혼돈:'몸이나 마음, 사회적 처지를 구속하는 굴레에서 누군가를 풀어 줘요.',
+      선:'자연을 거스르는 위협에 맞서 위험을 감수해요.',
+      중립:'야생의 영이나 동물을 도와요.'
+    },
+    groups:[
+      dwMoveText('companionName','동물 친구의 이름','위험한 순간에도 단번에 부를 수 있는 이름을 지어 보세요.'),
+      dwMoveGroup('companionType','동물 친구의 종류',[
+        ['cat','고양이','일행보다 높은 곳에서 내려다보는 친구는 어때요?'],
+        ['bear','곰','낯선 이들이 놀랄 만큼 커다란 친구예요.'],
+        ['mule','노새','오래 길을 걷다 정든 사이를 그려 보세요.'],
+        ['wolf','늑대','일행을 자기 무리로 여기는 늑대는 어때요?'],
+        ['eagle','독수리','하늘에서 본 광경을 어떤 몸짓으로 전할까요?'],
+        ['hawk','매','머리 위를 맴돌다가 팔에 내려앉는 모습을 떠올려 보세요.'],
+        ['pigeon','비둘기','장터나 광장에서도 자연스럽게 어울려요.'],
+        ['owl','올빼미','야영지에서 밤을 함께 지새우는 벗이에요.'],
+        ['rat','쥐','주머니 속에서 얼굴만 빼꼼 내미는 친구예요.'],
+        ['puma','퓨마','바위 위에서 일행을 기다리는 모습을 그려 보세요.']
+      ],{hint:'종류와 능력치는 따로 골라요. 장면에서 실제로 할 수 있는 일은 GM과 상의하세요.'}),
+      dwMoveGroup('companionStats','동물 친구의 능력치',dwCompanions.map(([id,f,c,a,i])=>[
+        id,'사나움 +'+f+' · 교활함 +'+c+' · 장갑 '+a+' · 본능 +'+i,
+        '특성 '+f+'개, 추가 훈련 '+c+'개, 약점 '+i+'개를 골라요.'
+      ])),
+      dwMoveGroup('companionTraits','동물 친구의 특성',[
+        ['keen','예리한 감각','남들보다 먼저 알아채는 소리나 냄새가 있어요.'],
+        ['strong','건장함','힘쓰는 일을 믿고 맡길 듬직한 친구예요.'],
+        ['fast','빠름','일행이 따라잡기 힘들 만큼 재빨라요.'],
+        ['camouflage','보호색','어떤 풍경 속에서 눈에 띄지 않을까요?'],
+        ['quiet','은밀한 움직임','발소리를 거의 내지 않고 다녀요.'],
+        ['imposing','위협적임','가만히 바라보기만 해도 상대가 움찔해요.'],
+        ['adaptive','적응력','처음 보는 환경에도 금세 익숙해져요.'],
+        ['tireless','지구력','긴 여행 뒤에도 생기가 넘쳐요.'],
+        ['calm','침착함','주변이 소란스러워도 차분하게 기다려요.'],
+        ['big','큰 몸집','같은 종류 가운데서도 유난히 커요.'],
+        ['ferocious','흉포함','화를 내면 일행도 깜짝 놀랄 정도예요.']
+      ],{max:3,countBy:dwCompanionCount(1),hint:'사나움 수치만큼 골라요.'}),
+      dwMoveGroup('companionTraining','동물 친구의 추가 훈련',[
+        ['guard','경비','맡은 곳을 지키고 이상을 알려요.'],
+        ['perform','공연','재주를 부려 구경꾼의 눈길을 끌어요.'],
+        ['monsters','괴물 전투','낯선 괴물과 맞닥뜨려도 함께 싸워요.'],
+        ['labor','노동','짐 나르기 등 일손이 필요한 때 도와요.'],
+        ['hunt','사냥','사냥감을 쫓는 일에 익숙해요.'],
+        ['search','수색','사라진 물건이나 사람을 찾아요.'],
+        ['travel','여행','낯선 길과 오랜 이동에 익숙해요.'],
+        ['scout','척후','일행보다 먼저 가서 앞길을 살펴요.']
+      ],{max:2,countBy:dwCompanionCount(2),hint:'기본 훈련은 인간형 생물과의 전투예요. 교활함 수치만큼 더 골라요.'}),
+      dwMoveGroup('companionWeaknesses','동물 친구의 약점',[
+        ['timid','겁이 많음','깜짝 놀라면 어디에 숨을까요?'],
+        ['stubborn','고집이 셈','마음먹은 일에서 관심을 돌리기 어려워요.'],
+        ['forgetful','나쁜 기억력','익숙한 사람도 가끔 못 알아봐요.'],
+        ['wild','난폭함','흥분하면 달래기가 쉽지 않아요.'],
+        ['slow','느림','일행이 걸음에 맞춰 기다려 줘야 해요.'],
+        ['limp','다리를 절음','울퉁불퉁한 길에서는 특히 보살핌이 필요해요.'],
+        ['scary','무서운 외모','반갑게 다가가도 사람들이 겁을 먹어요.'],
+        ['worn','피폐함','지쳐 보이는 이 친구에게 무슨 일이 있었나요?']
+      ],{max:2,countBy:dwCompanionCount(4),hint:'본능 수치만큼 골라요.'})
+    ]
+  },
+  사제:{
+    guide:'내가 믿는 신의 뜻을 동료에게 어떻게 보여 줄지 상상해 보세요. 도움을 청하고 싶은 일을 떠올려 관장 영역을 정한 뒤, 어떤 행동으로 믿음을 보일지 교리를 골라요.',
+    races:{
+      드워프:'돌과 대화하는 데 한해 목석의 말을 암송주문으로 얻어요.',
+      인간:'마법사 주문 하나를 골라 사제 주문으로 쓸 수 있어요.'
+    },
+    moves:[
+      dwMove('신','섬기는 존재의 이름과 그 신이 맡은 영역, 신앙의 핵심 교리를 정해요.'),
+      dwMove('탄원','교리에 맞춰 신에게 청하면 GM이 신의 영역에 관련된 정보나 도움을 정해 줘요.'),
+      dwMove('언데드 퇴치','성표를 들고 보호를 청할 때 +혜. 7+면 기도 중 접근을 막고 10+면 언데드가 지성에 따라 멍해지거나 달아나요. 공격받으면 풀려요.'),
+      dwMove('예배','한 시간 예배로 주문을 새로 받아요. 내 레벨 이하 주문을 하나 이상, 레벨 합계는 내 레벨+1까지예요. 암송주문은 전부 따로 받아요.'),
+      dwMove('주문 시전','신이 내린 주문을 쓸 때 +혜. 10+면 그대로 성공하고 7~9면 성공과 함께 곤경, 시전 -1, 해당 주문 박탈 중 하나를 골라요.')
+    ],
+    alignments:{
+      선:'남을 치유하려고 위험을 감수해요.',
+      질서:'신의 뜻이나 교리를 지키려다 위험에 처해요.',
+      악:'남을 해쳐 내 신이나 교회가 더 뛰어남을 보여 줘요.'
+    },
+    groups:[
+      dwMoveText('deity','섬기는 신의 이름','신이나 그에 버금가는 존재를 부를 이름을 지어요. 다른 인물이 섬기는 신과 같아도 좋아요.'),
+      dwMoveGroup('domain','신의 관장 영역',[
+        ['healing','치유와 복구','상처 입은 사람이나 무너진 마을을 떠올려 보세요.'],
+        ['conquest','무력에 의한 정복','누가 땅을 차지하고 다스릴지에 관심을 가져요.'],
+        ['civilization','문명','도시와 법, 사람들이 함께 살아가는 질서를 다뤄요.'],
+        ['knowledge','지식과 숨겨진 것들','오래된 비밀과 잊힌 기록을 좇는 이들이 찾는 신이에요.'],
+        ['outcasts','무시되고 핍박 받는 자들','세상에서 밀려난 이들의 호소에 귀를 기울여요.'],
+        ['underworld','땅 밑의 세계','지하에 사는 이들과 깊은 곳의 사연을 관장해요.']
+      ]),
+      dwMoveGroup('doctrine','핵심 교리',[
+        ['suffering','신성한 고난','몸소 고난을 견뎌 신에게 탄원해요.'],
+        ['secrets','비밀을 지키는 교단','새로운 비밀을 얻어 탄원해요.'],
+        ['offerings','제물 의식','신이 기뻐할 제물을 바쳐 탄원해요.'],
+        ['judgment','전투를 통한 심판','내가 직접 거둔 승리를 바탕으로 탄원해요.']
+      ],{hint:'신에게 탄원할 때 무엇을 바치거나 이루어야 할지 결정해요.'})
+    ]
+  },
+  성기사:{
+    guide:'어떤 약속이라면 힘을 잃을 위험을 무릅쓰고도 지킬지 생각해 보세요. 모험을 시작하며 맹세할 일이 이미 있다면 신성한 임무를 고르고, 아직 없다면 나중에 정해도 돼요.',
+    races:{
+      인간:'잠깐이라도 신에게 길을 물으면 주변의 악이 있는지, 무엇인지 GM이 사실대로 알려 줘요.'
+    },
+    moves:[
+      dwMove('안수치료','환자에게 손을 얹고 기도할 때 +매. 7+면 HP 1d8을 회복시키거나 질병 하나를 고쳐요. 7~9면 그 피해나 병을 내가 떠안아요.'),
+      dwMove('갑옷을 옷처럼','갑옷을 입어도 불편 태그는 무시해요.'),
+      dwMove('내가 법이다','신의 권위로 NPC에게 명령할 때 +매. 7+면 NPC가 복종·도주·공격 중 골라요. 그 상대에 대한 다음 판정은 10+면 +1, 6-면 -1이에요.'),
+      dwMove('신성한 임무','몸을 정갈히 하고 기도한 뒤 임무를 맹세하면 축복을 두 가지까지 골라요. GM이 정한 맹세를 지켜야 축복이 이어져요.')
+    ],
+    alignments:{
+      질서:'불신자나 죄인에게 자비를 베풀지 않아요.',
+      선:'나보다 약한 이를 지키기 위해 위험을 감수해요.'
+    },
+    groups:[
+      dwMoveGroup('quest','신성한 임무',[
+        ['active','임무를 맡고 시작','목적과 축복을 정한 뒤 GM에게 지켜야 할 맹세를 물어보세요.']
+      ],{min:0,hint:'모험 도중 임무를 맡을 생각이라면 비워 두세요.'}),
+      dwMoveGroup('questPurpose','임무의 목적',[
+        ['slay','공동의 적 처단','모두를 위협하는 적을 없애겠다고 약속해요.'],
+        ['defend','수호','부당한 공격을 받는 대상을 지켜요.'],
+        ['truth','진실 규명','사건이나 존재에 얽힌 진실을 밝혀요.']
+      ],{when:{key:'quest',id:'active'}}),
+      dwMoveText('questTarget','임무의 대상','누구를 지키거나 물리칠지, 무엇의 진실을 밝힐지 구체적으로 적어요.',{key:'quest',id:'active'}),
+      dwMoveGroup('blessings','임무의 축복',[
+        ['direction','방향 감지','정한 대상이 어디에 있는지 언제든 방향을 알아요.'],
+        ['immunity','피해 면역','정한 한 가지 원인으로 다치지 않아요.'],
+        ['authority','신의 증표','신의 권위를 보여 주는 표식이 생겨요.'],
+        ['lies','거짓 간파','남이 거짓말하면 바로 알아차려요.'],
+        ['voice','언어를 넘는 목소리','서로 말이 달라도 내 말을 전할 수 있어요.'],
+        ['sustenance','허기와 피로 극복','배고픔과 갈증, 졸음을 느끼지 않아요.']
+      ],{min:0,max:2,when:{key:'quest',id:'active'}}),
+      dwMoveText('directionTarget','방향을 감지할 대상','방향을 항상 알고 싶은 대상 하나를 정해요.',{key:'blessings',id:'direction'}),
+      dwMoveText('immunityTarget','면역을 얻을 대상','어떤 피해를 피할지 GM과 범위를 정해요. 불이나 주술처럼요.',{key:'blessings',id:'immunity'}),
+      dwMoveGroup('vows','GM이 정한 맹세',[
+        ['honor','명예','속임수와 비겁한 수단을 쓰지 않아요.'],
+        ['temperance','절제','지나친 식탐과 육체의 쾌락을 삼가요.'],
+        ['piety','경건','날마다 종교 의식을 치러요.'],
+        ['valor','용맹','악한 존재를 살려 두지 않아요.'],
+        ['truth','진실','거짓말하지 않아요.'],
+        ['kindness','친절','누구든 곤경에 빠졌다면 보살펴요.']
+      ],{max:6,manual:true,when:{key:'quest',id:'active'},hint:'GM이 하나 이상 정해요. 준비 대화에서 확인한 맹세만 기록하세요.'})
+    ]
+  },
+  음유시인:{
+    guide:'낯선 유적에서 오래된 노래 한 구절을 떠올리며 GM과 과거 이야기를 만들 수 있어요. 어떤 수수께끼를 남보다 먼저 알아보고 싶은지 생각해 학식 분야를 고르세요.',
+    races:{
+      엘프:'중요하다고 여긴 장소에서 GM에게 그곳의 역사적 사실 하나를 물어볼 수 있어요.',
+      인간:'처음 간 마을에서는 악사를 환대하는 주민이 나를 손님으로 초대해요.'
+    },
+    moves:[
+      dwMove('마법의 곡조','음악으로 아군 한 명에게 치유·피해 보너스·정신 마법 해제·협조 강화 중 하나를 줄 때 +매. 7~9면 주의를 끌거나 다른 이도 영향을 받아요.'),
+      dwMove('시인의 학식','내 전문 분야에서 중요하다고 여긴 대상을 처음 보면 GM에게 한 가지를 물어요. 어디서 들은 이야기인지 되물을 수도 있어요.'),
+      dwMove('진솔한 대화','마음을 터놓을 때 서로의 목적이나 감정 등에 관한 질문을 목록에서 하나씩 고르고 솔직하게 답해요.'),
+      dwMove('추억의 거리','전에 들른 마을에 돌아오면 마지막 방문 시기를 말해요. GM이 그사이 달라진 점을 알려 줘요.')
+    ],
+    alignments:{
+      선:'음유시인의 솜씨로 누군가를 도와요.',
+      중립:'다툼을 피하거나 팽팽한 분위기를 풀어요.',
+      혼돈:'남이 계획에 없던 큰 결정을 그 자리에서 내리도록 부추겨요.'
+    },
+    groups:[
+      dwMoveGroup('lore','시인의 학식',[
+        ['magic','마법과 주문','마법이 깃든 물건이나 주문의 내력을 물어보세요.'],
+        ['undead','망자와 언데드','떠도는 혼령에게 어떤 사연이 있을까요?'],
+        ['history','세계의 역사','폐허가 된 도시의 옛 이름을 아는 건 어떨까요?'],
+        ['beasts','특이한 생물들','낯선 생물을 다룬 노래에서 단서를 끌어내요.'],
+        ['planes','여러 이계들','다른 세계로 통하는 문 너머가 궁금하다면 좋아요.'],
+        ['heroes','옛 영웅들의 전설','동상 속 주인공의 모험을 노래한 적이 있을지도 몰라요.'],
+        ['gods','신들과 그 부하들','어느 신을 섬기던 사원인지 물어보세요.']
+      ])
+    ]
+  },
+  전사:{
+    guide:'고유병기를 누가 물려주었고 왜 소중한지 동료에게 들려주세요. 원하는 장면에 맞는 특징 두 개를 고른 뒤 장비 무게도 함께 확인하세요.',
+    races:{
+      드워프:'함께 술을 마시는 사람과 협상할 때 매력 대신 체력으로 판정해도 돼요.',
+      엘프:'고른 한 종류에 정밀 태그가 있는 것으로 취급해요.',
+      하플링:'작은 몸집을 이점으로 살리면 위험 돌파 판정에 +1을 받아요.',
+      인간:'전투마다 한 번, 누구의 피해 주사위든 결과를 버리고 다시 굴릴 수 있어요.'
+    },
+    moves:[
+      dwMove('창살을 굽히고 문을 들어올린다','괴력으로 물건을 부술 때 +근. 속도·주변 보호·정숙함·복구 용이성 중 10+면 셋, 7~9면 둘을 골라요.'),
+      dwMove('갑옷을 옷처럼','갑옷을 입어도 불편 태그는 무시해요.'),
+      dwMove('고유병기','전사를 상징하는 장비 한 점의 형태와 거리, 특징 두 개와 외관을 정해요. 기본 무게는 2예요.')
+    ],
+    alignments:{
+      선:'나보다 약한 이를 지켜요.',
+      중립:'강한 상대를 쓰러뜨려요.',
+      악:'항복했거나 저항할 수 없는 적의 목숨을 빼앗아요.'
+    },
+    groups:[
+      dwMoveText('elfPrecision','엘프 특전 · 정밀','정밀 태그를 받을 장비 종류 하나를 적어요.',{race:'엘프'}),
+      dwMoveGroup('signatureForm','고유병기의 형태',[
+        ['sword','도검','가문의 문장이 새겨진 유산은 어때요?'],
+        ['axe','도끼','고향 숲의 전설을 품고 있어요.'],
+        ['hammer','망치','옛 장인의 표식이 남아 있어요.'],
+        ['spear','창','잊힌 왕국의 깃발 색이 남아 있어요.'],
+        ['flail','도리깨','누구도 흉내 낼 수 없는 소리로 기억돼요.'],
+        ['fist','주먹','전사 본인이 곧 전설인 셈이에요.']
+      ],{hint:'형태는 인물을 그려 보는 출발점이에요. 거리와 특징은 아래에서 따로 정해요.'}),
+      dwMoveGroup('signatureReach','고유병기의 거리',dwReachOptions),
+      dwMoveGroup('signatureTraits','고유병기의 특징',[
+        ['heavy','갈퀴와 못','피해 +1, 무게 +1.'],
+        ['sharp','예리','관통 +2.'],
+        ['balanced','균형 발군','정밀 태그를 얻어요.'],
+        ['serrated','톱날','피해 +1.'],
+        ['glow','빛남','정한 종류의 생물이나 괴물이 다가오면 빛나요.'],
+        ['giant','거대','파괴적·괴력 태그를 얻어요.'],
+        ['versatile','다목적','기본 거리 외에 거리 태그를 하나 더 골라요.'],
+        ['masterwork','명장의 작품','무게 -1.']
+      ],{min:2,max:2}),
+      dwMoveText('glowTarget','빛을 내게 하는 존재','어떤 종류의 생물이나 괴물이 가까이 오면 빛나는지 적어요.',{key:'signatureTraits',id:'glow'}),
+      dwMoveGroup('extraReach','다목적 · 추가 거리',dwReachOptions,{
+        when:{key:'signatureTraits',id:'versatile'},excludeKey:'signatureReach'
+      }),
+      dwMoveGroup('signatureLook','고유병기의 생김새',[
+        ['antique','고풍스러움','어느 시대부터 전해 내려왔을까요?'],
+        ['flawless','흠 없음','오래 지나도 처음 모습 그대로예요.'],
+        ['ornate','화려함','장식만으로도 사람들이 주인을 알아봐요.'],
+        ['bloody','피에 물듦','과거의 사건을 떠올리게 하는 자국이 있어요.'],
+        ['sinister','음험함','보는 이가 알 수 없는 불안을 느껴요.']
+      ])
+    ]
+  }
+}
+
+// dw-gear.js
+// Dungeon World, Sage LaTorra & Adam Koebel. 한국어 공개판 김성일 옮김
+// (도서출판 초여명), CC BY 3.0. 직업별 1레벨 시작품과 선택 묶음을 재구성했다.
+// https://sites.google.com/view/dwtemporary/직업
+// https://sites.google.com/view/dwtemporary/장비
+// weight는 한 행 전체의 게임 무게다. quantity와 uses를 다시 곱하지 않는다.
+// 발수는 개수나 회분이 아닌 별개의 게임 태그다. 기본 장갑과 추가 장갑도 구분한다.
+function makeDwGear(){
+  const item=(name,weight,extra={})=>({name,weight,...extra})
+  const option=(id,label,...items)=>({id,label,items})
+  const group=(key,label,hint,options,count=1)=>({key,label,hint,min:count,max:count,options})
+  const ration=()=>item('던전용 식량',1,{uses:5})
+  const supplies=()=>item('모험 장비',1,{uses:5})
+  const herbs=()=>item('약초와 연고',1,{uses:2})
+  const bandage=()=>item('붕대',0,{uses:3})
+  const leaf=()=>item('하플링 담뱃잎',0,{uses:6})
+  const potion=(quantity=1)=>item('치료약',0,{quantity})
+  const antidote=(quantity=1)=>item('해독제',0,{quantity})
+  // 시작금은 모두 100닢 미만이다. 추후 돈을 합산할 때 100닢마다 무게 1을 센다.
+  const money=coins=>item('소지금',0,{coins})
+  const leather=()=>item('가죽 갑옷',1,{armor:1})
+  const mail=()=>item('사슬 갑옷',1,{armor:1})
+  const scale=()=>item('미늘 갑옷',3,{armor:2})
+  const shield=()=>item('방패',2,{bonusArmor:1})
+  const symbol=()=>item('성표',0,{detail:'어떤 모습인지 GM과 정해요.'})
+  const describeSymbol=()=>({
+    key:'gearSymbol',label:'성표의 모습',min:0,max:1,text:true,options:[],
+    hint:'섬기는 신을 떠올리게 하는 모양이나 색을 적어 보세요.'
+  })
+  const arrows=()=>item('화살 다발',1,{detail:'발수 3'})
+  const oldBow=()=>item('낡은 활',2)
+  const huntingBow=()=>item('사냥용 활',1)
+  const shortSword=()=>item('소검',1)
+  const staff=()=>item('지팡이',1)
+  const spear=()=>item('창',1)
+  const instrument=(id,name,detail)=>({...option(id,name,item(name,0)),detail})
+
+  return {
+    도적:{
+      items:[ration(),leather(),item('선택한 독',0,{uses:3,choiceKey:'poison',detail:'시작 액션에서 정한 종류'}),money(10)],
+      groups:[
+        group('gearClose','근거리 장비','두 물품이 든 세트와 가벼운 단품 중에서 골라요.',[
+          option('pair','단도와 소검',item('단도',1),shortSword()),
+          option('rapier','레이피어',item('레이피어',1))
+        ]),
+        group('gearRange','원거리 장비','한 묶음의 무게를 보고 하중을 확인해요.',[
+          option('knives','투척용 단검 세 자루',item('투척용 단검',0,{quantity:3})),
+          option('bow','낡은 활과 화살',oldBow(),arrows())
+        ]),
+        group('gearExtra','추가 물품','모험에 필요한 소품과 회복 물품 중에서 골라요.',[
+          option('supplies','모험 장비',supplies()),option('potion','치료약',potion())
+        ])
+      ]
+    },
+    드루이드:{
+      items:[],
+      groups:[
+        group('gearProtection','보호구','하나는 기본 장갑이고 다른 하나는 추가 장갑이에요.',[
+          option('hide','생가죽 갑옷',item('생가죽 갑옷',1,{armor:1})),
+          option('wood','나무 방패',item('나무 방패',1,{bonusArmor:1}))
+        ]),
+        group('gearMain','주 장비','결연한 땅과 어울리는 물건을 떠올려 보세요.',[
+          option('club','혹몽둥이',item('혹몽둥이',2)),
+          option('staff','지팡이',staff()),option('spear','창',spear())
+        ]),
+        group('gearExtra','추가 물품','일행과 나눌 물건이나 여행에 필요한 소품을 골라요.',[
+          option('supplies','모험 장비',supplies()),option('herbs','약초와 연고',herbs()),
+          option('leaf','하플링 담뱃잎',leaf()),option('antidote','해독제 세 병',antidote(3))
+        ])
+      ]
+    },
+    마법사:{
+      items:[item('주문서',1),ration()],
+      groups:[
+        group('gearStudy','방어와 연구','책 자루를 고르면 치료약 세 병도 함께 받아요.',[
+          option('leather','가죽 갑옷',leather()),
+          option('books','책 자루와 치료약 세 병',item('책 자루',2,{uses:5}),potion(3))
+        ]),
+        group('gearMain','주 장비','두 선택의 무게가 같아요. 인물의 외모와 어울리는 쪽을 골라요.',[
+          option('dagger','단검',item('단검',1)),option('staff','지팡이',staff())
+        ]),
+        group('gearExtra','추가 물품','앞에서 고른 물품과 합쳐서 수량을 확인해요.',[
+          option('potion','치료약',potion()),option('antidote','해독제 세 병',antidote(3))
+        ])
+      ]
+    },
+    사냥꾼:{
+      items:[supplies(),ration(),leather(),arrows()],
+      groups:[
+        group('gearMain','주 장비 세트','두 세트에 사냥용 활이 공통으로 들어 있어요.',[
+          option('sword','사냥용 활과 소검',huntingBow(),shortSword()),
+          option('spear','사냥용 활과 창',huntingBow(),spear())
+        ]),
+        group('gearExtra','추가 물품','기본으로 받은 물건 중 하나를 더 챙겨요.',[
+          option('ration','던전용 식량',ration()),option('arrows','화살 다발',arrows())
+        ])
+      ]
+    },
+    사제:{
+      items:[ration(),symbol()],
+      groups:[
+        describeSymbol(),
+        group('gearProtection','보호구','장갑의 종류와 물품 무게를 비교해 보세요.',[
+          option('mail','사슬 갑옷',mail()),option('shield','방패',shield())
+        ]),
+        group('gearMain','주 장비','지팡이 묶음에는 붕대도 들어 있어요.',[
+          option('hammer','전투망치',item('전투망치',1)),option('mace','철퇴',item('철퇴',1)),
+          option('staff','지팡이와 붕대',staff(),bandage())
+        ]),
+        group('gearExtra','추가 물품','여행 준비물과 회복 물품 중에서 골라요.',[
+          option('supplies','모험 장비와 식량',supplies(),ration()),option('potion','치료약',potion())
+        ])
+      ]
+    },
+    성기사:{
+      items:[ration(),scale(),symbol()],
+      groups:[
+        describeSymbol(),
+        group('gearMain','주 장비','방패가 든 세트는 장갑과 무게가 각각 1만큼 더 커요.',[
+          option('halberd','할버드',item('할버드',2)),
+          option('sword','장검과 방패',item('장검',1,{detail:'시작 무게는 성기사 직업표 기준. 일반 장비표에는 2로 표기돼요.'}),shield())
+        ]),
+        group('gearExtra','추가 물품','필요한 모험 소품과 소모품 세트 중에서 골라요.',[
+          option('supplies','모험 장비',supplies()),option('travel','식량과 치료약',ration(),potion())
+        ])
+      ]
+    },
+    음유시인:{
+      items:[ration()],
+      groups:[
+        group('gearInstrument','악기와 사연','음유시인이 고른 악기는 무게가 0이에요. 첫 장면에서 들려줄 사연을 골라 보세요.',[
+          instrument('mandolin','만돌린','아버지가 쓰던 것을 다시 손봤어요.'),
+          instrument('lute','류트','귀족에게 선물받은 값비싼 악기예요.'),
+          instrument('pipes','팬파이프','첫사랑에게 들려준 곡이 있어요.'),
+          instrument('horn','나팔','주인 몰래 가져온 물건이에요.'),
+          instrument('violin','바이올린','아직 첫 연주를 기다리고 있어요.'),
+          instrument('book','노래 책','이제는 잊힌 말로 쓴 노래들이 담겼어요.')
+        ]),
+        group('gearCostume','복장','관객이 무대에서 볼 첫인상을 떠올려 보세요.',[
+          option('leather','가죽 갑옷',leather()),option('outfit','눈에 띄는 옷',item('눈에 띄는 옷',0))
+        ]),
+        group('gearMain','주 장비','단품과 세 물품이 든 세트의 무게 차이를 확인해요.',[
+          option('rapier','결투용 레이피어',item('결투용 레이피어',2)),
+          option('bow','낡은 활, 화살과 소검',oldBow(),arrows(),shortSword())
+        ]),
+        group('gearExtra','추가 물품','여행에 쓸 소지품이나 여윳돈을 고르세요.',[
+          option('supplies','모험 장비',supplies()),option('bandage','붕대',bandage()),
+          option('leaf','하플링 담뱃잎',leaf()),option('money','돈 세 닢',money(3))
+        ])
+      ]
+    },
+    전사:{
+      items:[item('고유병기',2,{signature:true,detail:'시작 액션에서 고른 특징에 따라 무게가 바뀌어요.'}),ration()],
+      groups:[
+        group('gearProtection','보호구','모험 준비물이 함께 든 묶음과 장갑이 더 높은 복장 중에서 골라요.',[
+          option('mail','사슬 갑옷과 모험 도구',mail(),item('모험 도구',1)),
+          option('scale','미늘 갑옷',scale())
+        ]),
+        group('gearExtra','추가 물품','서로 다른 두 묶음을 고르세요. 한 묶음의 물품은 모두 받아요.',[
+          option('potions','치료약 두 병',potion(2)),option('shield','방패',shield()),
+          option('travel','해독제, 식량, 약초와 연고',antidote(),ration(),herbs()),option('money','돈 22닢',money(22))
+        ],2)
+      ]
+    }
+  }
+}
+
+export const dwGear=makeDwGear()
+
+// dw-spells.js
+// Dungeon World by Sage LaTorra and Adam Koebel. 한국어 공개판 김성일 번역,
+// 도서출판 초여명, CC BY 3.0. 직업 및 주문 표의 1레벨 제작 정보를 요약했다.
+// https://sites.google.com/view/dwtemporary/직업/마법사/마법사-주문
+// https://sites.google.com/view/dwtemporary/직업/사제/사제-주문
+const dwSpell=(id,label,detail,level=1)=>({id,label,detail,level})
+const dwLight=dwSpell('light','빛','곁에 둔 물체를 원하는 색으로 밝힌다.',0)
+const dwCantrips=[
+  dwLight,
+  dwSpell('servant','보이지 않는 하인','하중 3까지 짐을 맡긴다. 피해를 입거나 멀어지면 짐을 떨어뜨린다.',0),
+  dwSpell('trick','소마법','작은 물리적 변화를 주거나 눈속임용 환상을 보여 준다.',0)
+]
+const dwRotes=[
+  dwLight,
+  dwSpell('sanctify','축성','손에 든 물이나 음식의 부패를 씻어 내고 성스럽게 만든다.',0),
+  dwSpell('guide','인도','신의 짧은 몸짓이나 표지로 다음 행동의 힌트를 받는다.',0)
+]
+const dwDetect=dwSpell('detect','마법 탐지','한 가지 감각으로 주변 마법의 존재를 알아챈다.')
+const dwArcane=[
+  dwSpell('spirit','혼령 소환','이름을 부른 혼령에게 질문 하나의 답을 받는다.'),
+  dwDetect,
+  dwSpell('mind','마음의 대화','접촉한 한 명과 생각을 주고받는다. 연결은 하나만 유지한다.'),
+  dwSpell('charm','매혹','접촉한 사람이 나를 친구로 여긴다. 배신하거나 그 사람이 다치면 풀린다.'),
+  dwSpell('invisible','투명화','대상이 공격하기 전까지 모습을 감춘다. 유지 중에는 다른 주문을 쓸 수 없다.'),
+  dwSpell('missile','마탄','한 대상에게 마법으로 2d4 피해를 준다.'),
+  dwSpell('alarm','경보','다음 주문 준비 전까지 정한 경계를 누가 넘으면 자다가도 알아챈다.')
+]
+const dwDivine=[
+  dwSpell('bless','축복','전투에 임하는 한 명의 판정에 +1. 유지 중 시전 판정에 -1.'),
+  dwSpell('heal','소치유','손이 닿은 한 명의 HP를 1d8 회복시킨다.'),
+  dwSpell('alignment','가치관 탐지','선·악·질서·혼돈 중 하나를 정해 그 가치관을 지닌 존재를 감지한다.'),
+  dwSpell('fear','공포 유발','상대가 근처 사물을 무서워하게 한다. 유지 중 시전 판정에 -1.'),
+  dwSpell('magic','무기 축성','신성한 힘으로 피해에 1d4를 더한다. 유지 중 시전 판정에 -1.'),
+  dwSpell('haven','안식처','경계 안의 악의를 감지하고 그 안에서 치유할 때 1d4 HP를 더한다.'),
+  dwSpell('dead','망자와의 대화','죽은 이에게 아는 내용을 세 가지까지 묻는다.')
+]
+
+// 인간의 특전은 주문 선택지를 넓힌다. 1레벨 주문의 준비 한도와 주문서 칸 수는 그대로다.
+// 같은 이름의 빛은 두 직업 모두 자동으로 얻으므로 차용 후보에서 생략한다.
+function dwBorrowed(job,automatic,levelOne,hint){
+  return {key:'spellBorrowed',label:'인간 특전 · '+job+' 주문',min:1,max:1,when:{race:'인간'},
+    options:[...automatic.filter(s=>s.id!==dwLight.id),...levelOne],
+    hint:'0레벨은 자동으로 준비해요. '+hint}
+}
+function dwPrepared(options,hint){
+  return {key:'spellPrepared',label:'준비한 주문',min:1,max:2,options,hint}
+}
+
+// 원본 목록에는 모든 잠재 후보를 보존한다. 저장된 모임의 선택과 표시는 그 모임의 사본에서 계산한다.
+export const dwSpells={
+  마법사:{
+    automatic:dwCantrips,
+    racial:{엘프:{...dwDetect,level:0}},
+    groups:[
+      dwBorrowed('사제',dwRotes,dwDivine,'1레벨은 주문서 세 칸 중 하나에 적어야 준비할 수 있어요.'),
+      {key:'spellBook',label:'주문서 · 1레벨',min:3,max:3,options:[...dwArcane,...dwDivine],
+        hint:'간편주문을 빼고 세 가지를 적어요. 이 중에서 사용할 주문을 준비하세요.'},
+      dwPrepared([...dwArcane,...dwDivine],'주문서에서 한 가지 이상 고르세요. 준비 레벨 합계는 2까지예요.')
+    ]
+  },
+  사제:{
+    automatic:dwRotes,
+    racial:{드워프:dwSpell('stone','목석의 말','돌에만 쓸 수 있다. 돌에 깃든 영에게 세 가지까지 묻는다.',0)},
+    groups:[
+      dwBorrowed('마법사',dwCantrips,dwArcane,'1레벨은 예배로 받을 수 있는 주문에 추가돼요.'),
+      dwPrepared([...dwDivine,...dwArcane],'예배로 받을 주문을 한 가지 이상 고르세요. 준비 레벨 합계는 2까지예요.')
+    ]
+  }
+}
+
+export function spellState(data,s){
+  if(!data)return {automatic:[],groups:[],summary:'',issue:''}
+  const picks=key=>Array.isArray(s.picks?.[key])?s.picks[key]:[]
+  const borrowed=data.groups.find(g=>g.key==='spellBorrowed')
+  const bonus=Object.hasOwn(data.racial,s.race)?data.racial[s.race]:null
+  const chosen=bonus?null:borrowed.options.find(o=>s.race===borrowed.when.race&&o.id===picks(borrowed.key)[0])
+  const automatic=[...data.automatic]
+  if(bonus)automatic.push(bonus)
+  if(chosen?.level===0)automatic.push(chosen)
+  const borrowedIds=new Set(borrowed.options.map(o=>o.id))
+  const available=o=>o.id!==bonus?.id&&(!borrowedIds.has(o.id)||o.id===chosen?.id)
+  const book=data.groups.find(g=>g.key==='spellBook')
+  const learned=book?.options.filter(o=>available(o)&&picks(book.key).includes(o.id))
+  const groups=data.groups.filter(g=>!g.when||s.race===g.when.race).map(g=>{
+    if(g===borrowed)return g
+    const options=g.options.filter(o=>available(o)&&
+      (g.key!=='spellPrepared'||!learned||learned.some(x=>x.id===o.id)))
+    return {...g,options}
+  })
+  const prepared=groups.find(g=>g.key==='spellPrepared')
+  const selected=picks(prepared.key)
+  const total=prepared.options.reduce((sum,o)=>sum+(selected.includes(o.id)?o.level:0),0)
+  const summary=(book?'주문서 '+learned.length+'/'+book.max+'개 · ':'')+
+    '준비 레벨 합계 '+total+'/2 · 자동 준비 '+automatic.length+'개'
+  const issue=total>2?'준비한 주문의 레벨 합계가 2를 넘어요.':
+    selected.some(id=>!prepared.options.some(o=>o.id===id))?
+      (book?'준비할 주문이 현재 주문서에 있는지 확인해 주세요.':'현재 종족과 특전으로 준비할 수 있는 주문을 골라 주세요.'):''
+  return {automatic,groups,summary,issue}
+}
+
+// choices.js
+// A pack supplies groups in dependency order. Only the editor may prune
+// invalidated selections or suggest examples. Submitted picks are never fixed up.
+export const pickCount=g=>g.min===g.max?g.max+'개':g.min+'~'+g.max+'개'
+export const own=(obj,key)=>Object.hasOwn(obj,key)?obj[key]:undefined
+export function activeGroup(g,s,section){
+  const p=s.picks||{},when=g.when
+  if(when&&(when.race?when.race!==s.race:!p[when.key]?.includes(when.id)))return []
+  const dep=g.countBy,count=dep&&own(dep.counts,p[dep.key]?.[0])
+  if(dep&&count==null)return []
+  const options=g.excludeKey?g.options.filter(o=>!p[g.excludeKey]?.includes(o.id)):g.options||[]
+  const values=p[g.key]||[]
+  const labels=g.text?values:options.filter(o=>values.includes(o.id)).map(o=>o.label)
+  const min=count??g.min,max=count??g.max
+  const invalid=values.length>max||new Set(values).size!==values.length||values.length!==labels.length
+  const issue=values.length<min||invalid
+    ?g.label+' · '+(g.text?'직접 적어 주세요.':pickCount({min,max})+'를 골라 주세요.'):''
+  return [{...g,options,min,max,section,values,labels,issue,invalid}]
+}
+
+export function readPicks(raw){
+  if(raw===undefined)return {}
+  const invalid=()=>{throw Error('직업 선택값의 형식과 길이를 확인해 주세요.')}
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length>40)invalid()
+  const result={}
+  for(const [key,values] of Object.entries(raw)){
+    if(!/^[a-z][a-zA-Z0-9]{0,48}$/.test(key)||!Array.isArray(values)||values.length>16||
+      values.some(v=>typeof v!=='string'||!v.trim()||v.length>600))invalid()
+    if(values.length)result[key]=values.map(v=>v.trim())
+  }
+  return result
+}
+
+
+export function resolvePicks(s,order,groupsFor,fill=false){
+  const picks={}
+  for(const {key} of order){
+    const g=groupsFor({...s,picks}).find(x=>x.key===key)
+    if(!g)continue
+    const values=[...new Set(s.picks?.[key]||[])].filter(v=>g.text||g.options.some(o=>o.id===v)).slice(0,g.max)
+    if(fill&&!g.text&&!g.manual)for(const o of g.options){
+      if(values.length>=g.min)break
+      if(!values.includes(o.id))values.push(o.id)
+    }
+    if(values.length)picks[key]=values
+  }
+  return picks
+}
+
+export function checkDraftPicks(groups,picks){
+  for(const key of Object.keys(picks)){
+    const g=groups.find(g=>g.key===key)
+    if(!g||g.invalid)throw Error(g?.issue||'현재 시트와 맞지 않는 선택이 있어요. 직업과 선택지를 확인해 주세요.')
+  }
+}
+
+// starting.js
+// Persist one catalogue per table. A sheet only owns its selections. Recompute
+// every grant, dependency and total from that table's edition on both sides.
+export const startingPacks={
+  'dw.start@1':{data:{moves:dwMoves,gear:dwGear,spells:dwSpells},create:startingKit}
+}
+
+export function itemLine(item){
+  const {name,weight,quantity,uses,coins,armor,bonusArmor,detail}=item
+  return [name,quantity&&quantity+'개',uses&&uses+'회',coins&&coins+'닢',armor&&'장갑 '+armor,
+    bonusArmor&&'장갑 +'+bonusArmor,detail,'무게 '+weight].filter(Boolean).join(' · ')
+}
+export function startingKit(data){
+  const {moves,gear,spells}=data
+  function groupsFor(s,spell=spellState(own(spells,s.job),s)){
+    const job=own(moves,s.job),itemsForJob=own(gear,s.job)
+    return [
+      ...(job?.groups||[]).flatMap(g=>activeGroup(g,s,'직업')),
+      ...spell.groups.flatMap(g=>activeGroup(g,s,'주문')),
+      ...(itemsForJob?.groups||[]).flatMap(g=>activeGroup(g,s,'장비'))
+    ]
+  }
+  function view(s){
+    const job=own(moves,s.job),itemsForJob=own(gear,s.job)
+    const spell=spellState(own(spells,s.job),s),groups=groupsFor(s,spell)
+    const selected=groups.flatMap(g=>g.options.filter(o=>g.values.includes(o.id)))
+    const traits=s.picks?.signatureTraits||[]
+    const items=[...(itemsForJob?.items||[]),...selected.flatMap(o=>o.items||[])].map(i=>{
+      if(i.signature)return {...i,weight:i.weight+Number(traits.includes('heavy'))-Number(traits.includes('masterwork'))}
+      if(i.choiceKey)return {...i,name:groups.find(g=>g.key===i.choiceKey)?.labels[0]||i.name}
+      return i
+    })
+    const sum=key=>items.reduce((n,i)=>n+(i[key]||0),0)
+    const coins=sum('coins'),weight=sum('weight')+Math.floor(coins/100)
+    const armor=Math.max(0,...items.map(i=>i.armor||0))+sum('bonusArmor')
+    const stale=Object.keys(s.picks||{}).some(key=>!groups.some(g=>key===g.key))
+    const issue=stale?'지금 직업과 종족에 맞지 않는 선택이 남아 있어요.':spell.issue||groups.find(g=>g.issue)?.issue||''
+    return {guide:job?.guide,moves:job?.moves||[],race:job&&own(job.races,s.race),alignment:job&&own(job.alignments,s.alignment),
+      groups,automatic:spell.automatic,spellSummary:spell.summary,items,weight,armor,coins,issue}
+  }
+
+  // Dependencies only point backwards. Re-resolve after each change, so e.g.
+  // switching a borrowed spell cannot leave it in the book or prepared list.
+  function reconcile(s,fill=false){
+    const job=own(moves,s.job)
+    if(!job)return {}
+    const order=[...job.groups,...(own(spells,s.job)?.groups||[]),...gear[s.job].groups]
+    return resolvePicks(s,order,groupsFor,fill)
+  }
+  function readSelection(sheet,raw){
+    const picks=readPicks(raw)
+    if(Object.keys(picks).length)checkDraftPicks(groupsFor({...sheet,picks}),picks)
+    return picks
+  }
+  function lines(s,detail=false){
+    const v=view(s)
+    const describe=o=>o.name||o.label
+    const list=options=>options.map(o=>describe(o)+(detail&&o.detail?' · '+o.detail:'')).join(detail?'\n':', ')
+    return [
+      ['시작 액션',list(v.moves)],['종족 특전',v.race],['가치관 행동',v.alignment],
+      ...v.groups.map(g=>[g.label,g.text?g.values.join(', '):list(g.options.filter(o=>g.values.includes(o.id)))]),
+      ['자동 준비',list(v.automatic)],['주문 현황',v.spellSummary],
+      ['시작 소지품',v.items.map(i=>detail?itemLine(i):i.name).join(detail?'\n':', ')]
+    ].filter(([,v])=>v)
+  }
+  function optionsFor(job){
+    const spell=own(spells,job)
+    return [...moves[job].groups,...(spell?.groups||[]),...gear[job].groups].map(g=>{
+      const {key,label,min,max,when,countBy,excludeKey}=g
+      const options=g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label+(o.level==null?'':' Lv'+o.level)]))
+      return {key,label,min,max,when,countBy,excludeKey,options}
+    })
+  }
+  function guidance(job){
+    return {format:'picks는 그룹 key별로 options의 ID 배열이다. 단일 선택과 직접 입력도 배열이다. min~max개, 중복 없이 고른다. 선택하지 않은 키는 생략한다. when은 종족 또는 선행 선택 조건, excludeKey와 중복 불가. countBy는 선행 선택에 따른 정확한 개수다.',
+      quest:'성기사는 GM과 합의하지 않은 신성한 임무와 맹세를 만들지 않는다. 이 경우 quest를 생략한다.',
+      spells:'인간 사제와 인간 마법사는 spellBorrowed 하나. 0레벨은 자동, 1레벨은 후보에만 추가. 다른 직업의 나머지 주문은 제외. 엘프는 detect 자동이라 선택 불가. 마법사 spellBook은 1레벨 3개, spellPrepared는 그중 1~2개. 사제는 예배로 1레벨 1~2개.',
+      jobs:Object.fromEntries((job&&own(moves,job)?[job]:Object.keys(moves)).map(k=>{
+        const borrowed=own(spells,k)?.groups.find(g=>g.key==='spellBorrowed')
+        return [k,{guide:moves[k].guide,automatic:moves[k].moves.map(m=>m.name),groups:optionsFor(k).map(g=>{
+          if(!borrowed||!['spellBook','spellPrepared'].includes(g.key))return g
+          return {...g,options:Object.fromEntries(Object.entries(g.options).filter(([id])=>!borrowed.options.some(o=>o.id===id)))}
+        })}]
+      }))}
+  }
+  function extraStats(s,base){
+    const {armor,weight,coins}=view(s)
+    const limit=base.load
+    return [{label:'장갑',value:armor,formula:'기본 + 추가 장갑'},
+      {label:'짐 무게',value:weight+' / '+limit,formula:weight>limit?'하중 초과 · GM과 상의':'현재 무게 / 하중'},
+      {label:'소지금',value:coins+'닢',formula:'시작 장비 기준'}]
+  }
+  const review='starting에 직업별 자동 지급과 선택 결과가 있다. 수치와 개수는 이미 확인했다. 선택 사항, 공개하지 않은 가치관, 공개 소개와 무관한 빈칸은 보완 사유가 아니다. 선언한 설정과의 모순, 합의가 필요한 임무와 맹세, 하중 초과를 함께 살핀다.'
+  return {data,view,readSelection,prune:s=>reconcile(s),recommend:s=>reconcile(s,true),lines,guidance,extraStats,review}
+}
 
 // rules.js
 const ruleAssert=(ok,message)=>{if(!ok)throw Error(message)}
@@ -161,7 +934,9 @@ export function buildSheet(ruleId='simple@1',formId,changes=[]){
     parent[key]=detached(option.value)
     patches.push(detached(option))
   }
-  return {rule,form:detached(form),patches}
+  const build={rule,form:detached(form),patches}
+  if(form.startId)build.start=detached(startingPacks[form.startId].data)
+  return build
 }
 
 // The host executes only local methods. New score systems can supply
@@ -200,6 +975,8 @@ const sheetMethods={
 
 export function sheetKit(build){
   const {rule,form,patches}=build
+  ruleAssert(!form.startId||(Object.hasOwn(startingPacks,form.startId)&&build.start),'시작 선택 자료를 찾을 수 없어요.')
+  const start=form.startId?startingPacks[form.startId].create(build.start):null
   const fields=form.fields,labels=Object.fromEntries(fields.map(f=>[f.key,f.label]))
   const shared=fields.filter(f=>!f.audience)
   const writable=Object.fromEntries(shared.filter(f=>f.assist).map(f=>[f.key,f.label]))
@@ -217,15 +994,22 @@ export function sheetKit(build){
     if(choices?.depends.includes(key))return row(s)?.[key]||[]
     return null
   }
+  function withPicks(sheet,raw){
+    if(start){
+      const picks=start.readSelection(sheet,raw?.picks)
+      if(Object.keys(picks).length)sheet.picks=picks
+    }
+    return sheet
+  }
   function read(raw){
-    return Object.fromEntries(fields.map(({key,label})=>{
+    return withPicks(Object.fromEntries(fields.map(({key,label})=>{
       const source=raw?.[key]??''
       const v=typeof source==='number'&&Number.isInteger(source)&&scores.keys.includes(key)?String(source):source
       ruleAssert(typeof v==='string'&&v.length<=600,label+' 항목은 600자 이내로 작성해 주세요.')
       return [key,v.trim()]
-    }))
+    })),raw)
   }
-  const visible=s=>s?Object.fromEntries(shared.map(({key})=>[key,s[key]??''])):null
+  const visible=s=>s?withPicks(Object.fromEntries(shared.map(({key})=>[key,s[key]??''])),s):null
   const {modifier,condition}=scores
   const requirements=required.map(k=>labels[k]).join(', ')+' 필수'
   const changes=patches.map(x=>x.label)
@@ -239,7 +1023,7 @@ export function sheetKit(build){
     }
     for(const key of unique)if(s[key]&&others.some(o=>o?.[key]===s[key]))
       return labels[key]+' 중복 · '+s[key]+'은 다른 PC가 이미 골랐어요.'
-    return scores.issue(s)
+    return scores.issue(s)||start?.view(s).issue||''
   }
   function validate(s,others){
     const problem=issue(s,others)
@@ -248,13 +1032,18 @@ export function sheetKit(build){
   // Calculations are projections, never accepted as authored values.
   function derived(s){
     const playbook=row(s)
-    return (rule.derived||[]).map(({label,base,add,bonus=0,modifier:mod})=>{
+    const stats=(rule.derived||[]).map(({label,base,add,bonus=0,modifier:mod})=>{
       const initial=playbook?.[base],delta=add?(mod?modifier(s[add]):Number(s[add])):0
       const ready=initial!=null&&(!add||(s[add]&&values(add,s).includes(s[add])&&delta!=null))
       const baseLabel=labels[choices.key]+' 기본값'
       const formula=add?[initial??baseLabel,labels[add]+(mod?' 수정치':''),...(bonus?[bonus]:[])].join(' + '):baseLabel
       return {label,formula,value:!ready?'–':add?initial+delta+bonus:initial}
     })
+    if(start?.extraStats&&playbook){
+      const base=Object.fromEntries(stats.map((stat,i)=>[rule.derived[i].base,stat.value]))
+      stats.push(...start.extraStats(s,base))
+    }
+    return stats
   }
   function guidance(task){
     const info={rule:rule.name,form:form.name,conditions:summary}
@@ -273,10 +1062,15 @@ export function sheetKit(build){
     if(task==='friend'){
       info.output={...Object.fromEntries(shared.map(f=>[f.key,''])),reason:'선택 이유'}
       info.required=required
+      if(start){
+        info.output.picks={}
+        info.start=start.guidance()
+      }
     }
+    if(start&&task==='review')info.review=start.review
     return JSON.stringify(info)
   }
-  return {rule,form,fields,labels,shared,writable,editable,read,visible,row,values,modifier,scores,issue,validate,derived,
+  return {rule,form,fields,labels,shared,writable,editable,start,read,visible,row,values,modifier,scores,issue,validate,derived,
     changes,summary,condition,requirements,guidance}
 }
 
@@ -375,6 +1169,14 @@ async function roomApply(c,p,r,tools,locks){
       candidate.changes.some(item=>item.field===k)), '제안에 있는 항목만 선택해 주세요.')
   const selected=candidate.changes.filter(item=>fields.includes(item.field))
   for(const {field,value} of selected)sheet[field]=value
+  if(tools.start&&sheet.picks){
+    if(sheet.job!==candidate.base.job)delete sheet.picks
+    else if(sheet.race!==candidate.base.race){
+      const picks=tools.start.prune(sheet)
+      if(Object.keys(picks).length)sheet.picks=picks
+      else delete sheet.picks
+    }
+  }
   if(selected.length)await tools.save(sheet)
   r.taken=selected.map(item=>item.field)
   r.deferred=candidate.changes.filter(item=>!fields.includes(item.field)).map(item=>item.field)
@@ -439,6 +1241,7 @@ export async function roomAction(c,p,model,tools){
     const unavailable=Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]]))
     const latest={...context,speaker:'helper',sheet:base,editable,unavailable,
       messages:r.messages.slice(from,to)}
+    if(tools.start)latest.starting=tools.start.lines(base)
     const answer=await model('reflect',null,latest,data=>roomProposal(data,editable,tools,base,c.friend))
     r.proposal={...answer,from,to,base,stored:tools.visible(c.draft),locks,
       settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
@@ -459,6 +1262,7 @@ export function updatePreparation(c,tools){
   if(tools.scores.keys.length)lines.push(tools.scores.keys.map(k=>tools.labels[k]+' '+sheet[k]).join(' / '))
   const computed=tools.derived(sheet)
   if(computed.length)lines.push(computed.map(x=>x.label+' '+x.value).join(' / '))
+  if(tools.start)for(const [key,value] of tools.start.lines(sheet))lines.push(key+' · '+value)
   c.preparation={session:1,version:c.version,status:c.status,summary:lines.join('\n')}
 }
 
@@ -874,7 +1678,8 @@ comment는 지금 친구에게 건네는 짧은 한마디다. 친한 사이라�
   friend:`너는 이번 모임에서 PC를 직접 만들 참가자다. 네가 연기해 보고 싶은 인물을 골라라. 평소 너와 달라도 된다.
 공개된 동료와 어울릴 지점을 찾되 동료가 이미 동의했다고 쓰지 않는다. 공개해도 되는 설정만 쓴다.
 제공된 룰과 시트의 output에 적힌 키만 사용한다. required는 필수다. scores가 있으면 조건에 맞춰 모두 배분하고, options가 있으면 제시된 조합만 쓴다.
-중복 금지 항목에서 unavailable에 있는 값은 피한다. 선택하지 않은 칸에는 빈 문자열을 넣는다. 계산 결과는 출력하지 않는다.
+중복 금지 항목에서 unavailable에 있는 값은 피한다. 선택하지 않은 글 칸에는 빈 문자열을 넣는다. 계산 결과는 출력하지 않는다.
+start가 있으면 고른 직업의 start.jobs에 맞춰 picks를 완성한다. 직접 입력하는 필수 값도 빠뜨리지 않는다. 자동 지급은 적지 않는다.
 reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 설명한다. 각 값은 600자 이내다.`,
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
 gm은 진행자 입장에서 모호한 조건을 짚고 필요한 질문을 한다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕는다.
@@ -1163,6 +1968,7 @@ export function start(api){
       case 'suggest': {
         const base=visible(read(p.sheet??c.draft))
         const request=partialRequest(c,p,base,writable)
+        if(kit.start)request.starting=kit.start.lines(base)
         const result=await model(p.mode,p.mode==='partner'?c.player:null,request,data=>proposal(data,p.mode))
         c.suggestion={...result,mode:p.mode,field:p.field,base,author:p.mode==='partner'?c.player.name:'AI 도우미'}
         break
@@ -1193,6 +1999,7 @@ export function start(api){
         check(['제출','보완 요청'].includes(c.status),'먼저 시트를 제출해 주세요.')
         validate(c.draft,[c.friend])
         const info={submitted:c.draft,computed:kit.derived(c.draft),history:c.log.filter(x=>x.private).slice(-6)}
+        if(kit.start)info.starting=kit.start.lines(c.draft,true)
         const r=await model('review',c.gm,info,data=>{
           check(typeof data.approve==='boolean' && clean(data.comment),'검수 형식 오류')
           return {approve:data.approve,comment:clean(data.comment)}
@@ -1211,7 +2018,9 @@ export function start(api){
         check(c.player,'참가자가 없어요.')
         const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
         const unavailable=Object.fromEntries(kit.rule.unique.map(k=>[k,occupied.map(s=>s[k])]))
-        const r=await model('friend',c.player,{other:visible(c.approved),unavailable},data=>{
+        const context={other:visible(c.approved),unavailable}
+        if(kit.start&&context.other)context.otherStarting=kit.start.lines(context.other)
+        const r=await model('friend',c.player,context,data=>{
           const pc=read(visible(data))
           validate(pc,occupied)
           check(clean(data.reason),'선택 이유 누락')

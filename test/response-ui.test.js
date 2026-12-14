@@ -114,7 +114,7 @@ test('준비방에서 결정한 룰을 바꿔도 대화와 캠페인을 보존�
   await click('캠페인·룰')
   fill(get('[data-rule=book]'),'dw.kr@1')
   await click('이 조합으로 변경')
-  assert.equal(f.c.build.form.id,'dw.playbook@1')
+  assert.equal(f.c.build.form.id,'dw.playbook@2')
   assert.equal(f.c.rooms.group.messages.length,2)
   assert.equal(f.c.plan.premise,'나루에 배가 닿는다')
   fill(get('[data-sheet=name]'),'잃어버리지 말아야 할 초안')

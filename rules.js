@@ -1,4 +1,5 @@
 import {ruleBooks,sheetForms,houseOptions} from './packs.js'
+import {startingPacks} from './starting.js'
 
 const ruleAssert=(ok,message)=>{if(!ok)throw Error(message)}
 const detached=value=>JSON.parse(JSON.stringify(value))
@@ -24,7 +25,9 @@ export function buildSheet(ruleId='simple@1',formId,changes=[]){
     parent[key]=detached(option.value)
     patches.push(detached(option))
   }
-  return {rule,form:detached(form),patches}
+  const build={rule,form:detached(form),patches}
+  if(form.startId)build.start=detached(startingPacks[form.startId].data)
+  return build
 }
 
 // The host executes only local methods. New score systems can supply
@@ -63,6 +66,8 @@ const sheetMethods={
 
 export function sheetKit(build){
   const {rule,form,patches}=build
+  ruleAssert(!form.startId||(Object.hasOwn(startingPacks,form.startId)&&build.start),'시작 선택 자료를 찾을 수 없어요.')
+  const start=form.startId?startingPacks[form.startId].create(build.start):null
   const fields=form.fields,labels=Object.fromEntries(fields.map(f=>[f.key,f.label]))
   const shared=fields.filter(f=>!f.audience)
   const writable=Object.fromEntries(shared.filter(f=>f.assist).map(f=>[f.key,f.label]))
@@ -80,15 +85,22 @@ export function sheetKit(build){
     if(choices?.depends.includes(key))return row(s)?.[key]||[]
     return null
   }
+  function withPicks(sheet,raw){
+    if(start){
+      const picks=start.readSelection(sheet,raw?.picks)
+      if(Object.keys(picks).length)sheet.picks=picks
+    }
+    return sheet
+  }
   function read(raw){
-    return Object.fromEntries(fields.map(({key,label})=>{
+    return withPicks(Object.fromEntries(fields.map(({key,label})=>{
       const source=raw?.[key]??''
       const v=typeof source==='number'&&Number.isInteger(source)&&scores.keys.includes(key)?String(source):source
       ruleAssert(typeof v==='string'&&v.length<=600,label+' 항목은 600자 이내로 작성해 주세요.')
       return [key,v.trim()]
-    }))
+    })),raw)
   }
-  const visible=s=>s?Object.fromEntries(shared.map(({key})=>[key,s[key]??''])):null
+  const visible=s=>s?withPicks(Object.fromEntries(shared.map(({key})=>[key,s[key]??''])),s):null
   const {modifier,condition}=scores
   const requirements=required.map(k=>labels[k]).join(', ')+' 필수'
   const changes=patches.map(x=>x.label)
@@ -102,7 +114,7 @@ export function sheetKit(build){
     }
     for(const key of unique)if(s[key]&&others.some(o=>o?.[key]===s[key]))
       return labels[key]+' 중복 · '+s[key]+'은 다른 PC가 이미 골랐어요.'
-    return scores.issue(s)
+    return scores.issue(s)||start?.view(s).issue||''
   }
   function validate(s,others){
     const problem=issue(s,others)
@@ -111,13 +123,18 @@ export function sheetKit(build){
   // Calculations are projections, never accepted as authored values.
   function derived(s){
     const playbook=row(s)
-    return (rule.derived||[]).map(({label,base,add,bonus=0,modifier:mod})=>{
+    const stats=(rule.derived||[]).map(({label,base,add,bonus=0,modifier:mod})=>{
       const initial=playbook?.[base],delta=add?(mod?modifier(s[add]):Number(s[add])):0
       const ready=initial!=null&&(!add||(s[add]&&values(add,s).includes(s[add])&&delta!=null))
       const baseLabel=labels[choices.key]+' 기본값'
       const formula=add?[initial??baseLabel,labels[add]+(mod?' 수정치':''),...(bonus?[bonus]:[])].join(' + '):baseLabel
       return {label,formula,value:!ready?'–':add?initial+delta+bonus:initial}
     })
+    if(start?.extraStats&&playbook){
+      const base=Object.fromEntries(stats.map((stat,i)=>[rule.derived[i].base,stat.value]))
+      stats.push(...start.extraStats(s,base))
+    }
+    return stats
   }
   function guidance(task){
     const info={rule:rule.name,form:form.name,conditions:summary}
@@ -136,9 +153,14 @@ export function sheetKit(build){
     if(task==='friend'){
       info.output={...Object.fromEntries(shared.map(f=>[f.key,''])),reason:'선택 이유'}
       info.required=required
+      if(start){
+        info.output.picks={}
+        info.start=start.guidance()
+      }
     }
+    if(start&&task==='review')info.review=start.review
     return JSON.stringify(info)
   }
-  return {rule,form,fields,labels,shared,writable,editable,read,visible,row,values,modifier,scores,issue,validate,derived,
+  return {rule,form,fields,labels,shared,writable,editable,start,read,visible,row,values,modifier,scores,issue,validate,derived,
     changes,summary,condition,requirements,guidance}
 }

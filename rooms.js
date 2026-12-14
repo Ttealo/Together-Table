@@ -92,6 +92,14 @@ async function roomApply(c,p,r,tools,locks){
       candidate.changes.some(item=>item.field===k)), '제안에 있는 항목만 선택해 주세요.')
   const selected=candidate.changes.filter(item=>fields.includes(item.field))
   for(const {field,value} of selected)sheet[field]=value
+  if(tools.start&&sheet.picks){
+    if(sheet.job!==candidate.base.job)delete sheet.picks
+    else if(sheet.race!==candidate.base.race){
+      const picks=tools.start.prune(sheet)
+      if(Object.keys(picks).length)sheet.picks=picks
+      else delete sheet.picks
+    }
+  }
   if(selected.length)await tools.save(sheet)
   r.taken=selected.map(item=>item.field)
   r.deferred=candidate.changes.filter(item=>!fields.includes(item.field)).map(item=>item.field)
@@ -156,6 +164,7 @@ export async function roomAction(c,p,model,tools){
     const unavailable=Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]]))
     const latest={...context,speaker:'helper',sheet:base,editable,unavailable,
       messages:r.messages.slice(from,to)}
+    if(tools.start)latest.starting=tools.start.lines(base)
     const answer=await model('reflect',null,latest,data=>roomProposal(data,editable,tools,base,c.friend))
     r.proposal={...answer,from,to,base,stored:tools.visible(c.draft),locks,
       settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
@@ -176,5 +185,6 @@ export function updatePreparation(c,tools){
   if(tools.scores.keys.length)lines.push(tools.scores.keys.map(k=>tools.labels[k]+' '+sheet[k]).join(' / '))
   const computed=tools.derived(sheet)
   if(computed.length)lines.push(computed.map(x=>x.label+' '+x.value).join(' / '))
+  if(tools.start)for(const [key,value] of tools.start.lines(sheet))lines.push(key+' · '+value)
   c.preparation={session:1,version:c.version,status:c.status,summary:lines.join('\n')}
 }

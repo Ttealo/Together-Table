@@ -1,5 +1,6 @@
 import {ruleBooks,sheetForms,houseOptions} from './packs.js'
 import {buildSheet,sheetKit} from './rules.js'
+import {startEditor} from './start-ui.js'
 
 export const playbookCss=`
 .tt-table .tt-playbook{min-width:0;color:inherit}
@@ -33,7 +34,7 @@ export function buildPicker(parent,{el,field},current){
     const book=ruleBooks.find(b=>b.id===rule.value)
     area.append(el('small',book.description))
     const available=sheetForms.filter(f=>f.family===book.family)
-    const preferred=available.find(f=>f.id===current?.form.id)||available.find(f=>f.id==='dw.playbook@1')||available[0]
+    const preferred=available.find(f=>f.id===current?.form.id)||available.find(f=>f.id==='dw.playbook@2')||available[0]
     form=field(area,'시트 양식',preferred.id,available.map(f=>[f.id,f.name]))
     form.dataset.rule='form'
     const options=houseOptions.filter(o=>o.base===rule.value)
@@ -42,7 +43,8 @@ export function buildPicker(parent,{el,field},current){
     function refresh(){
       const {ruleId,formId,changes}=selected()
       const kit=sheetKit(buildSheet(ruleId,formId,changes))
-      const guide=kit.form.jobPrompts?'\n직업에 맞는 세 가지 질문에 직접 답하고 세부 선택은 GM과 확인해요.':''
+      const guide=kit.start?'\n룰북을 보며 시작 액션과 장비, 주문까지 고르고 GM 검수를 받아요.':
+        kit.form.jobPrompts?'\n직업에 맞는 세 가지 질문에 직접 답하고 세부 선택은 GM과 확인해요.':''
       summary.textContent=kit.summary+guide+(current?'':'\n모임을 열면 이 조합이 저장돼요.')
     }
     checks=options.map(o=>{
@@ -70,16 +72,19 @@ export function sheetValues(parent,kit,s,{el}){
     parent.append(el('small',label),el('p',s[f.key]+(mod==null?'':' ('+signed(mod)+')')))
   }
   for(const stat of kit.derived(s))parent.append(el('small',stat.label),el('p',stat.value+' · '+stat.formula))
+  if(kit.start)for(const [key,value] of kit.start.lines(s,true))parent.append(el('small',key),el('p',value))
 }
 
 const signed=n=>(n>0?'+':'')+n
-export function sheetEditor(s,kit,source,other,changed,{el,field}){
+export function sheetEditor(s,kit,source,other,changed,ui){
+  const {el,field}=ui
   const {rule,fields,values,scores}=kit
   const {choices}=rule
-  const inputs={},mods={}
+  const inputs={},mods={},selected={}
   const prompts=kit.form.jobPrompts,questions=new Map()
   let jobName,jobWarning,previousJob=source.job
-  if(prompts){
+  let picks=source.picks||{},drawStart,startNode
+  if(prompts||kit.start){
     s=elInside(s,'tt-playbook')
     s.append(el('small','1레벨 · 별표가 있는 칸과 여섯 능력치를 채워 주세요. 비밀은 GM 전용 칸에만 적으세요.'))
   }
@@ -88,7 +93,11 @@ export function sheetEditor(s,kit,source,other,changed,{el,field}){
     parent.append(node)
     return node
   }
-  const read=()=>Object.fromEntries(fields.map(({key})=>[key,inputs[key].value.trim()]))
+  const read=()=>{
+    const sheet=Object.fromEntries(fields.map(({key})=>[key,inputs[key].value.trim()]))
+    if(kit.start&&Object.keys(picks).length)sheet.picks=picks
+    return sheet
+  }
   const section=()=>{const grid=el('div',null,'tt-fields');s.append(grid);return grid}
   const info=el('small'),progress=el('small'),results=el('div',null,'tt-results')
   let grid=section(),inStats=false,hint
@@ -100,6 +109,7 @@ export function sheetEditor(s,kit,source,other,changed,{el,field}){
     if(v&&!options.includes(v))add(v,v+' · 다시 선택')
     for(const value of options)add(value,value)
     n.value=v
+    selected[key]=v
   }
   for(const f of fields){
     const {key,label,group,long}=f
@@ -116,6 +126,7 @@ export function sheetEditor(s,kit,source,other,changed,{el,field}){
         s.append(progress)
         grid=el('div',null,'stats')
         s.append(grid,results)
+        if(kit.start)startNode=elInside(s,'tt-start')
       }else grid=section()
     }
     inStats=stat
@@ -138,7 +149,21 @@ export function sheetEditor(s,kit,source,other,changed,{el,field}){
     }
     inputs[key]=n
     n.oninput=()=>{
-      if(key===choices?.key)for(const child of choices.depends)populate(inputs[child],child,read())
+      if(options&&kit.start&&n.value===selected[key])return
+      if(options)selected[key]=n.value
+      const jobChanged=key===choices?.key&&inputs[key].value!==previousJob
+      if(key===choices?.key)for(const child of choices.depends){
+        const now=read()
+        if(kit.start&&!values(child,now).includes(now[child]))now[child]=''
+        populate(inputs[child],child,now)
+      }
+      if(kit.start&&[choices.key,...choices.depends,'str'].includes(key)){
+        const before=picks
+        picks=jobChanged?{}:kit.start.prune(read())
+        previousJob=inputs[choices.key].value
+        const cleared=Object.keys(before).some(k=>before[k].length!==(picks[k]?.length||0))
+        drawStart(read(),cleared?'이전 직업이나 종족에만 해당하는 선택을 비웠어요. 새 선택을 확인해 주세요.':'')
+      }
       const current=read()
       changed(current)
       update(current)
@@ -156,6 +181,8 @@ export function sheetEditor(s,kit,source,other,changed,{el,field}){
           ?'이전 메모를 유지했어요. 새 직업에 맞는지 확인한 후 AI에 보내세요.':''
         previousJob=sheet.job
       }
+    }
+    if(prompts||kit.start){
       for(const key of scores.keys){
         const duplicate=sheet[key]&&scores.keys.some(k=>k!==key&&sheet[k]===sheet[key])
         inputs[key].setAttribute('aria-invalid',String(!!duplicate))
@@ -177,6 +204,15 @@ export function sheetEditor(s,kit,source,other,changed,{el,field}){
     info.className=issue?'tt-warning':'tt-success'
   }
   s.append(info)
+  if(kit.start){
+    drawStart=startEditor(startNode,kit,read,next=>{
+      picks=next
+      const current=read()
+      changed(current)
+      update(current)
+    },ui)
+    drawStart(source)
+  }
   update(source)
   return read
 }

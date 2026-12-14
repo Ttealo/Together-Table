@@ -221,6 +221,7 @@ export function start(api){
       case 'suggest': {
         const base=visible(read(p.sheet??c.draft))
         const request=partialRequest(c,p,base,writable)
+        if(kit.start)request.starting=kit.start.lines(base)
         const result=await model(p.mode,p.mode==='partner'?c.player:null,request,data=>proposal(data,p.mode))
         c.suggestion={...result,mode:p.mode,field:p.field,base,author:p.mode==='partner'?c.player.name:'AI 도우미'}
         break
@@ -251,6 +252,7 @@ export function start(api){
         check(['제출','보완 요청'].includes(c.status),'먼저 시트를 제출해 주세요.')
         validate(c.draft,[c.friend])
         const info={submitted:c.draft,computed:kit.derived(c.draft),history:c.log.filter(x=>x.private).slice(-6)}
+        if(kit.start)info.starting=kit.start.lines(c.draft,true)
         const r=await model('review',c.gm,info,data=>{
           check(typeof data.approve==='boolean' && clean(data.comment),'검수 형식 오류')
           return {approve:data.approve,comment:clean(data.comment)}
@@ -269,7 +271,9 @@ export function start(api){
         check(c.player,'참가자가 없어요.')
         const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
         const unavailable=Object.fromEntries(kit.rule.unique.map(k=>[k,occupied.map(s=>s[k])]))
-        const r=await model('friend',c.player,{other:visible(c.approved),unavailable},data=>{
+        const context={other:visible(c.approved),unavailable}
+        if(kit.start&&context.other)context.otherStarting=kit.start.lines(context.other)
+        const r=await model('friend',c.player,context,data=>{
           const pc=read(visible(data))
           validate(pc,occupied)
           check(clean(data.reason),'선택 이유 누락')

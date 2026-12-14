@@ -1,9 +1,9 @@
 {
   "name": "투게더 테이블",
   "identifier": "together_table",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "author": "Ttealo",
-  "description": "GM과 캠페인과 룰을 의논하고, 대화로 던전월드 시트를 함께 만들어요.",
+  "description": "룰북을 따라 던전월드 캐릭터를 만들고 준비방에서 GM과 의논하고 검수받아요.",
   "github": "https://github.com/Ttealo/Together-Table",
   "permissions": [
     "chats",

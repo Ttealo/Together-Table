@@ -118,11 +118,20 @@ const dwPlaybook={
     {...secretField,group:'GM 전용'}
   ]
 }
+const dwCreation={
+  id:'dw.playbook@2',family:'dw',name:'던전월드 · 1레벨 캐릭터',startId:'dw.start@1',
+  fields:[
+    ...dwPlaybook.fields.filter(f=>!f.jobPrompt&&f.key!=='gear').flatMap(f=>f.key==='intro'?[
+      textField('focus','시작 액션과 장비 메모',{group:'모험 준비',long:true,assist:true,
+        placeholder:'어떻게 힘을 얻었나요? 물건에 얽힌 사연이나 GM과 상의할 점을 적어도 좋아요.'}),f
+    ]:[f])
+  ]
+}
 export const sheetForms=[
   {id:'dw.pc@1',family:'dw',name:'기본 시트',fields:dwFields},
   {id:'dw.story@1',family:'dw',name:'이야기 시트 · 고향과 말버릇 추가',
     fields:[...dwFields.slice(0,-1),textField('hometown','고향',{assist:true}),textField('habit','말버릇',{assist:true}),secretField]},
-  dwPlaybook,
+  dwPlaybook,dwCreation,
   {id:'simple.pc@1',family:'simple',name:'간편 시트',fields:[
     ...identity,...background,secretField,...abilityFields({observe:'관찰',talk:'교섭',act:'행동'})
   ]}

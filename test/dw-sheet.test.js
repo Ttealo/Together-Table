@@ -46,7 +46,7 @@ function fixture(t){
 test('새 모임 선택창은 직업 시트를 권장하며 기존 판본의 기본값과 수동 선택은 존중한다',t=>{
   const {root,find,set,ui}=fixture(t)
   const select=buildPicker(root,ui)
-  assert.deepEqual(select(),{ruleId:dw,formId:playbook,changes:[]})
+  assert.deepEqual(select(),{ruleId:dw,formId:'dw.playbook@2',changes:[]})
   assert.equal(buildSheet(dw).form.id,'dw.pc@1')
   assert.equal(buildSheet().form.id,'simple.pc@1')
   for(const id of ['dw.pc@1','dw.story@1']){
@@ -60,7 +60,9 @@ test('새 모임 선택창은 직업 시트를 권장하며 기존 판본의 기
   set(find('[data-rule=book]'),'simple@1')
   assert.deepEqual(select(),{ruleId:'simple@1',formId:'simple.pc@1',changes:[]})
   set(find('[data-rule=book]'),dw)
-  assert.deepEqual(select(),{ruleId:dw,formId:playbook,changes:[]})
+  assert.deepEqual(select(),{ruleId:dw,formId:'dw.playbook@2',changes:[]})
+  const legacy=buildPicker(root,ui,buildSheet(dw,playbook))
+  assert.equal(legacy().formId,playbook)
 })
 
 test('직업을 바꾸면 질문 세 개가 갱신되고 작성한 문장은 보존된다',t=>{

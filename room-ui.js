@@ -140,6 +140,9 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     const oldValue=option?(pick.patches.includes(item.field)?'사용':'사용 안 함'):pick.base[item.field]
     const newValue=option?(item.value?'사용':'사용 안 함'):item.value
     diff.append(label,el('small','이전'),el('p',oldValue||'빈칸'),el('small','제안'),el('p',newValue),el('small',item.reason))
+    if(!planning&&kit.start&&pick.base.picks&&oldValue!==newValue&&['job','race'].includes(item.field)){
+      diff.append(el('small',item.field==='job'?'직업을 바꾸면 이전 직업의 선택과 장비가 초기화돼요.':'새 종족으로 유지할 수 없는 선택은 해제돼요.','tt-warning'))
+    }
     review.append(diff)
     marked.push(box)
   }

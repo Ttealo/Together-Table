@@ -2,7 +2,9 @@ import {responsePanel,generationNotice,responseCss} from './response-ui.js'
 import {sheetKit,buildSheet} from './rules.js'
 import {buildPicker,sheetEditor,sheetValues,playbookCss} from './sheet-ui.js'
 import {roomDesk} from './room-ui.js'
-const css=responseCss+playbookCss+`
+import {startCss} from './start-ui.js'
+import {ruleGuide,ruleGuideCss} from './guide-ui.js'
+const css=responseCss+playbookCss+startCss+ruleGuideCss+`
 .tt-table{font:15px/1.55 system-ui,sans-serif;color:#f1efe7;background:#12251f;padding:16px;border-radius:14px;overflow-wrap:anywhere;min-height:320px;color-scheme:dark;cursor:default;user-select:text}
 .tt-table *{box-sizing:border-box}
 .tt-table header,.tt-table nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
@@ -580,10 +582,14 @@ export function setup(ctx){
     heading.append(el('h2',c.title),el('small','GM '+c.gm.name+'  /  '+[c.me.name,c.player?.name].filter(Boolean).join(' · ')))
     intro.append(heading)
     const nav=el('nav')
-    for(const name of ['준비방','홈','내 시트','검수',...(c.player?['친구 PC']:[]),'추억','응답 설정']){
+    const hasGuide=kit.rule.family==='dw'
+    const openGuide=()=>{page='룰북';render()}
+    if(!hasGuide&&page==='룰북')page='홈'
+    for(const name of ['준비방','홈','내 시트',...(hasGuide?['룰북']:[]),'검수',...(c.player?['친구 PC']:[]),'추억','응답 설정']){
       button(nav,name,()=>{page=name;render()},page===name)
     }
     intro.append(nav)
+    if(page==='룰북')ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{page='내 시트';render()})
     if(page==='응답 설정')guidePage(c,panel,side)
     if(page==='홈'){
       const s=panel('준비 현황')
@@ -652,7 +658,7 @@ export function setup(ctx){
           if(x){drafts.set(key(),{rev:c.rev,values:kit.read(kit.visible(x.approved))});render()}
         }
       }
-      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),ui)
+      const read=sheetEditor(s,kit,source,c.friend,values=>drafts.set(key(),{rev:c.rev,values}),{...ui,openGuide})
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
