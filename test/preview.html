@@ -1,0 +1,32 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>투게더 테이블 미리보기</title>
+<style>body{margin:0;background:#0d1a16;font-family:system-ui}#app{max-width:1280px;margin:0 auto}</style></head>
+<body><div id="app"></div>
+<script type="module">
+import {start} from '../dist/backend.js'
+import {setup} from '../dist/frontend.js'
+let storage,receive,front
+const cards=[{id:'gm',name:'진행자 카엘'},{id:'friend',name:'동료 서리'}]
+function reply(messages){
+  const sys=messages[0].content,last=JSON.parse(messages.at(-1).content)
+  if(sys.includes('이번 역할과 작업\n시작 전 준비 대화'))return {text:'좋아, 그렇게 준비해 두자. 다른 건 더 없어?'}
+  if(sys.includes('누구도 연기하지 않는 정리자'))return {summary:'오늘 쓸 주문과 첫 장면을 정했다.',changes:[
+    {target:'pick.spellPrepared',value:['mind','charm'],reason:'혼령 소환은 내일로 미루고 마음의 대화와 매혹을 준비하겠다고 했다.'},
+    {target:'sheet.intro',value:'겨울 항구의 기록을 모으는 엘프 마법사',reason:'항구에서 시작하자는 말과 연결했다.'},
+    {target:'plan.opening',value:'얼어붙은 항구에 마지막 배가 들어온다.',reason:'GM과 첫 장면을 항구로 정했다.'},
+    {target:'option.dw.extra-hp@1',value:true,reason:'최대 HP를 2 늘리자고 합의했다.'}]}
+  return {approve:true,comment:'좋아'}
+}
+const api={
+  userStorage:{exists:async()=>!!storage,getJson:async()=>structuredClone(storage),setJson:async(_,v)=>{storage=structuredClone(v)}},
+  chats:{get:async()=>({character_id:'gm',metadata:{}})},
+  personas:{getActive:async()=>({id:'me',name:'하늘'})},
+  characters:{get:async id=>cards.find(c=>c.id===id),list:async()=>({data:cards,total:2})},
+  generate:{quiet:async({messages})=>{await new Promise(r=>setTimeout(r,300));return JSON.stringify(reply(messages))}},
+  onFrontendMessage:f=>{receive=f},registerInterceptor:()=>()=>{},
+  sendToFrontend:msg=>front?.(msg)
+}
+start(api)
+const root=document.getElementById('app')
+setup({ui:{registerDrawerTab:()=>({root})},events:{on:()=>()=>{}},getActiveChat:()=>({chatId:'room'}),
+  onBackendMessage:f=>{front=f;return()=>{}},sendToBackend:p=>receive(p,'owner','tab')})
+</script></body></html>

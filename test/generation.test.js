@@ -2,15 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {start} from '../backend.js'
 
-const guides={common:'공통_91',talk:'대화공통_92',gmTalk:'진행대화_93',friendTalk:'친구대화_94',
-  helperTalk:'도우미대화_95',plan:'기획정리_96',reflect:'시트정리_97'}
+const guides={common:'공통_91',talk:'대화공통_92',reflect:'반영정리_97',review:'검수_98'}
 const responses={
   default:{connectionId:'base',model:'default-model',temperature:0.8,maxTokens:1800},
-  tasks:{talk:{model:'talk-model',maxTokens:700},gmTalk:{connectionId:'second',model:'gm-model',temperature:0},
-    friendTalk:{model:'friend-model'},plan:{model:'plan-model',maxTokens:2300,temperature:0.2}}
+  tasks:{talk:{connectionId:'second',model:'talk-model',maxTokens:700,temperature:0},reflect:{model:'reflect-model',maxTokens:2300,temperature:0.2}}
 }
 const gm={room:'gm',speaker:'gm',text:'어떤 모험을 할까?'}
-const change=(field,value)=>({field,value,reason:'함께 정한 설정'})
+const change=(target,value)=>({target,value,reason:'함께 정한 설정'})
 
 // 요청별 진행 알림과 최종 결과를 각각 기록한다. 실제 연결이나 모델은 사용하지 않는다.
 async function fixture(){
@@ -57,7 +55,7 @@ async function fixture(){
   return {ok,send,raw,events,answers,calls,get c(){return c}}
 }
 
-test('모임·작업·화자별 모델과 지침이 실제 대화와 캠페인 정리 요청에 반영된다',async()=>{
+test('모임·작업별 모델과 지침이 실제 대화와 대화 반영 요청에 반영된다',async()=>{
   const f=await fixture()
   await f.ok('settings',{responses,guides})
   await f.ok('save',{sheet:{name:'서리',secret:'비밀표식_999'}})
@@ -65,13 +63,13 @@ test('모임·작업·화자별 모델과 지침이 실제 대화와 캠페인 �
     f.answers.push({text:'강가 마을은 어때?'})
     await f.ok('talk',{room,speaker,text:'모험을 정하자'})
   }
-  f.answers.push({summary:'마을을 정했다',changes:[change('premise','떠난 사람을 찾아간다')]})
-  await f.ok('planReflect',{room:'group'})
+  f.answers.push({summary:'마을을 정했다',changes:[change('plan.premise','떠난 사람을 찾아간다')]})
+  await f.ok('reflect',{room:'group'})
   const expected=[
-    ['second','gm-model',700,0,'gmTalk','진행성향_81'],
-    ['base','friend-model',700,0.8,'friendTalk','친구성향_82'],
-    ['base','talk-model',700,0.8,'helperTalk',''],
-    ['base','plan-model',2300,0.2,'plan','']
+    ['second','talk-model',700,0,'talk','진행성향_81'],
+    ['second','talk-model',700,0,'talk','친구성향_82'],
+    ['second','talk-model',700,0,'talk',''],
+    ['base','reflect-model',2300,0.2,'reflect','']
   ]
   assert.equal(f.calls.length,expected.length)
   for(const [i,[id,model,limit,t,role,trait]] of expected.entries()){
@@ -79,12 +77,13 @@ test('모임·작업·화자별 모델과 지침이 실제 대화와 캠페인 �
     assert.deepEqual([connection_id,parameters.model,parameters.max_tokens,parameters.temperature],[id,model,limit,t])
     const prompt=JSON.stringify(messages)
     for(const [key,guide] of Object.entries(guides)){
-      const include=key==='common'||key===role||(key==='talk'&&role!=='plan')
-      assert.equal(prompt.includes(guide),include,role+' / '+key)
+      assert.equal(prompt.includes(guide),key==='common'||key===role,role+' / '+key)
     }
     for(const text of ['진행성향_81','친구성향_82'])assert.equal(prompt.includes(text),text===trait)
     assert.doesNotMatch(prompt,/비밀표식_999|주소표식_999|개인표식_999/)
   }
+  // 같은 작업의 요청은 화자가 달라도 시스템 지침이 같다.
+  assert.equal(f.calls[0].messages[0].content,f.calls[2].messages[0].content)
   assert.doesNotMatch(JSON.stringify(f.events),/주소표식_999|개인표식_999/)
 })
 
@@ -131,8 +130,8 @@ test('다시 받기는 실패한 답변을 보존하고 성공하면 같은 화�
   assert.equal(messages.at(-1).role,'gm')
   assert.match(JSON.stringify(f.calls.at(-1).messages),/진행성향_81/)
   f.answers.push({changes:[],summary:'정리된 대화'})
-  await f.ok('planReflect',{room:'group'})
-  await f.ok('planApply',{room:'group',fields:[]})
+  await f.ok('reflect',{room:'group'})
+  await f.ok('applyReflection',{room:'group',fields:[]})
   const n=f.calls.length
   assert.equal((await f.send('regenerate',p)).ok,false)
   assert.equal(f.calls.length,n)
@@ -161,26 +160,37 @@ test('같은 세션에서 생성 중단 시 신호를 보내고 대화 원문과
   assert.equal(f.c.rooms.gm.messages.length,2)
 })
 
-test('캠페인 선택 반영과 직접 편집은 해당 방의 시트 처리 구간을 유지하고 오래된 제안을 막는다',async()=>{
+test('한 번의 대화 반영으로 캠페인·변형·시트를 함께 바꾸고, 바뀐 칸만 오래된 제안으로 막는다',async()=>{
   const f=await fixture()
   f.answers.push({text:'바닷가로 하자'})
   await f.ok('talk',gm)
   const p={room:'gm'}
-  f.answers.push({summary:'해변 모험',changes:[change('premise','섬 여행'),change('dw.extra-hp@1',true)]})
-  await f.ok('planReflect',p)
-  await f.ok('planApply',{...p,fields:['premise','dw.extra-hp@1']})
-  assert.equal(f.c.rooms.gm.plan.cursor,2)
-  assert.equal(f.c.rooms.gm.cursor,0)
-  assert.equal(f.c.plan.premise,'섬 여행')
-  assert.deepEqual(f.c.build.patches.map(x=>x.id),['dw.extra-hp@1'])
-  f.answers.push({summary:'소개 정리',changes:[change('intro','섬의 조사자')]})
+  f.answers.push({summary:'해변 모험',changes:[change('plan.premise','섬 여행'),change('option.dw.extra-hp@1',true),
+    change('sheet.intro','섬의 조사자'),change('plan.tone','잔잔한 바다')]})
   await f.ok('reflect',p)
-  assert.match(JSON.stringify(f.calls.at(-1).messages),/섬 여행/)
-  const prev=f.c
-  await f.ok('editPlan',{plan:{premise:'사막 탐사'}})
-  assert.ok(f.c.planVersion>prev.planVersion)
-  assert.equal((await f.send('applyReflection',{...p,fields:['intro']})).ok,false)
+  const sent=JSON.parse(f.calls.at(-1).messages.at(-1).content)
+  assert.ok(sent.editable.sheet.intro&&sent.editable.plan.premise&&sent.editable.options['dw.extra-hp@1'])
+  // 응답 설정을 바꿔도 검토 중인 제안은 남는다.
+  await f.ok('settings',{responses:{default:{temperature:0.1},tasks:{}},guides:{common:'새 공통'}})
+  assert.ok(f.c.rooms.gm.proposal)
+  // 제안에 없는 캠페인 칸을 직접 고쳐도 제안은 유효하다.
+  await f.ok('editPlan',{plan:{opening:'항구에서 시작'}})
+  await f.ok('applyReflection',{...p,fields:['plan.premise','option.dw.extra-hp@1','sheet.intro']})
+  assert.equal(f.c.rooms.gm.cursor,2)
+  assert.equal(f.c.plan.premise,'섬 여행')
+  assert.equal(f.c.plan.opening,'항구에서 시작')
+  assert.equal(f.c.plan.tone,'')
+  assert.deepEqual(f.c.build.options,['dw.extra-hp@1'])
+  assert.equal(f.c.draft.intro,'섬의 조사자')
+  assert.ok(f.c.log.some(e=>e.kind==='contribution'&&/캠페인 줄거리/.test(e.text)))
+  // 제안 이후 같은 칸을 직접 고쳤다면 그 칸은 막는다.
+  f.answers.push({text:'분위기도 정하자'})
+  await f.ok('talk',gm)
+  f.answers.push({summary:'분위기',changes:[change('plan.tone','폭풍 전야')]})
+  await f.ok('reflect',p)
+  await f.ok('editPlan',{plan:{tone:'맑음'}})
+  const stale=await f.send('applyReflection',{...p,fields:['plan.tone']})
+  assert.match(stale.error,/분위기 · 제안 이후 바뀌었어요/)
   await f.ok('open')
-  assert.equal(f.c.plan.premise,'사막 탐사')
-  assert.equal(f.c.draft.intro,'')
+  assert.equal(f.c.plan.tone,'맑음')
 })

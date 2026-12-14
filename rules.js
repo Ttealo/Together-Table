@@ -4,30 +4,22 @@ import {startingPacks} from './starting.js'
 const ruleAssert=(ok,message)=>{if(!ok)throw Error(message)}
 const detached=value=>JSON.parse(JSON.stringify(value))
 
-// Only missing references from pre-0.4 saves get the legacy combination.
-// A missing edition or calculator on an explicit build must never silently
-// change the rules on a submitted sheet.
-export function buildSheet(ruleId='simple@1',formId,changes=[]){
+// A table stores only ids: {ruleId, formId, options}. Rules, forms and
+// starting data are read from this release, so data fixes reach every table.
+// Saves before 0.7.0 kept a full copy; only their ids are read back.
+export function normalizeBuild(stored){
+  if(!stored)return {ruleId:'simple@1',formId:'simple.pc@1',options:[]}
+  if(typeof stored.ruleId==='string')return {ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}
+  return {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+}
+
+export function buildSheet(ruleId='simple@1',options=[]){
   const book=ruleBooks.find(r=>r.id===ruleId)
   ruleAssert(book,'이 룰 판본을 찾을 수 없어요.')
-  const form=sheetForms.find(f=>f.family===book.family && (formId===undefined||formId===f.id))
-  ruleAssert(form,'이 룰과 함께 쓸 수 있는 시트 양식을 골라 주세요.')
-  ruleAssert(Array.isArray(changes)&&changes.length<=houseOptions.length&&new Set(changes).size===changes.length,
-    '변형 규칙 목록을 확인해 주세요.')
-  const rule=detached(book),patches=[]
-  for(const id of changes){
-    const option=houseOptions.find(x=>x.id===id&&x.base===rule.id)
-    ruleAssert(option,'이 판본에서 지원하지 않는 변형이에요.')
-    const key=option.path.at(-1)
-    const parent=option.path.slice(0,-1).reduce((node,k)=>node?.[k],rule)
-    ruleAssert(parent&&Object.hasOwn(parent,key)&&JSON.stringify(parent[key])===JSON.stringify(option.expect),
-      '변형의 기준이 맞지 않거나 다른 변형과 충돌해요.')
-    parent[key]=detached(option.value)
-    patches.push(detached(option))
-  }
-  const build={rule,form:detached(form),patches}
-  if(form.startId)build.start=detached(startingPacks[form.startId].data)
-  return build
+  const form=sheetForms.find(f=>f.family===book.family)
+  ruleAssert(Array.isArray(options)&&new Set(options).size===options.length&&
+    options.every(id=>houseOptions.some(o=>o.id===id&&o.base===book.id)),'이 룰에서 지원하지 않는 변형이에요.')
+  return {ruleId:book.id,formId:form.id,options:houseOptions.filter(o=>options.includes(o.id)).map(o=>o.id)}
 }
 
 // The host executes only local methods. New score systems can supply
@@ -64,14 +56,18 @@ const sheetMethods={
   'free@1':()=>({keys:[],condition:'',progress:()=>'',issue:()=>'',modifier:()=>undefined})
 }
 
-export function sheetKit(build){
-  const {rule,form,patches}=build
-  ruleAssert(!form.startId||(Object.hasOwn(startingPacks,form.startId)&&build.start),'시작 선택 자료를 찾을 수 없어요.')
-  const start=form.startId?startingPacks[form.startId].create(build.start):null
+export function sheetKit(stored){
+  const build=normalizeBuild(stored)
+  const book=ruleBooks.find(r=>r.id===build.ruleId)
+  const form=sheetForms.find(f=>f.id===build.formId)
+  ruleAssert(book&&form,'이 룰이나 시트 양식은 더 이상 지원하지 않아요.')
+  const rule=detached(book),patches=houseOptions.filter(o=>build.options.includes(o.id)&&o.base===rule.id)
+  ruleAssert(patches.length===build.options.length,'이 판본에서 지원하지 않는 변형이에요.')
+  for(const o of patches)o.apply(rule)
+  const start=form.startId?startingPacks[form.startId].create(startingPacks[form.startId].data):null
   const fields=form.fields,labels=Object.fromEntries(fields.map(f=>[f.key,f.label]))
   const shared=fields.filter(f=>!f.audience)
-  const writable=Object.fromEntries(shared.filter(f=>f.assist).map(f=>[f.key,f.label]))
-  const editable=Object.fromEntries(shared.filter(f=>!f.readOnly).map(f=>[f.key,f.label]))
+    const editable=Object.fromEntries(shared.filter(f=>!f.readOnly).map(f=>[f.key,f.label]))
   const {choices,required,unique}=rule
   ruleAssert(Object.hasOwn(sheetMethods,rule.method) && rule.family===form.family,'이 판본을 지원하는 계산기와 양식이 필요해요.')
   const scores=sheetMethods[rule.method](rule,labels)
@@ -136,10 +132,11 @@ export function sheetKit(build){
     }
     return stats
   }
-  function guidance(task){
+  function guidance(task,taken={}){
     const info={rule:rule.name,form:form.name,conditions:summary}
-    if(form.jobPrompts)info.jobPrompts=form.jobPrompts
-    if(choices)info.options=choices.rows
+    const closed=choices?(taken[choices.key]||[]):[]
+    if(choices)info.options=choices.rows.filter(r=>task!=='friend'||!closed.includes(r[choices.key]))
+      .map(({hint,...row})=>row)
     if(rule.derived?.length){
       info.computed=rule.derived
       info.formula='base는 선택한 행의 기본값, add는 더할 원점, modifier가 true이면 원점 대신 수정치, bonus는 마지막에 더한다. modifiers의 각 쌍은 원점 상한과 수정치다.'
@@ -155,12 +152,12 @@ export function sheetKit(build){
       info.required=required
       if(start){
         info.output.picks={}
-        info.start=start.guidance()
+        info.start=start.guidance(closed)
       }
     }
     if(start&&task==='review')info.review=start.review
     return JSON.stringify(info)
   }
-  return {rule,form,fields,labels,shared,writable,editable,start,read,visible,row,values,modifier,scores,issue,validate,derived,
+  return {build,rule,form,fields,labels,shared,editable,start,read,visible,row,values,modifier,scores,issue,validate,derived,
     changes,summary,condition,requirements,guidance}
 }

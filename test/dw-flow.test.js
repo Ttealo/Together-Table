@@ -19,7 +19,7 @@ function character(kit,job,race='인간'){
 // 실제 사용자 저장소, 카드, 모델을 대신하는 모의 호스트.
 // 검수와 친구 작성의 마지막 요청 자료를 기록해 공통 지침 안의 목록과 구별한다.
 async function table(){
-  const kit=sheetKit(buildSheet(ruleId,formId))
+  const kit=sheetKit(buildSheet(ruleId))
   const prompts=[],answers=[],replies=new Map()
   const cards=[{id:'gm',name:'진행자'},{id:'friend',name:'동료'}]
   let receive,storage,campaign,n=0
@@ -174,30 +174,31 @@ test('작성방은 선택 이름을 보되 채택한 직업이 바뀔 때만 이
   f.answers.push({text:'다른 역할을 맡아 봐도 좋겠어.'})
   await f.ok('talk',{room,speaker:'gm',text:'도적으로 바꾸고 싶어.'})
   assert.doesNotMatch(JSON.stringify(f.latest()),/개인단서_601|spellBook/)
-  f.answers.push({changes:[{field:'job',value:'도적',reason:'직업 변경을 요청했다.'}],summary:'도적으로 변경 희망'})
+  f.answers.push({changes:[{target:'sheet.job',value:'도적',reason:'직업 변경을 요청했다.'}],summary:'도적으로 변경 희망'})
   const preview=await f.ok('reflect',{room,sheet})
   assert.deepEqual(preview.draft.picks,sheet.picks)
-  assert.deepEqual(f.latest().starting,f.kit.start.lines(sheet))
+  assert.deepEqual(f.latest().current.starting,f.kit.start.lines(sheet))
   assert.doesNotMatch(JSON.stringify(f.latest()),/개인단서_601/)
-  const adopted=await f.ok('applyReflection',{room,sheet,fields:['job']})
+  const adopted=await f.ok('applyReflection',{room,sheet,fields:['sheet.job']})
   assert.equal(adopted.draft.job,'도적')
   assert.equal(adopted.draft.secret,sheet.secret)
   assert.equal(adopted.draft.picks,undefined)
   assert.equal((await f.send('submit')).ok,false)
 })
 
-test('양식 자료를 모임별로 고정하고 초안에서도 임의 공개 키를 거절한다',async()=>{
-  const a=buildSheet(ruleId,formId),b=buildSheet(ruleId,formId)
-  a.start.moves.마법사.moves[0].name='이 모임에서만 사용하는 이름'
-  const kit=sheetKit(JSON.parse(JSON.stringify(a))),sheet=character(kit,'마법사')
-  assert.match(JSON.stringify(kit.start.lines(sheet)),/이 모임에서만/)
-  assert.doesNotMatch(JSON.stringify(sheetKit(b).start.lines(sheet)),/이 모임에서만/)
-  delete a.start
-  assert.throws(()=>sheetKit(a),/시작 선택 자료/)
+test('모임에는 룰 ID만 저장하고 자료는 현재 판에서 읽으며 초안의 임의 공개 키를 거절한다',async()=>{
+  const a=buildSheet(ruleId,['dw.extra-hp@1'])
+  assert.deepEqual(a,{ruleId,formId:'dw.playbook@2',options:['dw.extra-hp@1']})
+  assert.ok(JSON.stringify(a).length<120)
+  const kit=sheetKit(a),sheet=character(kit,'마법사')
+  assert.ok(kit.start.lines(sheet).length)
+  // 0.6.0 저장본은 전체 사본을 담았지만 ID만 다시 읽는다.
+  const legacy={rule:{id:ruleId},form:{id:'dw.playbook@2'},patches:[{id:'dw.extra-hp@1'}],start:{moves:{}}}
+  assert.deepEqual(sheetKit(legacy).derived(sheet),kit.derived(sheet))
+  assert.throws(()=>sheetKit({ruleId,formId:'dw.story@1',options:[]}),/지원하지 않아요/)
   const f=await table()
   sheet.picks.secret=['비공개']
   assert.equal((await f.send('save',{sheet})).ok,false)
-  assert.equal((await f.send('suggest',{sheet,mode:'assist',field:'intro'})).ok,false)
   assert.equal(f.prompts.length,0)
 })
 

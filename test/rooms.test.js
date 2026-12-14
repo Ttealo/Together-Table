@@ -6,8 +6,8 @@ const pc={
   name:'하늘',job:'기자',intro:'항구를 취재한다',motive:'동생을 찾는다',relation:'옛 동료',
   secret:'비밀단서_791',observe:'4',talk:'3',act:'2'
 }
-const intro={field:'intro',value:'등대를 취재하는 기자',reason:'장소를 좁혔다'}
-const motive={field:'motive',value:'편지 주인을 찾는다',reason:'편지와 연결했다'}
+const intro={target:'sheet.intro',value:'등대를 취재하는 기자',reason:'장소를 좁혔다'}
+const motive={target:'sheet.motive',value:'편지 주인을 찾는다',reason:'편지와 연결했다'}
 const reflection={summary:'등대와 편지에 관해 이야기했다',changes:[intro,motive]}
 
 // 방 대화의 원문과 모델이 실제로 본 문맥을 구분해서 확인한다.
@@ -121,21 +121,18 @@ test('부분 채택은 로컬 편집본의 선택한 칸만 고치고 승인판�
   await f.ok('open')
   assert.deepEqual(f.c.draft,pc)
   assert.equal(f.c.rooms.helper.cursor,0)
-  assert.deepEqual(f.c.rooms.helper.proposal.changes.map(change=>change.field),['intro','motive'])
-  await f.ok('applyReflection',{room:'helper',sheet:local,fields:['intro']})
+  assert.deepEqual(f.c.rooms.helper.proposal.changes.map(change=>change.target),['sheet.intro','sheet.motive'])
+  await f.ok('applyReflection',{room:'helper',sheet:local,fields:['sheet.intro']})
   assert.deepEqual(f.c.draft,{...local,intro:intro.value})
   assert.deepEqual(f.c.approved,pc)
   assert.equal(f.c.status,'작성 중')
   assert.equal(f.c.version,version+1)
   assert.equal(f.c.rooms.helper.cursor,2)
-  assert.ok(f.c.rooms.helper.summary.includes(reflection.summary))
-  assert.ok(f.c.rooms.helper.summary.includes(intro.value))
-  assert.doesNotMatch(f.c.rooms.helper.summary,/편지 주인을 찾는다/)
-  assert.deepEqual(f.c.rooms.helper.taken,['intro'])
-  assert.deepEqual(f.c.rooms.helper.deferred,['motive'])
+  assert.equal(f.c.rooms.helper.summary,reflection.summary)
+  assert.deepEqual(f.c.rooms.helper.lastApplied.map(e=>[e.target,e.label,e.value]),[['sheet.intro','공개 소개',intro.value]])
   assert.ok(!f.c.rooms.helper.proposal)
   assert.deepEqual(f.c.rooms.gm,other)
-  assert.equal((await f.send('applyReflection',{room:'helper',sheet:local,fields:['motive']})).ok,false)
+  assert.equal((await f.send('applyReflection',{room:'helper',sheet:local,fields:['sheet.motive']})).ok,false)
 })
 
 test('반영할 때 기준 시트나 요청 판본이 바뀌면 저장하지 않고, 버리면 원문과 시트가 남는다',async()=>{
@@ -144,9 +141,10 @@ test('반영할 때 기준 시트나 요청 판본이 바뀌면 저장하지 않
   await f.talk('group','gm','관계를 다시 정할까?','먼저 소개부터 보자')
   const rev=f.c.rev
   await f.reflect('group')
-  const p={room:'group',sheet:pc,fields:['intro']}
+  const p={room:'group',sheet:pc,fields:['sheet.intro']}
   assert.equal((await f.send('applyReflection',{...p,rev})).ok,false)
-  assert.equal((await f.send('applyReflection',{...p,sheet:{...pc,job:'교사'}})).ok,false)
+  const stale=await f.send('applyReflection',{...p,sheet:{...pc,intro:'직접 고친 소개'}})
+  assert.match(stale.error,/공개 소개 · 제안 이후 바뀌었어요/)
   await f.ok('open')
   assert.ok(f.c.rooms.group.proposal)
   const before=f.c.rooms.group.messages
@@ -161,14 +159,13 @@ test('개인방의 새 값, 수동 수정은 전에 반영했던 전체방으로
   const f=await fixture()
   await f.talk('group','gm','소개를 정할게','좋아')
   await f.reflect('group')
-  await f.ok('applyReflection',{room:'group',fields:['intro'],sheet:pc})
+  await f.ok('applyReflection',{room:'group',fields:['sheet.intro'],sheet:pc})
   await f.talk('gm','gm','다시 정할게','알겠어')
   const privateValue='개인방에서_채택한_962'
   await f.reflect('gm',{changes:[{...intro,value:privateValue}],summary:'개인요약_161'},f.c.draft)
-  await f.ok('applyReflection',{room:'gm',fields:['intro'],sheet:f.c.draft})
-  assert.equal(f.c.rooms.group.accepted.intro,null)
+  await f.ok('applyReflection',{room:'gm',fields:['sheet.intro'],sheet:f.c.draft})
   const prompt=await f.talk('group','gm','뭘 정했지?','기억나')
-  assert.match(prompt,/현재값 미공유/)
+  assert.match(prompt,/이후 다른 곳에서 바뀜/)
   assert.doesNotMatch(prompt,/개인방에서_채택한_962|개인요약_161/)
   await f.ok('save',{sheet:{...pc,intro:'수동_964'}})
   assert.doesNotMatch(await f.talk('gm','gm','수정했어','좋아'),/수동_964/)
@@ -182,7 +179,7 @@ test('요약만 반영하면 제출이나 판본 변경 없이 다음 미반영 
   await f.reflect('group')
   await f.ok('applyReflection',{room:'group',fields:[],sheet:pc})
   assert.equal(f.c.rooms.group.cursor,2)
-  assert.deepEqual(f.c.rooms.group.taken,[])
+  assert.equal(f.c.rooms.group.lastApplied.length,0)
   assert.deepEqual(f.c.draft,pc)
   assert.equal(f.c.status,'제출')
   assert.deepEqual(f.c.preparation,prep)
@@ -196,10 +193,18 @@ test('잠긴 항목이나 비밀을 대화 제안으로 덮어쓸 수 없다',as
   await f.ok('locks',{locks:['intro']})
   await f.talk('helper','helper','동기만 써 줘','좋아')
   await f.reflect('helper',{...reflection,changes:[motive]})
-  for(const field of ['intro','secret']){
+  for(const field of ['sheet.intro','sheet.secret','intro']){
     assert.equal((await f.send('applyReflection',{room:'helper',sheet:pc,fields:[field]})).ok,false)
   }
-  await f.ok('applyReflection',{room:'helper',sheet:pc,fields:['motive']})
+  // 잠근 칸이나 비밀을 바꾸는 제안은 모델 출력 단계에서 거절한다.
+  for(const target of ['sheet.intro','sheet.secret']){
+    await f.ok('discardReflection',{room:'helper'})
+    const bad={changes:[{target,value:'덮어쓰기',reason:'시험'}],summary:'시험'}
+    f.answers.push(bad,bad)
+    assert.equal((await f.send('reflect',{room:'helper',sheet:pc})).ok,false)
+    await f.reflect('helper',{...reflection,changes:[motive]})
+  }
+  await f.ok('applyReflection',{room:'helper',sheet:pc,fields:['sheet.motive']})
   assert.deepEqual(f.c.draft,{...pc,motive:motive.value})
 })
 
@@ -210,13 +215,13 @@ test('20개를 넘긴 대화는 반영 완료한 분량 이후부터 순서대�
   assert.match(first,/문의\[1\]/)
   assert.match(first,/답변\[10\]/)
   assert.doesNotMatch(first,/문의\[11\]/)
-  await f.ok('applyReflection',{room:'helper',sheet:pc,fields:['intro']})
+  await f.ok('applyReflection',{room:'helper',sheet:pc,fields:['sheet.intro']})
   assert.equal(f.c.rooms.helper.cursor,20)
   const next=await f.reflect('helper',{changes:[motive],summary:'두번째묶음_602'},f.c.draft)
   assert.match(next,/문의\[11\]/)
   assert.match(next,/답변\[11\]/)
   assert.doesNotMatch(next,/문의\[1\]|답변\[10\]/)
-  await f.ok('applyReflection',{room:'helper',sheet:f.c.draft,fields:['motive']})
+  await f.ok('applyReflection',{room:'helper',sheet:f.c.draft,fields:['sheet.motive']})
   assert.equal(f.c.rooms.helper.cursor,22)
   assert.equal(f.c.rooms.helper.messages.length,22)
 })

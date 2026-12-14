@@ -54,12 +54,12 @@ async function screen(t){
   return {get,all,click,fill,calls,answers,reads,stages,get c(){return db.list[0]}}
 }
 
-test('연결·모델과 GM 지침을 저장하고, 생성 중단과 실패를 거쳐 작성하던 말로 다시 시도한다',async t=>{
+test('연결·모델과 대화 지침을 저장하고, 생성 중단과 실패를 거쳐 작성하던 말로 다시 시도한다',async t=>{
   const f=await screen(t)
   const {get,all,click,fill,calls,answers,reads,stages}=f
   await click('응답 설정')
   await click('연결 목록 불러오기')
-  fill(get('.tt-guide select'),'gmTalk')
+  fill(get('.tt-guide select'),'talk')
   fill(all('.tt-guide select')[1],'b')
   assert.deepEqual(reads,[])
   await click('모델 목록 불러오기')
@@ -108,13 +108,13 @@ test('준비방에서 결정한 룰을 바꿔도 대화와 캠페인을 보존�
   fill(get('[data-plan=premise]'),'나루에 배가 닿는다')
   await click('캠페인 저장')
   fill(get('[data-rule=book]'),'simple@1')
-  await click('이 조합으로 변경')
-  assert.equal(f.c.build.rule.id,'simple@1')
+  await click('이 룰로 변경')
+  assert.equal(f.c.build.ruleId,'simple@1')
   assert.ok(get('[data-sheet=observe]'))
   await click('캠페인·룰')
   fill(get('[data-rule=book]'),'dw.kr@1')
-  await click('이 조합으로 변경')
-  assert.equal(f.c.build.form.id,'dw.playbook@2')
+  await click('이 룰로 변경')
+  assert.equal(f.c.build.formId,'dw.playbook@2')
   assert.equal(f.c.rooms.group.messages.length,2)
   assert.equal(f.c.plan.premise,'나루에 배가 닿는다')
   fill(get('[data-sheet=name]'),'잃어버리지 말아야 할 초안')
@@ -124,7 +124,7 @@ test('준비방에서 결정한 룰을 바꿔도 대화와 캠페인을 보존�
   assert.equal(get('[data-sheet=name]').value,'잃어버리지 말아야 할 초안')
 })
 
-test('캠페인 직접 작성과 대화 반영 후 시트·기존 초안·두 문서의 커서를 확인한다',async t=>{
+test('캠페인 직접 작성 후 한 번의 대화 반영으로 캠페인·변형·시트가 함께 바뀌고 미리보기가 다시 계산된 값을 보여 준다',async t=>{
   const f=await screen(t)
   const {get,click,fill,answers}=f
   fill(get('[data-sheet=job]'),'음유시인')
@@ -138,17 +138,23 @@ test('캠페인 직접 작성과 대화 반영 후 시트·기존 초안·두 �
   await click('캠페인 저장')
   assert.equal(f.c.plan.tone,'미스터리')
   answers.push({summary:'나루에서 시작',changes:[
-    {field:'opening',value:'나루에서 시작한다.',reason:'장소 합의'},
-    {field:'dw.extra-hp@1',value:true,reason:'체력 보정 합의'}]})
-  await click('캠페인·룰에 반영')
-  assert.match(get('.tt-reflection').textContent,/최대 HP/)
-  await click('선택한 내용 공개 적용')
-  assert.equal(f.c.rooms.group.plan.cursor,2)
-  assert.equal(f.c.rooms.group.cursor,0)
+    {target:'plan.opening',value:'나루에서 시작한다.',reason:'장소 합의'},
+    {target:'option.dw.extra-hp@1',value:true,reason:'체력 보정 합의'},
+    {target:'sheet.intro',value:'나루의 떠돌이 가수',reason:'시작 장소와 연결'}]})
+  await click('지금까지 대화 반영')
+  const preview=get('.tt-preview').textContent
+  assert.match(preview,/최대 HP 에 2 추가|최대 HP에 2 추가 · 사용 안 함 → 사용/)
+  assert.match(preview,/최대 HP · 18 → 20/)
+  assert.match(preview,/공개 소개 · 빈칸 → 나루의 떠돌이 가수/)
+  await click('선택 반영 후 저장')
+  assert.equal(f.c.rooms.group.cursor,2)
   assert.equal(f.c.plan.opening,'나루에서 시작한다.')
+  assert.equal(f.c.plan.tone,'미스터리')
+  assert.deepEqual(f.c.build.options,['dw.extra-hp@1'])
   get('.tt-choose-doc button').click()
   assert.equal(get('.tt-results strong').textContent,'20')
   assert.equal(get('[data-sheet=secret]').value,'비밀')
-  assert.match(get('.tt-reflect').textContent,/미반영 대화 2개/)
+  assert.equal(get('[data-sheet=intro]').value,'나루의 떠돌이 가수')
+  assert.match(get('.tt-reflect').textContent,/미반영 대화 0개/)
   assert.equal(get('.tt-feed button'),null)
 })

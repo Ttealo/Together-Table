@@ -7,11 +7,10 @@ const pc={
   secret:'개인기록_971',observe:'4',talk:'3',act:'2'
 }
 const guides={
-  common:'공통지침_11',assist:'작성지침_22',partner:'상담지침_33',
+  common:'공통지침_11',talk:'대화지침_22',reflect:'반영지침_33',
   friend:'친구지침_44',review:'검수지침_55'
 }
-const proposal={value:'사라진 등대의 빛을 좇는다',reason:'배경에 맞는 단서다'}
-const suggest={mode:'assist',field:'intro',sheet:pc,instruction:'등대를 써 줘'}
+const reflection={changes:[{target:'sheet.intro',value:'사라진 등대의 빛을 좇는다',reason:'배경에 맞는 단서다'}],summary:'등대'}
 const presetId='fixture-preset'
 const selection={presetId,blockIds:['style']}
 
@@ -19,7 +18,7 @@ const selection={presetId,blockIds:['style']}
 async function fixture(player='friend'){
   const storage=new Map(),reads=[],prompts=[],answers=[]
   const preset={id:presetId,name:'모의 설정',prompt_order:[
-    {id:'style',name:'문체',content:'선택본문_101',enabled:true},
+    {id:'style',name:'문체',content:'선택본문_101 {{char}}의 말투 {{user}}',enabled:true},
     {id:'history',name:'기록',content:'구조본문_102',marker:'chat_history'},
     {id:'empty',name:'빈 글',content:'  '},
     {id:'extra',name:'참고',content:'미선택본문_103',enabled:true}
@@ -67,7 +66,15 @@ async function fixture(player='friend'){
     return r
   }
   await ok('create',{title:'바닷가 마을',gm:'gm',player})
-  return {get c(){return campaign},send,ok,prompts,answers,preset,reads,
+  async function talk(room,speaker,text){
+    answers.push({text:'답장 '+text})
+    return ok('talk',{room,speaker,text})
+  }
+  async function reflect(room='helper',sheet=pc){
+    answers.push(reflection)
+    return ok('reflect',{room,sheet})
+  }
+  return {get c(){return campaign},send,ok,talk,reflect,prompts,answers,preset,reads,
     memory:()=>intercept([],{userId:'owner',chatId:'room',generationType:'normal'})}
 }
 
@@ -75,8 +82,7 @@ test('프리셋은 명시적으로 조회하고 목록·블록·모임 응답에
   const f=await fixture()
   await f.ok('open')
   await f.ok('settings',{guides})
-  f.answers.push(proposal)
-  await f.ok('suggest',suggest)
+  await f.talk('helper','helper','안녕')
   assert.deepEqual(f.reads,[])
   assert.doesNotMatch(JSON.stringify(f.prompts),/본문_10/)
   const {presets}=await f.ok('presetList')
@@ -93,58 +99,53 @@ test('선택한 본문은 저장 시점 그대로 사용하고 지침 편집·�
   f.preset.prompt_order[0].content='수정본문_104'
   await f.ok('settings',{guides:{...guides,common:'새공통지침'}})
   await f.ok('open')
-  f.answers.push(proposal,proposal)
-  await f.ok('suggest',suggest)
+  await f.talk('helper','helper','첫 질문')
   const prompt=JSON.stringify(f.prompts[0])
   assert.match(prompt,/선택본문_101/)
   assert.match(prompt,/새공통지침/)
   assert.doesNotMatch(prompt,/본문_10[2-4]|공통지침_11/)
   assert.doesNotMatch(JSON.stringify(await f.memory()),/본문_10/)
-  await f.ok('discard')
   await f.ok('settings',{guides,selection:{presetId,blockIds:[]}})
-  await f.ok('suggest',suggest)
+  await f.talk('helper','helper','둘째 질문')
   assert.doesNotMatch(JSON.stringify(f.prompts[1]),/본문_10/)
   assert.equal(f.reads.length,1)
 })
 
-test('같은 역할의 연속 생성은 앞부분이 같고 마지막에는 방금 편집한 값과 지시만 들어간다',async()=>{
+test('캐시 순서 · 고정 지침과 프리셋이 앞에, 캠페인과 이번 요청은 뒤에 들어간다',async()=>{
   const f=await fixture()
   await f.ok('settings',{guides,selection})
-  for(const n of ['첫째','둘째']){
-    f.answers.push({...proposal,comment:'이건 어때?'})
-    await f.ok('suggest',{...suggest,mode:'partner',sheet:{...pc,motive:n+'동기'},instruction:n+'요청'})
-    await f.ok('discard')
-  }
-  const [a,b]=f.prompts
-  assert.equal(f.prompts.length,2)
-  assert.ok(a.length>1)
-  assert.deepEqual(a.slice(0,-1),b.slice(0,-1))
-  const prefix=JSON.stringify(a.slice(0,-1))
-  assert.match(prefix,/공통지침_11/)
-  assert.match(prefix,/상담지침_33/)
-  assert.match(prefix,/선택본문_101/)
-  assert.match(prefix,/친구성향_456/)
-  assert.doesNotMatch(prefix,/첫째|둘째/)
-  assert.match(a.at(-1).content,/첫째동기/)
-  assert.match(b.at(-1).content,/둘째동기/)
-  assert.match(b.at(-1).content,/둘째요청/)
-  assert.doesNotMatch(JSON.stringify(b),/첫째|개인기록_971/)
+  await f.talk('gm','gm','첫째질문')
+  await f.ok('editPlan',{plan:{premise:'바뀐줄거리_301'}})
+  await f.talk('gm','gm','둘째질문')
+  await f.talk('friend','friend','셋째질문')
+  const [a,b,c]=f.prompts
+  // 시스템 지침은 캠페인이 바뀌어도, 답하는 사람이 달라도 같다.
+  assert.equal(a[0].content,b[0].content)
+  assert.equal(a[0].content,c[0].content)
+  assert.match(a[0].content,/선택본문_101 이번 답변자의 말투 나/)
+  assert.doesNotMatch(a[0].content,/바닷가 마을|진행자성향|친구성향/)
+  // 카드는 시스템 뒤, 모임 상태는 카드 뒤, 이번 요청은 맨 끝이다.
+  assert.match(a[1].content,/진행자성향_123/)
+  assert.deepEqual(a[1],b[1])
+  assert.match(a[2].content,/바닷가 마을/)
+  assert.doesNotMatch(a[2].content,/바뀐줄거리_301/)
+  assert.match(b[2].content,/바뀐줄거리_301/)
+  assert.match(a.at(-1).content,/첫째질문/)
+  assert.match(b.at(-1).content,/둘째질문/)
+  assert.doesNotMatch(JSON.stringify(b.slice(0,-1)),/둘째질문/)
 })
 
-test('작성·상담·검수·친구 생성마다 지정한 지침만 쓰고 GM 전용 정보는 검수에서만 보인다',async()=>{
+test('대화·반영·검수·친구 생성마다 지정한 지침만 쓰고 GM 전용 정보는 검수에서만 보인다',async()=>{
   const f=await fixture()
   await f.ok('settings',{guides})
-  f.answers.push({approve:true,comment:'비공개검수_975'},proposal,{...proposal,comment:'멋진데?'},
-    {...pc,name:'파도',secret:'',reason:'바다가 좋아'})
+  f.answers.push({approve:true,comment:'비공개검수_975'})
   await f.ok('submit',{sheet:pc})
   await f.ok('review')
-  await f.ok('suggest',suggest)
-  await f.ok('discard')
-  await f.ok('suggest',{...suggest,mode:'partner',field:'relation'})
-  assert.equal(f.c.suggestion.comment,'멋진데?')
-  await f.ok('discard')
+  await f.talk('gm','gm','질문')
+  await f.reflect('gm')
+  f.answers.push({...pc,name:'파도',secret:'',reason:'바다가 좋아'})
   await f.ok('friend')
-  const modes=['review','assist','partner','friend']
+  const modes=['review','talk','reflect','friend']
   assert.equal(f.prompts.length,modes.length)
   for(const [index,mode] of modes.entries()){
     const prompt=JSON.stringify(f.prompts[index])
@@ -157,98 +158,32 @@ test('작성·상담·검수·친구 생성마다 지정한 지침만 쓰고 GM 
   assert.deepEqual(f.reads,[])
 })
 
-test('잠금과 잘못된 대상, 참가자 없는 상담, 이전 판본은 모델을 부르기 전에 거절한다',async()=>{
-  const f=await fixture('')
-  const rev=f.c.rev
-  await f.ok('locks',{locks:['intro']})
-  for(const extra of [{},{field:'secret'},{field:'observe'},{field:'motive',mode:'partner'},{field:'motive',rev}]){
-    const result=await f.send('suggest',{...suggest,...extra})
-    assert.equal(result.ok,false,JSON.stringify(extra))
-  }
-  assert.equal(f.prompts.length,0)
-  await f.ok('locks',{locks:[]})
-  f.answers.push(proposal)
-  await f.ok('suggest',suggest)
-  assert.equal(f.c.suggestion.value,proposal.value)
-})
-
-test('제안을 저장하고 재진입해도 초안은 유지된다. 버리면 제안만 지워진다',async()=>{
-  const f=await fixture()
-  await f.ok('save',{sheet:pc})
-  f.answers.push(proposal)
-  const p={...suggest,requestId:'same',rev:f.c.rev}
-  await f.ok('suggest',p)
-  await f.ok('suggest',p)
-  await f.ok('open')
-  assert.equal(f.prompts.length,1)
-  assert.equal(f.c.suggestion.field,'intro')
-  assert.equal(f.c.suggestion.value,proposal.value)
-  assert.deepEqual(f.c.draft,pc)
-  await f.ok('discard')
-  assert.ok(!f.c.suggestion)
-  assert.deepEqual(f.c.draft,pc)
-  assert.equal((await f.send('accept',{sheet:pc})).ok,false)
-})
-
-test('공개 내용 변경과 오래된 채택을 거절하고, 유효한 제안만 최신 비밀과 함께 초안에 반영한다',async()=>{
-  const f=await fixture()
-  f.answers.push({approve:true,comment:'승인'},proposal)
-  await f.ok('submit',{sheet:pc})
-  await f.ok('review')
-  const {rev,version}=f.c
-  await f.ok('suggest',{...suggest,field:'motive'})
-  assert.equal((await f.send('accept',{sheet:pc,rev})).ok,false)
-  assert.equal((await f.send('accept',{sheet:{...pc,intro:'수정함'}})).ok,false)
-  await f.ok('open')
-  assert.equal(f.c.status,'승인')
-  assert.equal(f.c.suggestion.value,proposal.value)
-  const sheet={...pc,secret:'새로운 비밀'}
-  await f.ok('accept',{sheet})
-  assert.ok(!f.c.suggestion)
-  assert.deepEqual(f.c.draft,{...sheet,motive:proposal.value})
-  assert.deepEqual(f.c.approved,pc)
-  assert.deepEqual(f.c.history.at(-1).sheet,pc)
-  assert.equal(f.c.version,version+1)
-  assert.equal(f.c.status,'작성 중')
-  assert.equal(f.prompts.length,2)
-})
-
-test('블록이 사라지면 설정을 일부만 덮어쓰지 않고, 정상적인 지침 변경 후에는 기존 제안을 무효화한다',async()=>{
+test('블록이 사라지면 설정을 일부만 덮어쓰지 않고, 설정 저장은 검토 중인 반영 제안을 지우지 않는다',async()=>{
   const f=await fixture()
   await f.ok('settings',{guides,selection})
-  f.answers.push(proposal)
-  await f.ok('suggest',suggest)
+  await f.talk('helper','helper','소개 써 줘')
+  await f.reflect()
   const before=f.c
-  f.preset.prompt_order.shift()
-  assert.equal((await f.send('settings',{guides:{common:'변경'},selection})).ok,false)
+  f.preset.prompt_order=f.preset.prompt_order.filter(b=>b.id!=='style')
+  assert.equal((await f.send('settings',{guides:{...guides,common:'바뀌면안됨'},selection})).ok,false)
   await f.ok('open')
-  assert.deepEqual(f.c,before)
-  await f.ok('settings',{guides:{common:'변경'}})
-  assert.equal((await f.send('accept',{sheet:pc})).ok,false)
-  await f.ok('open')
-  assert.deepEqual(f.c.draft,before.draft)
+  assert.deepEqual(f.c.guides,before.guides)
+  assert.deepEqual(f.c.preset,before.preset)
+  await f.ok('settings',{guides:{...guides,reflect:'새반영지침'}})
+  assert.ok(f.c.rooms.helper.proposal)
+  await f.ok('applyReflection',{room:'helper',sheet:pc,fields:['sheet.intro']})
+  assert.equal(f.c.draft.intro,reflection.changes[0].value)
+  assert.equal(f.c.draft.secret,pc.secret)
 })
 
-test('다른 창의 낡은 지침은 최신 지침을 덮지 않고 같은 설정 저장은 제안을 유지한다',async()=>{
-  const f=await fixture()
-  await f.ok('settings',{baseSettings:0,guides})
-  f.answers.push(proposal)
-  await f.ok('suggest',suggest)
-  await f.ok('settings',{baseSettings:1,guides})
-  assert.equal(f.c.settingsVersion,1)
-  assert.ok(!f.c.suggestion.outdated)
-  assert.equal((await f.send('settings',{baseSettings:0,guides:{common:'과거'}})).ok,false)
+test('잠금은 공개 칸에만 걸 수 있고 다른 창의 낡은 판본으로는 아무것도 바꾸지 않는다',async()=>{
+  const f=await fixture('')
+  const rev=f.c.rev
+  for(const locks of [['secret'],['없는칸'],'intro'])assert.equal((await f.send('locks',{locks})).ok,false)
+  await f.ok('locks',{locks:['intro']})
+  assert.deepEqual(f.c.locks,['intro'])
+  assert.equal((await f.send('settings',{guides:{common:'낡은창'},rev})).ok,false)
   await f.ok('open')
-  assert.equal(f.c.guides.common,guides.common)
-})
-
-test('AI가 다른 칸을 바꾸려 하거나 상담 대사를 누락하면 초안과 판본을 보존한다',async()=>{
-  const f=await fixture()
-  await f.ok('save',{sheet:pc})
-  const before=f.c
-  f.answers.push({...proposal,comment:'잠깐',job:'작가'},proposal)
-  assert.equal((await f.send('suggest',{...suggest,mode:'partner'})).ok,false)
-  await f.ok('open')
-  assert.deepEqual(f.c,before)
-  assert.equal(f.prompts.length,2)
+  assert.notEqual(f.c.guides?.common,'낡은창')
+  assert.equal(f.prompts.length,0)
 })

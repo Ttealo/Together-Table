@@ -1,7 +1,6 @@
 // Spindle quiet calls resolve credentials inside the host. Never persist a
 // connection DTO or forward its endpoint, metadata or error body to the UI.
-const responseTalkTasks=['gmTalk','friendTalk','helperTalk']
-const responseTasks=['talk','reflect','assist','partner','friend','review','plan',...responseTalkTasks]
+export const responseTasks=['talk','reflect','friend','review']
 const responseCheck=(ok,message)=>{if(!ok)throw Error(message)}
 
 function responseText(value,limit,field){
@@ -31,9 +30,12 @@ function responseProfile(raw={}){
   return {connectionId,model,maxTokens,temperature}
 }
 
-function responseSettings(raw){
+// Saves before 0.7.0 may hold per-speaker or removed tasks. Reading keeps
+// only current tasks; a save from the panel rejects unknown keys.
+function responseSettings(raw,stored=false){
   responseKeys(raw,['default','tasks'])
-  const tasks=raw.tasks===undefined?{}:raw.tasks
+  let tasks=raw.tasks===undefined?{}:raw.tasks
+  if(stored)tasks=Object.fromEntries(Object.entries(tasks).filter(([k])=>responseTasks.includes(k)))
   responseKeys(tasks,responseTasks)
   return {default:responseProfile(raw.default),
     tasks:Object.fromEntries(Object.entries(tasks).map(([key,value])=>[key,responseProfile(value)]))}
@@ -42,10 +44,8 @@ function responseSettings(raw){
 export function responseResolve(settings,task){
   responseCheck(responseTasks.includes(task),'지원하지 않는 응답 작업이에요.')
   const result={...settings.default}
-  const path=responseTalkTasks.includes(task)?['talk',task]:[task]
-  for(const name of path){
-    const next=settings.tasks[name]
-    if(!next)continue
+  const next=settings.tasks[task]
+  if(next){
     // A model ID from a different connection may have no meaning here.
     if(next.connectionId && next.connectionId!==result.connectionId){
       result.connectionId=next.connectionId
@@ -131,7 +131,7 @@ export async function configureResponses(api,user,c,p){
 }
 
 export async function responseOptions(api,user,c,task){
-  const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{}),task)
+  const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{},true),task)
   if(connectionId)responseValidateModel(await responseConnection(api,user,connectionId),model)
   return {
     ...(connectionId?{connection_id:connectionId}:{}),

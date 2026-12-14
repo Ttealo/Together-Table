@@ -45,27 +45,29 @@ test('기존 모임과 연결 미지정 시 호스트 연결 API 없이 기존 �
   assert.deepEqual(await responseOptions({},'u',c,'talk'),normal)
   await configureResponses({},'u',c,{responses:{default:{},tasks:{reflect:{maxTokens:0,temperature:null}}}})
   assert.deepEqual(await responseOptions({},'u',c,'reflect'),{parameters:{max_tokens:2600,temperature:0.3}})
-  for(const task of ['assist','partner','friend','review','plan','gmTalk','friendTalk','helperTalk']){
-    assert.deepEqual(await responseOptions({},'u',c,task),normal)
-  }
+  for(const task of ['friend','review'])assert.deepEqual(await responseOptions({},'u',c,task),normal)
+  for(const task of ['assist','partner','plan','gmTalk'])await assert.rejects(responseOptions({},'u',c,task))
 })
 
-test('기본 → 대화 → 화자 순으로 값을 상속하고 다른 연결로 바뀔 때만 모델을 초기화한다',async()=>{
+test('작업별 값은 모임 기본을 상속하고 다른 연결로 바뀔 때만 모델을 초기화한다',async()=>{
   const {api}=host(),c={}
   await configureResponses(api,'u',c,{responses:{
     default:{connectionId:'a',model:'first',maxTokens:1200,temperature:1.2},
-    tasks:{
-      talk:{maxTokens:1900,temperature:0},gmTalk:{model:'second'},
-      helperTalk:{connectionId:'b',temperature:0.5},friendTalk:{connectionId:'a',maxTokens:0},
-      plan:{connectionId:'b',maxTokens:3800,model:'plan-model'}
-    }
+    tasks:{talk:{maxTokens:1900,temperature:0},reflect:{connectionId:'b',maxTokens:3800},friend:{model:'second'}}
   }})
   const check=async(task,id,parameters)=>assert.deepEqual(await responseOptions(api,'u',c,task),{connection_id:id,parameters})
-  await check('gmTalk','a',{max_tokens:1900,temperature:0,model:'second'})
-  await check('friendTalk','a',{max_tokens:1900,temperature:0,model:'first'})
-  await check('helperTalk','b',{max_tokens:1900,temperature:0.5})
+  await check('talk','a',{max_tokens:1900,temperature:0,model:'first'})
+  await check('reflect','b',{max_tokens:3800,temperature:1.2})
+  await check('friend','a',{max_tokens:1200,temperature:1.2,model:'second'})
   await check('review','a',{max_tokens:1200,temperature:1.2,model:'first'})
-  await check('plan','b',{max_tokens:3800,temperature:1.2,model:'plan-model'})
+})
+
+test('0.6.0 모임에 남은 화자별·삭제된 작업 설정은 읽을 때 무시하고 저장 화면에서는 거절한다',async()=>{
+  const {api}=host()
+  const c={responses:{default:{connectionId:'a',model:'first',maxTokens:0,temperature:null},
+    tasks:{gmTalk:{connectionId:'b',model:'old',maxTokens:0,temperature:null},plan:{connectionId:'b',model:'',maxTokens:0,temperature:null}}}}
+  assert.deepEqual(await responseOptions(api,'u',c,'talk'),{connection_id:'a',parameters:{model:'first',max_tokens:1600,temperature:0.7}})
+  await assert.rejects(configureResponses(api,'u',c,{responses:c.responses}))
 })
 
 test('다른 사용자, 삭제된 연결 및 잘못된 설정은 이전 설정을 보존하고 기본 연결로 후퇴하지 않는다',async()=>{
@@ -76,11 +78,11 @@ test('다른 사용자, 삭제된 연결 및 잘못된 설정은 이전 설정�
   for(const value of [{connectionId:'gone'},{temperature:-1},{temperature:2.1},{temperature:NaN},
     {maxTokens:1.5},{maxTokens:65537},{model:'wrong\nmodel'},{model:'x'.repeat(257)},
     {connectionId:'r',model:'x'},{api_key:'bad'}]){
-    await assert.rejects(save({tasks:{gmTalk:value}}))
+    await assert.rejects(save({tasks:{talk:value}}))
     assert.deepEqual(c.responses,saved)
   }
   await assert.rejects(save({tasks:{wrong:{}}}))
-  await assert.rejects(responseOptions(api,'v',c,'plan'),/연결/)
+  await assert.rejects(responseOptions(api,'v',c,'reflect'),/연결/)
   rows.shift()
   await assert.rejects(responseOptions(api,'u',c,'review'),/연결/)
   await assert.rejects(listResponseModels(api,'u','a'),/연결/)

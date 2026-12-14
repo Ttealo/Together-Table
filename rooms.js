@@ -1,9 +1,27 @@
-// Each room owns its transcript, accepted summary and in-flight proposal.
-// A conversation by itself never changes a PC or the session record.
+import {houseOptions} from './packs.js'
+import {buildSheet,sheetKit} from './rules.js'
+
+// Each room owns its transcript and a summary. A conversation by itself never
+// changes a PC or the campaign. One reflection reads the room's unreflected
+// messages and may propose changes to every shared document at once:
+//   sheet.<field>   a public sheet field          (string)
+//   pick.<group>    a starting choice group       (array of option ids or texts)
+//   plan.<key>      the public campaign document  (string)
+//   option.<id>     a rule variant                (boolean)
+// The user picks which changes to keep and sees the result before saving.
 export const roomBatch = 20
+export const roomKeep = 200
+export const planLabels={
+  premise:'캠페인 줄거리',
+  tone:'분위기',
+  opening:'시작 상황',
+  agreements:'합의한 하우스 룰 메모'
+}
 function roomCheck(ok,message){
   if(!ok)throw Error(message)
 }
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+const publicPlan=c=>Object.fromEntries(Object.keys(planLabels).map(k=>[k,c.plan?.[k]??'']))
 
 export function roomOptions(c){
   const rooms=[{id:'gm',label:'GM · '+c.gm.name,speakers:['gm']}]
@@ -15,138 +33,315 @@ export function roomOptions(c){
   return rooms
 }
 
+// Rooms saved before 0.7.0 kept separate sheet and campaign cursors and
+// proposals. Keep the transcript and summaries; re-read anything either
+// document had not yet consumed and drop proposals in the old format.
+export function normalizeRoom(r){
+  if(!r)return {messages:[],cursor:0,summary:''}
+  if(r.plan){
+    r.cursor=Math.min(r.cursor||0,r.plan.cursor||0)
+    if(r.plan.summary)r.summary=[r.summary,'캠페인 정리 · '+r.plan.summary].filter(Boolean).join('\n')
+  }
+  for(const key of ['plan','accepted','taken','deferred','note'])delete r[key]
+  if(r.proposal&&r.proposal.format!==2)delete r.proposal
+  r.lastApplied=(r.lastApplied||[]).filter(e=>e.target||e.field).map(e=>e.target?e:
+    {target:'sheet.'+e.field,label:e.field,value:null,reason:e.reason,at:e.at,version:e.version})
+  r.cursor??=0
+  r.summary??=''
+  return r
+}
+
+// Replacing a blank sheet's rules is reversible. Once anything was written,
+// submitted or shared, a new rule set would reinterpret the values.
+export function blankForBuild(c){
+  return c.status==='작성 중'&&c.version===1&&!c.friend&&!c.approved&&!c.history?.length&&!c.preparation&&
+    !Object.values(c.draft).some(v=>typeof v==='string'?v:v&&Object.keys(v).length)&&!c.locks?.length&&
+    !Object.values(c.rooms||{}).some(room=>room.proposal)
+}
+export function changeBlankBuild(c,p){
+  roomCheck(blankForBuild(c),'시트가 비어 있고 고정한 칸이나 미처리 제안이 없을 때만 룰을 바꿀 수 있어요.')
+  roomCheck(typeof p.ruleId==='string','사용할 룰을 선택해 주세요.')
+  const next=buildSheet(p.ruleId,p.changes??[])
+  if(same(c.build,next))return false
+  c.build=next
+  c.draft=Object.fromEntries(sheetKit(next).fields.map(f=>[f.key,'']))
+  return true
+}
+// Variants change calculations, so they stay open only before the first
+// submission and before a friend's PC exists.
+export function canChangeRules(c){
+  return !!c.build&&c.status==='작성 중'&&c.version===1&&!c.history?.length&&!c.approved&&!c.friend&&!c.preparation&&
+    houseOptions.some(o=>o.base===c.build.ruleId)
+}
+
+function planValue(value,label,limit=1200,empty=false){
+  roomCheck(typeof value==='string' && value.length<=limit && (empty||value.trim()),
+    label+' 항목은 '+(empty?'': '한 글자 이상, ')+limit+'자 이내로 작성해 주세요.')
+  return value.trim()
+}
+// Direct edit of the campaign document. Text is a public note; only known
+// variant ids change calculations.
+export function savePlan(c,fields,ids){
+  roomCheck(fields&&typeof fields==='object'&&!Array.isArray(fields)&&Object.keys(fields).every(k=>Object.hasOwn(planLabels,k)),
+    '캠페인 항목을 확인해 주세요.')
+  const current=publicPlan(c),next={...current}
+  for(const [k,v] of Object.entries(fields))next[k]=planValue(v,planLabels[k],1200,true)
+  let changed=false
+  if(ids!==undefined&&!same([...ids].sort(),[...c.build.options].sort())){
+    roomCheck(canChangeRules(c),'첫 제출이나 친구 PC 작성 이후에는 변형을 바꿀 수 없어요.')
+    c.build=buildSheet(c.build.ruleId,ids)
+    changed=true
+  }
+  if(!same(next,current)){c.plan=next;changed=true}
+  return changed
+}
+
+// ---- reflection targets -------------------------------------------------
+
+function snapshot(c,kit,sheet){
+  return {sheet:kit.visible(sheet)||{},plan:publicPlan(c),options:[...c.build.options]}
+}
+function valueAt(state,target){
+  const [kind,key]=splitTarget(target)
+  if(kind==='sheet')return state.sheet[key]??''
+  if(kind==='pick')return state.sheet.picks?.[key]??[]
+  if(kind==='plan')return state.plan[key]??''
+  return state.options.includes(key)
+}
+function splitTarget(target){
+  const i=typeof target==='string'?target.indexOf('.'):-1
+  return i>0?[target.slice(0,i),target.slice(i+1)]:['','']
+}
+function pickGroups(kit,sheet){
+  return kit.start?kit.start.view(sheet).groups:[]
+}
+
+// What the editor may touch in this room, given locks and the table state.
+export function reflectionScope(c,kit,sheet){
+  const locks=c.locks||[]
+  const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
+    picks:{},plan:planLabels,options:{}}
+  for(const g of pickGroups(kit,sheet)){
+    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,
+      options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
+  }
+  if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
+  return scope
+}
+function allowed(scope,target){
+  const [kind,key]=splitTarget(target)
+  const map={sheet:scope.sheet,pick:scope.picks,plan:scope.plan,option:scope.options}[kind]
+  return !!map&&Object.hasOwn(map,key)
+}
+
+export function targetLabel(kit,target){
+  const [kind,key]=splitTarget(target)
+  if(kind==='sheet')return kit.labels[key]||key
+  if(kind==='plan')return planLabels[key]||key
+  if(kind==='option')return houseOptions.find(o=>o.id===key)?.label||key
+  if(kind==='pick'){
+    const group=kit.start&&findGroup(kit,key)
+    return group?.label||key
+  }
+  return target
+}
+function findGroup(kit,key){
+  const data=kit.start.data
+  for(const source of [data.moves,data.spells,data.gear])
+    for(const job of Object.values(source||{}))for(const g of job?.groups||[])if(g.key===key)return g
+  return null
+}
+export function describeValue(kit,sheet,target,value){
+  const [kind,key]=splitTarget(target)
+  if(kind==='option')return value?'사용':'사용 안 함'
+  if(kind==='pick'){
+    if(!value?.length)return '선택 없음'
+    const group=pickGroups(kit,sheet).find(g=>g.key===key)||findGroup(kit,key)
+    if(group?.text)return value.join(', ')
+    return value.map(id=>group?.options?.find(o=>o.id===id)?.label||id).join(', ')
+  }
+  return value||'빈칸'
+}
+
+// Apply the given changes to a snapshot. Side effects follow the editor:
+// a new job clears its old choices, a new race drops what no longer fits.
+// Returns the next state; throws when the combination is not allowed.
+export function project(c,kit,state,changes){
+  const sheet={...state.sheet,...(state.sheet.picks?{picks:{...state.sheet.picks}}:{})}
+  const plan={...state.plan}
+  let options=[...state.options]
+  const effects=[]
+  const picks=changes.filter(x=>splitTarget(x.target)[0]==='pick')
+  for(const {target,value} of changes){
+    const [kind,key]=splitTarget(target)
+    if(kind==='sheet')sheet[key]=value
+    if(kind==='plan')plan[key]=value
+    if(kind==='option')options=value?[...new Set([...options,key])]:options.filter(id=>id!==key)
+  }
+  let nextKit=kit
+  if(!same([...options].sort(),[...state.options].sort())){
+    nextKit=sheetKit(buildSheet(c.build.ruleId,houseOptions.filter(o=>options.includes(o.id)).map(o=>o.id)))
+  }
+  if(kit.start){
+    const jobChanged=sheet.job!==state.sheet.job
+    if(jobChanged){
+      roomCheck(!picks.length,'직업을 바꾸는 제안과 이전 직업의 선택 제안은 함께 반영할 수 없어요. 직업만 먼저 반영해 주세요.')
+      if(Object.keys(sheet.picks||{}).length)effects.push('직업이 바뀌어 이전 직업의 선택과 장비를 비워요.')
+      delete sheet.picks
+    }else{
+      for(const {target,value} of picks){
+        const key=splitTarget(target)[1]
+        sheet.picks??={}
+        if(value.length)sheet.picks[key]=value
+        else delete sheet.picks[key]
+      }
+      if(sheet.race!==state.sheet.race&&sheet.picks){
+        const kept=kit.start.prune(sheet)
+        if(JSON.stringify(kept)!==JSON.stringify(sheet.picks))effects.push('새 종족에 맞지 않는 선택을 해제해요.')
+        sheet.picks=kept
+      }
+      if(sheet.picks&&!Object.keys(sheet.picks).length)delete sheet.picks
+    }
+    if(sheet.picks){
+      const groups=pickGroups(kit,sheet)
+      for(const key of Object.keys(sheet.picks)){
+        const g=groups.find(x=>x.key===key)
+        roomCheck(g&&!g.invalid,(g?.issue||targetLabel(kit,'pick.'+key)+' · 지금 시트에서 고를 수 없어요.')+
+          ' 함께 바뀌어야 하는 항목도 체크해 주세요.')
+      }
+    }
+  }
+  for(const [key,value] of Object.entries(sheet)){
+    if(key==='picks'||value===state.sheet[key])continue
+    const options=nextKit.values(key,sheet)
+    roomCheck(!options||!value||options.includes(value),nextKit.labels[key]+' · 허용되지 않은 값이에요.')
+    roomCheck(!nextKit.rule.unique.includes(key)||!value||c.friend?.[key]!==value,
+      nextKit.labels[key]+' · '+value+'은 다른 PC가 이미 골랐어요.')
+  }
+  const choice=nextKit.rule.choices
+  if(choice&&sheet[choice.key]!==state.sheet[choice.key]&&
+    choice.depends.some(k=>sheet[k]&&!nextKit.values(k,sheet).includes(sheet[k])))
+    effects.push('새 '+nextKit.labels[choice.key]+'에서 고를 수 없는 '+choice.depends.map(k=>nextKit.labels[k]).join('·')+'은 시트에서 다시 골라야 해요.')
+  return {state:{sheet,plan,options},kit:nextKit,effects}
+}
+
+// Shared by the review screen and the save path, so what the user sees is
+// exactly what gets stored.
+export function previewReflection(c,kit,sheet,proposal,selected){
+  const now=snapshot(c,kit,sheet)
+  const chosen=proposal.changes.filter(x=>selected.includes(x.target))
+  const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
+  const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
+    .map(x=>targetLabel(kit,x.target))
+  const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
+  let error=stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
+    locked.length?locked.join(', ')+' · 고정한 칸이에요.':
+    closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
+  let result=null
+  if(!error){
+    try{result=project(c,kit,now,chosen)}catch(e){error=e.message}
+  }
+  const changes=chosen.map(x=>({target:x.target,label:targetLabel(kit,x.target),
+    before:describeValue(kit,now.sheet,x.target,valueAt(now,x.target)),
+    after:describeValue(kit,result?.state.sheet||now.sheet,x.target,x.value)}))
+  const stats=[]
+  if(result&&chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))){
+    const before=kit.derived(now.sheet),after=result.kit.derived(result.state.sheet)
+    for(const stat of after){
+      const old=before.find(x=>x.label===stat.label)
+      if(String(old?.value)!==String(stat.value))stats.push(stat.label+' · '+(old?.value??'–')+' → '+stat.value)
+    }
+  }
+  return {now,result,changes,effects:result?.effects||[],stats,error}
+}
+
+// ---- model output ---------------------------------------------------------
+
 function roomText(value,label,limit=1000){
   roomCheck(typeof value==='string' && value.trim() && value.length<=limit,
     label+' 내용을 1~'+limit+'자로 작성해 주세요.')
   return value.trim()
 }
-
 function roomShape(data,keys){
   roomCheck(data && typeof data==='object' && !Array.isArray(data) &&
     Object.keys(data).every(k=>keys.includes(k)) && keys.every(k=>Object.hasOwn(data,k)),
     '응답 형식이 맞지 않아요.')
 }
-
-function roomProposal(data,editable,kit,base,other){
+function parseReflection(data,c,kit,state,scope){
   roomShape(data,['changes','summary'])
+  roomCheck(Array.isArray(data.changes)&&data.changes.length<=40,'제안 목록을 확인해 주세요.')
   const seen=new Set()
-  roomCheck(Array.isArray(data.changes) && data.changes.length<=Object.keys(editable).length,
-    '선택할 수 있는 항목만 제안해 주세요.')
   const changes=data.changes.map(item=>{
-    roomShape(item,['field','value','reason'])
-    const {field}=item
-    roomCheck(typeof field==='string' && Object.hasOwn(editable,field) && !seen.has(field),
+    roomShape(item,['target','value','reason'])
+    const {target}=item
+    roomCheck(typeof target==='string'&&allowed(scope,target)&&!seen.has(target),
       '고정된 항목, 허용되지 않은 항목 또는 중복된 제안이 있어요.')
-    seen.add(field)
-    const value=kit.scores.keys.includes(field)&&Number.isInteger(item.value)?String(item.value):item.value
-    return {field,value:roomText(value,'제안',600),reason:roomText(item.reason,'이유',600)}
+    seen.add(target)
+    const [kind,key]=splitTarget(target)
+    let value=item.value
+    if(kind==='sheet'){
+      if(kit.scores.keys.includes(key)&&Number.isInteger(value))value=String(value)
+      roomCheck(typeof value==='string'&&value.length<=600,'시트 값은 600자 이내 문자열이에요.')
+      value=value.trim()
+    }else if(kind==='plan')value=planValue(value,planLabels[key])
+    else if(kind==='option')roomCheck(typeof value==='boolean','변형은 true 또는 false로 제안해 주세요.')
+    else{
+      roomCheck(Array.isArray(value)&&value.length<=16&&value.every(v=>typeof v==='string'&&v.trim()&&v.length<=600),
+        '선택은 ID 배열로 제안해 주세요.')
+      value=[...new Set(value.map(v=>v.trim()))]
+    }
+    roomCheck(!same(value,valueAt(state,target)),'현재 값과 같은 제안이 있어요.')
+    return {target,value,reason:roomText(item.reason,'이유',600)}
   })
-  const projected={...base,...Object.fromEntries(changes.map(v=>[v.field,v.value]))}
-  for(const {field,value} of changes){
-    const options=kit.values(field,projected)
-    roomCheck(!options||options.includes(value),'허용되지 않은 선택지예요.')
-    roomCheck(!kit.rule.unique.includes(field)||other?.[field]!==value,'이미 선택한 값이에요.')
-  }
+  // Every proposal must be adoptable as a whole. Users may still pick a part.
+  project(c,kit,state,changes)
   return {changes,summary:roomText(data.summary,'요약')}
 }
 
-// A room can only know values adopted there. A later edit withdraws the
-// previous value permanently, even if another room later restores the text.
-export function refreshRoomValues(c,tools){
-  if(!c.rooms)return
-  const current=tools.visible(c.draft)||{}
-  for(const r of Object.values(c.rooms)){
-    if(!r.note)continue
-    const label=key=>tools.editable[key]||key
-    const now=Object.keys(r.accepted).map(k=>{
-      if(!Object.hasOwn(tools.editable,k)||!Object.hasOwn(current,k)||r.accepted[k]!==current[k]){
-        r.accepted[k]=null
-      }
-      return label(k)+' · '+(r.accepted[k]??'이후 직접 변경됨 · 현재값 미공유')
-    })
-    r.summary=[
-      '이 방에서 반영한 항목 · 현재 저장·제출본 우선',
-      ...(now.length?now:['없음']),
-      '이번 채택 · '+(r.taken.map(label).join(', ')||'없음'),
-      '이번 보류 · '+(r.deferred.map(label).join(', ')||'없음'),
-      '대화 요약 · 보류하거나 바꾼 내용은 미확정',
-      r.note
-    ].join('\n')
-  }
+// ---- room actions ---------------------------------------------------------
+
+function trimRoom(r){
+  const drop=Math.min(r.messages.length-roomKeep,r.cursor)
+  if(drop<=0)return
+  r.messages.splice(0,drop)
+  r.cursor-=drop
+  r.trimmed=(r.trimmed||0)+drop
 }
 
-async function roomApply(c,p,r,tools,locks){
-  const candidate=r.proposal
-  roomCheck(candidate,'먼저 이 방의 대화를 정리해 주세요.')
-  const sheet=tools.read(p.sheet??c.draft)
-  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
-  const stored=tools.visible(c.draft)
-  roomCheck(candidate.from===r.cursor && candidate.settingsVersion===(c.settingsVersion||0)
-    && (candidate.planVersion||0)===(c.planVersion||0)
-    && same(candidate.locks,locks) && same(candidate.base,tools.visible(sheet))
-    && (same(candidate.stored,stored)||same(candidate.base,stored)),
-    '시트나 잠금, 지침이 바뀌었어요. 제안을 버리고 다시 정리해 주세요.')
-  const fields=p.fields
-  roomCheck(Array.isArray(fields) && new Set(fields).size===fields.length &&
-    fields.every(k=>Object.hasOwn(tools.editable,k) && !locks.includes(k) &&
-      candidate.changes.some(item=>item.field===k)), '제안에 있는 항목만 선택해 주세요.')
-  const selected=candidate.changes.filter(item=>fields.includes(item.field))
-  for(const {field,value} of selected)sheet[field]=value
-  if(tools.start&&sheet.picks){
-    if(sheet.job!==candidate.base.job)delete sheet.picks
-    else if(sheet.race!==candidate.base.race){
-      const picks=tools.start.prune(sheet)
-      if(Object.keys(picks).length)sheet.picks=picks
-      else delete sheet.picks
-    }
-  }
-  if(selected.length)await tools.save(sheet)
-  r.taken=selected.map(item=>item.field)
-  r.deferred=candidate.changes.filter(item=>!fields.includes(item.field)).map(item=>item.field)
-  r.accepted??={}
-  const saved=tools.visible(c.draft)||{}
-  for(const key of r.taken)r.accepted[key]=saved[key]??null
-  r.note=candidate.summary
-  if(selected.length){
-    // Preserve the witnesses and transcript range, not a guessed sole author.
-    const {from,to}=candidate
-    const participants=[...new Set(r.messages.slice(from,to).map(m=>m.role))]
-    const at=Date.now()
-    r.lastApplied=selected.map(({field,reason})=>({field,reason,at,participants,from,to,version:c.version}))
-  }
-  r.cursor=candidate.to
-  delete r.proposal
-  refreshRoomValues(c,tools)
+function memory(c,kit,r){
+  const state=snapshot(c,kit,c.draft)
+  return (r.lastApplied||[]).slice(-12).map(e=>{
+    const changed=e.value!==null&&!same(valueAt(state,e.target),e.value)
+    return {item:e.label,reason:e.reason,...(changed?{later:'이후 다른 곳에서 바뀜'}:{})}
+  })
 }
 
 export async function roomAction(c,p,model,tools){
   const option=roomOptions(c).find(item=>item.id===p.room)
   roomCheck(option,'참여할 수 있는 방을 골라 주세요.')
-  const r=c.rooms?.[option.id]??{messages:[],cursor:0,summary:''}
-  const locks=[...(c.locks||[])].sort()
+  const r=normalizeRoom(c.rooms?.[option.id])
   if(p.type==='discardReflection'){
     roomCheck(r.proposal,'버릴 제안이 없어요.')
     delete r.proposal
+    c.rooms[option.id]=r
     return
   }
-  if(p.type==='applyReflection')return roomApply(c,p,r,tools,locks)
-  roomCheck(!r.proposal&&!r.plan?.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  if(p.type==='applyReflection')return roomApply(c,p,r,option,tools)
+  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  refreshRoomValues(c,tools)
-  const lastApplied=(r.lastApplied||[]).map(entry=>({...entry,superseded:r.accepted[entry.field]==null}))
-  const context={room:option.id,participants,summary:r.summary,lastApplied}
+  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r)}
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
     const last=r.messages.at(-1)
-    if(retry)roomCheck(r.messages.length>=2 && r.messages.at(-2).role==='me' &&
-      Math.max(r.cursor,r.plan?.cursor||0)<=r.messages.length-2,'이미 반영한 답변은 다시 받을 수 없어요.')
+    if(retry)roomCheck(r.messages.length>=2 && r.messages.at(-2).role==='me' && r.cursor<=r.messages.length-2,
+      '이미 반영한 답변은 다시 받을 수 없어요.')
     const speaker=retry?last.role:p.speaker
     roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
     const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
     const history=retry?r.messages.slice(0,-2):r.messages
-    const latest={...context,speaker,messages:history.slice(-roomBatch),text,planSummary:r.plan?.summary||''}
+    const latest={...context,speaker,messages:history.slice(-roomBatch),text}
     if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
     const answer=await model('talk',actors[speaker],latest,data=>{
@@ -154,30 +349,66 @@ export async function roomAction(c,p,model,tools){
       return roomText(data.text,'답변')
     })
     if(retry)last.text=answer
-    else r.messages.push({role:'me',text},{role:speaker,text:answer})
+    else{
+      r.messages.push({role:'me',text},{role:speaker,text:answer})
+      trimRoom(r)
+    }
   }else{
     roomCheck(p.type==='reflect','지원하지 않는 대화 작업이에요.')
     const from=r.cursor,to=Math.min(r.messages.length,from+roomBatch)
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
-    const base=tools.visible(tools.read(p.sheet??c.draft))
-    const editable=Object.fromEntries(Object.entries(tools.editable).filter(([k])=>!locks.includes(k)))
-    const unavailable=Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]]))
-    const latest={...context,speaker:'helper',sheet:base,editable,unavailable,
+    const sheet=tools.read(p.sheet??c.draft)
+    const state=snapshot(c,tools,sheet)
+    const scope=reflectionScope(c,tools,sheet)
+    const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
+      editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       messages:r.messages.slice(from,to)}
-    if(tools.start)latest.starting=tools.start.lines(base)
-    const answer=await model('reflect',null,latest,data=>roomProposal(data,editable,tools,base,c.friend))
-    r.proposal={...answer,from,to,base,stored:tools.visible(c.draft),locks,
-      settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
+    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
+    const base={}
+    for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
+    r.proposal={format:2,...answer,from,to,base}
   }
   c.rooms??={}
   c.rooms[option.id]=r
 }
 
+async function roomApply(c,p,r,option,tools){
+  const candidate=r.proposal
+  roomCheck(candidate,'먼저 이 방의 대화를 정리해 주세요.')
+  const fields=p.fields
+  roomCheck(Array.isArray(fields)&&new Set(fields).size===fields.length&&
+    fields.every(t=>candidate.changes.some(x=>x.target===t)),'제안에 있는 항목만 선택해 주세요.')
+  const sheet=tools.read(p.sheet??c.draft)
+  const view=previewReflection(c,tools,sheet,candidate,fields)
+  roomCheck(!view.error,view.error)
+  const chosen=candidate.changes.filter(x=>fields.includes(x.target))
+  if(chosen.length){
+    const {state}=view.result
+    if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
+    if(!same(state.plan,publicPlan(c)))c.plan=state.plan
+    if(chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))||!same(tools.visible(sheet),tools.visible(c.draft))){
+      const next={...sheet,...state.sheet}
+      if(!state.sheet.picks)delete next.picks
+      await tools.save(tools.read(next))
+    }
+    const at=Date.now()
+    r.lastApplied=[...(r.lastApplied||[]),...chosen.map(x=>({target:x.target,label:targetLabel(tools,x.target),
+      value:x.value,reason:x.reason,at,version:c.version}))].slice(-40)
+    const labels=chosen.map(x=>targetLabel(tools,x.target)).join(', ')
+    c.log.push({text:option.label+' · 대화 반영 · '+labels,kind:'contribution',at,version:c.version})
+    if(option.id==='friend')c.lastHelp=labels
+  }
+  r.summary=candidate.summary
+  r.cursor=candidate.to
+  delete r.proposal
+  c.rooms[option.id]=r
+  return chosen.length>0
+}
+
 export function updatePreparation(c,tools){
-  refreshRoomValues(c,tools)
   if(!['제출','보완 요청','승인'].includes(c.status))return
   const sheet=tools.visible(c.draft)
-  const lines=[c.me.name+'의 PC · '+sheet.name+(sheet.job?' ('+sheet.job+')':''),tools.rule.name+' · '+[tools.form.name,...tools.changes].join(' / ')]
+  const lines=[c.me.name+'의 PC · '+sheet.name+(sheet.job?' ('+sheet.job+')':''),tools.rule.name+(tools.changes.length?' · '+tools.changes.join(' / '):'')]
   for(const [key,label] of Object.entries(tools.editable)){
     if(['name','job'].includes(key)||tools.scores.keys.includes(key))continue
     if(sheet[key])lines.push(label+' · '+sheet[key])

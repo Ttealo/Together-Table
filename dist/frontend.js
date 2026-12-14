@@ -40,109 +40,36 @@ export const ruleBooks=[
 
 // Form fields describe presentation, privacy and editing capabilities.
 // Requirement/validation, choices and derived values belong to the rules.
+// Each rule has exactly one sheet form. Stored tables keep only the ids.
 const textField=(key,label,options={})=>({key,label,...options})
 const identity=[textField('name','PC 이름'),textField('job','직업')]
-const background=[
-  textField('intro','공개 소개',{long:true,assist:true}),
-  textField('motive','동기',{assist:true}),
-  textField('relation','관계',{assist:true})
-]
 const secretField=textField('secret','GM에게만 전할 비밀',{long:true,audience:'gm'})
 const abilityFields=entries=>Object.entries(entries).map(([key,label],index)=>textField(key,label,index?{}:{group:'능력치'}))
-const dwFields=[
-  ...identity,textField('race','종족'),textField('alignment','공개할 가치관'),
-  ...abilityFields({str:'근력',dex:'민첩성',con:'체력',int:'지능',wis:'지혜',cha:'매력'}),
-  {...background[0],group:'인물과 인연'},background[1],{...background[2],label:'인연'},
-  textField('focus','직업별 선택과 시작 액션',{long:true,assist:true,usesHint:true}),
-  textField('gear','장비 메모',{long:true}),secretField
-]
 
-// These are writing prompts for one form, not additional mandatory rules.
-// All jobs use the same three visible fields. No hidden per-job draft is sent.
-const jobPrompts={
-  도적:{
-    focus:'덫 전문가로서 주로 살피는 단서',
-    specialization:'선택한 독 한 종류와 시작 보유량',
-    starting:'일행과 상의할 첫 임무와 시도할 수법'
-  },
-  드루이드:{
-    focus:'신령과 결연한 지형 한 곳',
-    specialization:'변신해도 남는 신체의 증표',
-    starting:'그 땅에 사는 동물과 첫 변신 후보'
-  },
-  마법사:{
-    focus:'주문서에 배운 1레벨 주문 세 가지',
-    specialization:'종족 특전과 간편주문',
-    starting:'준비한 주문 목록 · 1레벨 시작 시 간편주문 외 레벨 합계 2 이하'
-  },
-  사냥꾼:{
-    focus:'동물 친구의 이름과 종류',
-    specialization:'동물의 사나움·교활함·장갑·본능',
-    starting:'동물의 특성, 추가 훈련과 약점'
-  },
-  사제:{
-    focus:'섬기는 신의 이름과 관장 영역',
-    specialization:'핵심 교리 한 가지와 탄원의 조건',
-    starting:'예배로 받은 준비 주문과 암송주문을 나눠 기록'
-  },
-  성기사:{
-    focus:'신성한 임무를 맡는다면 그 목적과 대상',
-    specialization:'임무에 필요한 축복 후보 두 가지까지',
-    starting:'GM이 정할 맹세와 아직 논의 중인 조건'
-  },
-  음유시인:{
-    focus:'시인의 학식으로 고른 전문 분야 한 가지',
-    specialization:'악기와 즐겨 연주하는 곡',
-    starting:'마법의 곡조로 누구에게 어떤 도움을 줄지'
-  },
-  전사:{
-    focus:'인물의 상징인 고유병기의 이름과 외형',
-    specialization:'시트에 적을 특징과 태그',
-    starting:'종족 특전과 동료에게 알려 줄 내 역할'
-  }
-}
-
-const jobMemo=(key,label)=>textField(key,label,{long:true,assist:true,jobPrompt:true})
-const dwPlaybook={
-  id:'dw.playbook@1',family:'dw',name:'던전월드 직업 시트',jobPrompts,
-  fields:[
-    ...identity,textField('race','종족'),textField('alignment','공개할 가치관'),
-    textField('look','외모',{long:true,assist:true,placeholder:'눈빛과 머리, 옷차림, 체격 등 첫인상'}),
-    ...abilityFields({str:'근력',dex:'민첩성',con:'체력',int:'지능',wis:'지혜',cha:'매력'}),
-    {...jobMemo('focus','직업 핵심 선택'),group:'직업과 시작 액션'},
-    jobMemo('specialization','세부 선택'),jobMemo('starting','시작 준비'),
-    textField('gear','시작 장비와 소지품',{long:true,placeholder:'고른 장비, 무게와 수량을 적어 두세요.'}),
-    {...background[0],group:'소개와 인연'},
-    {...background[1],long:true},
-    textField('alignmentNote','가치관을 드러낼 행동',{long:true,assist:true,placeholder:'동료에게 공개할 행동만 적어 주세요.'}),
-    {...background[2],long:true,label:'인연',placeholder:'상대 PC와 의논한 관계를 한 줄에 하나씩 적어 주세요.'},
-    {...secretField,group:'GM 전용'}
-  ]
-}
-const dwCreation={
-  id:'dw.playbook@2',family:'dw',name:'던전월드 · 1레벨 캐릭터',startId:'dw.start@1',
-  fields:[
-    ...dwPlaybook.fields.filter(f=>!f.jobPrompt&&f.key!=='gear').flatMap(f=>f.key==='intro'?[
-      textField('focus','시작 액션과 장비 메모',{group:'모험 준비',long:true,assist:true,
-        placeholder:'어떻게 힘을 얻었나요? 물건에 얽힌 사연이나 GM과 상의할 점을 적어도 좋아요.'}),f
-    ]:[f])
-  ]
-}
 export const sheetForms=[
-  {id:'dw.pc@1',family:'dw',name:'기본 시트',fields:dwFields},
-  {id:'dw.story@1',family:'dw',name:'이야기 시트 · 고향과 말버릇 추가',
-    fields:[...dwFields.slice(0,-1),textField('hometown','고향',{assist:true}),textField('habit','말버릇',{assist:true}),secretField]},
-  dwPlaybook,dwCreation,
+  {id:'dw.playbook@2',family:'dw',name:'던전월드 · 1레벨 캐릭터',startId:'dw.start@1',fields:[
+    ...identity,textField('race','종족'),textField('alignment','공개할 가치관'),
+    textField('look','외모',{long:true,placeholder:'눈빛과 머리, 옷차림, 체격 등 첫인상'}),
+    ...abilityFields({str:'근력',dex:'민첩성',con:'체력',int:'지능',wis:'지혜',cha:'매력'}),
+    textField('focus','시작 액션과 장비 메모',{group:'모험 준비',long:true,
+      placeholder:'어떻게 힘을 얻었나요? 물건에 얽힌 사연이나 GM과 상의할 점을 적어도 좋아요.'}),
+    textField('intro','공개 소개',{long:true,group:'소개와 인연'}),
+    textField('motive','동기',{long:true}),
+    textField('alignmentNote','가치관을 드러낼 행동',{long:true,placeholder:'동료에게 공개할 행동만 적어 주세요.'}),
+    textField('relation','인연',{long:true,placeholder:'상대 PC와 의논한 관계를 한 줄에 하나씩 적어 주세요.'}),
+    {...secretField,group:'GM 전용'}
+  ]},
   {id:'simple.pc@1',family:'simple',name:'간편 시트',fields:[
-    ...identity,...background,secretField,...abilityFields({observe:'관찰',talk:'교섭',act:'행동'})
+    ...identity,textField('intro','공개 소개',{long:true}),textField('motive','동기'),textField('relation','관계'),
+    secretField,...abilityFields({observe:'관찰',talk:'교섭',act:'행동'})
   ]}
 ]
 
-// Only these authored patches are selectable. The client passes ids,
-// never arbitrary paths, scripts, formulas or entire rule definitions.
+// Only these authored variants are selectable. The client passes ids;
+// each variant edits a private copy of its rule with local code.
 export const houseOptions=[
-  {id:'dw.shared-job@1',base:'dw.kr@1',label:'같은 직업 허용',path:['unique'],expect:['job'],value:[]},
-  {id:'dw.extra-hp@1',base:'dw.kr@1',label:'최대 HP에 2 추가',path:['derived',0,'bonus'],expect:0,value:2}
+  {id:'dw.shared-job@1',base:'dw.kr@1',label:'같은 직업 허용',apply:rule=>{rule.unique=[]}},
+  {id:'dw.extra-hp@1',base:'dw.kr@1',label:'최대 HP에 2 추가',apply:rule=>{rule.derived[0].bonus+=2}}
 ]
 
 // dw-moves.js
@@ -886,13 +813,15 @@ export function startingKit(data){
       return {key,label,min,max,when,countBy,excludeKey,options}
     })
   }
-  function guidance(job){
+  // Friend creation needs every open job, but not the reader-facing guide
+  // text or jobs already taken by another PC.
+  function guidance(exclude=[]){
     return {format:'picks는 그룹 key별로 options의 ID 배열이다. 단일 선택과 직접 입력도 배열이다. min~max개, 중복 없이 고른다. 선택하지 않은 키는 생략한다. when은 종족 또는 선행 선택 조건, excludeKey와 중복 불가. countBy는 선행 선택에 따른 정확한 개수다.',
       quest:'성기사는 GM과 합의하지 않은 신성한 임무와 맹세를 만들지 않는다. 이 경우 quest를 생략한다.',
       spells:'인간 사제와 인간 마법사는 spellBorrowed 하나. 0레벨은 자동, 1레벨은 후보에만 추가. 다른 직업의 나머지 주문은 제외. 엘프는 detect 자동이라 선택 불가. 마법사 spellBook은 1레벨 3개, spellPrepared는 그중 1~2개. 사제는 예배로 1레벨 1~2개.',
-      jobs:Object.fromEntries((job&&own(moves,job)?[job]:Object.keys(moves)).map(k=>{
+      jobs:Object.fromEntries(Object.keys(moves).filter(k=>!exclude.includes(k)).map(k=>{
         const borrowed=own(spells,k)?.groups.find(g=>g.key==='spellBorrowed')
-        return [k,{guide:moves[k].guide,automatic:moves[k].moves.map(m=>m.name),groups:optionsFor(k).map(g=>{
+        return [k,{groups:optionsFor(k).map(g=>{
           if(!borrowed||!['spellBook','spellPrepared'].includes(g.key))return g
           return {...g,options:Object.fromEntries(Object.entries(g.options).filter(([id])=>!borrowed.options.some(o=>o.id===id)))}
         })}]
@@ -913,30 +842,22 @@ export function startingKit(data){
 const ruleAssert=(ok,message)=>{if(!ok)throw Error(message)}
 const detached=value=>JSON.parse(JSON.stringify(value))
 
-// Only missing references from pre-0.4 saves get the legacy combination.
-// A missing edition or calculator on an explicit build must never silently
-// change the rules on a submitted sheet.
-export function buildSheet(ruleId='simple@1',formId,changes=[]){
+// A table stores only ids: {ruleId, formId, options}. Rules, forms and
+// starting data are read from this release, so data fixes reach every table.
+// Saves before 0.7.0 kept a full copy; only their ids are read back.
+export function normalizeBuild(stored){
+  if(!stored)return {ruleId:'simple@1',formId:'simple.pc@1',options:[]}
+  if(typeof stored.ruleId==='string')return {ruleId:stored.ruleId,formId:stored.formId,options:[...(stored.options||[])]}
+  return {ruleId:stored.rule?.id,formId:stored.form?.id,options:(stored.patches||[]).map(o=>o.id)}
+}
+
+export function buildSheet(ruleId='simple@1',options=[]){
   const book=ruleBooks.find(r=>r.id===ruleId)
   ruleAssert(book,'이 룰 판본을 찾을 수 없어요.')
-  const form=sheetForms.find(f=>f.family===book.family && (formId===undefined||formId===f.id))
-  ruleAssert(form,'이 룰과 함께 쓸 수 있는 시트 양식을 골라 주세요.')
-  ruleAssert(Array.isArray(changes)&&changes.length<=houseOptions.length&&new Set(changes).size===changes.length,
-    '변형 규칙 목록을 확인해 주세요.')
-  const rule=detached(book),patches=[]
-  for(const id of changes){
-    const option=houseOptions.find(x=>x.id===id&&x.base===rule.id)
-    ruleAssert(option,'이 판본에서 지원하지 않는 변형이에요.')
-    const key=option.path.at(-1)
-    const parent=option.path.slice(0,-1).reduce((node,k)=>node?.[k],rule)
-    ruleAssert(parent&&Object.hasOwn(parent,key)&&JSON.stringify(parent[key])===JSON.stringify(option.expect),
-      '변형의 기준이 맞지 않거나 다른 변형과 충돌해요.')
-    parent[key]=detached(option.value)
-    patches.push(detached(option))
-  }
-  const build={rule,form:detached(form),patches}
-  if(form.startId)build.start=detached(startingPacks[form.startId].data)
-  return build
+  const form=sheetForms.find(f=>f.family===book.family)
+  ruleAssert(Array.isArray(options)&&new Set(options).size===options.length&&
+    options.every(id=>houseOptions.some(o=>o.id===id&&o.base===book.id)),'이 룰에서 지원하지 않는 변형이에요.')
+  return {ruleId:book.id,formId:form.id,options:houseOptions.filter(o=>options.includes(o.id)).map(o=>o.id)}
 }
 
 // The host executes only local methods. New score systems can supply
@@ -973,14 +894,18 @@ const sheetMethods={
   'free@1':()=>({keys:[],condition:'',progress:()=>'',issue:()=>'',modifier:()=>undefined})
 }
 
-export function sheetKit(build){
-  const {rule,form,patches}=build
-  ruleAssert(!form.startId||(Object.hasOwn(startingPacks,form.startId)&&build.start),'시작 선택 자료를 찾을 수 없어요.')
-  const start=form.startId?startingPacks[form.startId].create(build.start):null
+export function sheetKit(stored){
+  const build=normalizeBuild(stored)
+  const book=ruleBooks.find(r=>r.id===build.ruleId)
+  const form=sheetForms.find(f=>f.id===build.formId)
+  ruleAssert(book&&form,'이 룰이나 시트 양식은 더 이상 지원하지 않아요.')
+  const rule=detached(book),patches=houseOptions.filter(o=>build.options.includes(o.id)&&o.base===rule.id)
+  ruleAssert(patches.length===build.options.length,'이 판본에서 지원하지 않는 변형이에요.')
+  for(const o of patches)o.apply(rule)
+  const start=form.startId?startingPacks[form.startId].create(startingPacks[form.startId].data):null
   const fields=form.fields,labels=Object.fromEntries(fields.map(f=>[f.key,f.label]))
   const shared=fields.filter(f=>!f.audience)
-  const writable=Object.fromEntries(shared.filter(f=>f.assist).map(f=>[f.key,f.label]))
-  const editable=Object.fromEntries(shared.filter(f=>!f.readOnly).map(f=>[f.key,f.label]))
+    const editable=Object.fromEntries(shared.filter(f=>!f.readOnly).map(f=>[f.key,f.label]))
   const {choices,required,unique}=rule
   ruleAssert(Object.hasOwn(sheetMethods,rule.method) && rule.family===form.family,'이 판본을 지원하는 계산기와 양식이 필요해요.')
   const scores=sheetMethods[rule.method](rule,labels)
@@ -1045,10 +970,11 @@ export function sheetKit(build){
     }
     return stats
   }
-  function guidance(task){
+  function guidance(task,taken={}){
     const info={rule:rule.name,form:form.name,conditions:summary}
-    if(form.jobPrompts)info.jobPrompts=form.jobPrompts
-    if(choices)info.options=choices.rows
+    const closed=choices?(taken[choices.key]||[]):[]
+    if(choices)info.options=choices.rows.filter(r=>task!=='friend'||!closed.includes(r[choices.key]))
+      .map(({hint,...row})=>row)
     if(rule.derived?.length){
       info.computed=rule.derived
       info.formula='base는 선택한 행의 기본값, add는 더할 원점, modifier가 true이면 원점 대신 수정치, bonus는 마지막에 더한다. modifiers의 각 쌍은 원점 상한과 수정치다.'
@@ -1064,23 +990,38 @@ export function sheetKit(build){
       info.required=required
       if(start){
         info.output.picks={}
-        info.start=start.guidance()
+        info.start=start.guidance(closed)
       }
     }
     if(start&&task==='review')info.review=start.review
     return JSON.stringify(info)
   }
-  return {rule,form,fields,labels,shared,writable,editable,start,read,visible,row,values,modifier,scores,issue,validate,derived,
+  return {build,rule,form,fields,labels,shared,editable,start,read,visible,row,values,modifier,scores,issue,validate,derived,
     changes,summary,condition,requirements,guidance}
 }
 
 // rooms.js
-// Each room owns its transcript, accepted summary and in-flight proposal.
-// A conversation by itself never changes a PC or the session record.
+// Each room owns its transcript and a summary. A conversation by itself never
+// changes a PC or the campaign. One reflection reads the room's unreflected
+// messages and may propose changes to every shared document at once:
+//   sheet.<field>   a public sheet field          (string)
+//   pick.<group>    a starting choice group       (array of option ids or texts)
+//   plan.<key>      the public campaign document  (string)
+//   option.<id>     a rule variant                (boolean)
+// The user picks which changes to keep and sees the result before saving.
 export const roomBatch = 20
+export const roomKeep = 200
+export const planLabels={
+  premise:'캠페인 줄거리',
+  tone:'분위기',
+  opening:'시작 상황',
+  agreements:'합의한 하우스 룰 메모'
+}
 function roomCheck(ok,message){
   if(!ok)throw Error(message)
 }
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+const publicPlan=c=>Object.fromEntries(Object.keys(planLabels).map(k=>[k,c.plan?.[k]??'']))
 
 export function roomOptions(c){
   const rooms=[{id:'gm',label:'GM · '+c.gm.name,speakers:['gm']}]
@@ -1092,138 +1033,315 @@ export function roomOptions(c){
   return rooms
 }
 
+// Rooms saved before 0.7.0 kept separate sheet and campaign cursors and
+// proposals. Keep the transcript and summaries; re-read anything either
+// document had not yet consumed and drop proposals in the old format.
+export function normalizeRoom(r){
+  if(!r)return {messages:[],cursor:0,summary:''}
+  if(r.plan){
+    r.cursor=Math.min(r.cursor||0,r.plan.cursor||0)
+    if(r.plan.summary)r.summary=[r.summary,'캠페인 정리 · '+r.plan.summary].filter(Boolean).join('\n')
+  }
+  for(const key of ['plan','accepted','taken','deferred','note'])delete r[key]
+  if(r.proposal&&r.proposal.format!==2)delete r.proposal
+  r.lastApplied=(r.lastApplied||[]).filter(e=>e.target||e.field).map(e=>e.target?e:
+    {target:'sheet.'+e.field,label:e.field,value:null,reason:e.reason,at:e.at,version:e.version})
+  r.cursor??=0
+  r.summary??=''
+  return r
+}
+
+// Replacing a blank sheet's rules is reversible. Once anything was written,
+// submitted or shared, a new rule set would reinterpret the values.
+export function blankForBuild(c){
+  return c.status==='작성 중'&&c.version===1&&!c.friend&&!c.approved&&!c.history?.length&&!c.preparation&&
+    !Object.values(c.draft).some(v=>typeof v==='string'?v:v&&Object.keys(v).length)&&!c.locks?.length&&
+    !Object.values(c.rooms||{}).some(room=>room.proposal)
+}
+export function changeBlankBuild(c,p){
+  roomCheck(blankForBuild(c),'시트가 비어 있고 고정한 칸이나 미처리 제안이 없을 때만 룰을 바꿀 수 있어요.')
+  roomCheck(typeof p.ruleId==='string','사용할 룰을 선택해 주세요.')
+  const next=buildSheet(p.ruleId,p.changes??[])
+  if(same(c.build,next))return false
+  c.build=next
+  c.draft=Object.fromEntries(sheetKit(next).fields.map(f=>[f.key,'']))
+  return true
+}
+// Variants change calculations, so they stay open only before the first
+// submission and before a friend's PC exists.
+export function canChangeRules(c){
+  return !!c.build&&c.status==='작성 중'&&c.version===1&&!c.history?.length&&!c.approved&&!c.friend&&!c.preparation&&
+    houseOptions.some(o=>o.base===c.build.ruleId)
+}
+
+function planValue(value,label,limit=1200,empty=false){
+  roomCheck(typeof value==='string' && value.length<=limit && (empty||value.trim()),
+    label+' 항목은 '+(empty?'': '한 글자 이상, ')+limit+'자 이내로 작성해 주세요.')
+  return value.trim()
+}
+// Direct edit of the campaign document. Text is a public note; only known
+// variant ids change calculations.
+export function savePlan(c,fields,ids){
+  roomCheck(fields&&typeof fields==='object'&&!Array.isArray(fields)&&Object.keys(fields).every(k=>Object.hasOwn(planLabels,k)),
+    '캠페인 항목을 확인해 주세요.')
+  const current=publicPlan(c),next={...current}
+  for(const [k,v] of Object.entries(fields))next[k]=planValue(v,planLabels[k],1200,true)
+  let changed=false
+  if(ids!==undefined&&!same([...ids].sort(),[...c.build.options].sort())){
+    roomCheck(canChangeRules(c),'첫 제출이나 친구 PC 작성 이후에는 변형을 바꿀 수 없어요.')
+    c.build=buildSheet(c.build.ruleId,ids)
+    changed=true
+  }
+  if(!same(next,current)){c.plan=next;changed=true}
+  return changed
+}
+
+// ---- reflection targets -------------------------------------------------
+
+function snapshot(c,kit,sheet){
+  return {sheet:kit.visible(sheet)||{},plan:publicPlan(c),options:[...c.build.options]}
+}
+function valueAt(state,target){
+  const [kind,key]=splitTarget(target)
+  if(kind==='sheet')return state.sheet[key]??''
+  if(kind==='pick')return state.sheet.picks?.[key]??[]
+  if(kind==='plan')return state.plan[key]??''
+  return state.options.includes(key)
+}
+function splitTarget(target){
+  const i=typeof target==='string'?target.indexOf('.'):-1
+  return i>0?[target.slice(0,i),target.slice(i+1)]:['','']
+}
+function pickGroups(kit,sheet){
+  return kit.start?kit.start.view(sheet).groups:[]
+}
+
+// What the editor may touch in this room, given locks and the table state.
+export function reflectionScope(c,kit,sheet){
+  const locks=c.locks||[]
+  const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
+    picks:{},plan:planLabels,options:{}}
+  for(const g of pickGroups(kit,sheet)){
+    scope.picks[g.key]={label:g.label,min:g.min,max:g.max,
+      options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
+  }
+  if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
+  return scope
+}
+function allowed(scope,target){
+  const [kind,key]=splitTarget(target)
+  const map={sheet:scope.sheet,pick:scope.picks,plan:scope.plan,option:scope.options}[kind]
+  return !!map&&Object.hasOwn(map,key)
+}
+
+export function targetLabel(kit,target){
+  const [kind,key]=splitTarget(target)
+  if(kind==='sheet')return kit.labels[key]||key
+  if(kind==='plan')return planLabels[key]||key
+  if(kind==='option')return houseOptions.find(o=>o.id===key)?.label||key
+  if(kind==='pick'){
+    const group=kit.start&&findGroup(kit,key)
+    return group?.label||key
+  }
+  return target
+}
+function findGroup(kit,key){
+  const data=kit.start.data
+  for(const source of [data.moves,data.spells,data.gear])
+    for(const job of Object.values(source||{}))for(const g of job?.groups||[])if(g.key===key)return g
+  return null
+}
+export function describeValue(kit,sheet,target,value){
+  const [kind,key]=splitTarget(target)
+  if(kind==='option')return value?'사용':'사용 안 함'
+  if(kind==='pick'){
+    if(!value?.length)return '선택 없음'
+    const group=pickGroups(kit,sheet).find(g=>g.key===key)||findGroup(kit,key)
+    if(group?.text)return value.join(', ')
+    return value.map(id=>group?.options?.find(o=>o.id===id)?.label||id).join(', ')
+  }
+  return value||'빈칸'
+}
+
+// Apply the given changes to a snapshot. Side effects follow the editor:
+// a new job clears its old choices, a new race drops what no longer fits.
+// Returns the next state; throws when the combination is not allowed.
+export function project(c,kit,state,changes){
+  const sheet={...state.sheet,...(state.sheet.picks?{picks:{...state.sheet.picks}}:{})}
+  const plan={...state.plan}
+  let options=[...state.options]
+  const effects=[]
+  const picks=changes.filter(x=>splitTarget(x.target)[0]==='pick')
+  for(const {target,value} of changes){
+    const [kind,key]=splitTarget(target)
+    if(kind==='sheet')sheet[key]=value
+    if(kind==='plan')plan[key]=value
+    if(kind==='option')options=value?[...new Set([...options,key])]:options.filter(id=>id!==key)
+  }
+  let nextKit=kit
+  if(!same([...options].sort(),[...state.options].sort())){
+    nextKit=sheetKit(buildSheet(c.build.ruleId,houseOptions.filter(o=>options.includes(o.id)).map(o=>o.id)))
+  }
+  if(kit.start){
+    const jobChanged=sheet.job!==state.sheet.job
+    if(jobChanged){
+      roomCheck(!picks.length,'직업을 바꾸는 제안과 이전 직업의 선택 제안은 함께 반영할 수 없어요. 직업만 먼저 반영해 주세요.')
+      if(Object.keys(sheet.picks||{}).length)effects.push('직업이 바뀌어 이전 직업의 선택과 장비를 비워요.')
+      delete sheet.picks
+    }else{
+      for(const {target,value} of picks){
+        const key=splitTarget(target)[1]
+        sheet.picks??={}
+        if(value.length)sheet.picks[key]=value
+        else delete sheet.picks[key]
+      }
+      if(sheet.race!==state.sheet.race&&sheet.picks){
+        const kept=kit.start.prune(sheet)
+        if(JSON.stringify(kept)!==JSON.stringify(sheet.picks))effects.push('새 종족에 맞지 않는 선택을 해제해요.')
+        sheet.picks=kept
+      }
+      if(sheet.picks&&!Object.keys(sheet.picks).length)delete sheet.picks
+    }
+    if(sheet.picks){
+      const groups=pickGroups(kit,sheet)
+      for(const key of Object.keys(sheet.picks)){
+        const g=groups.find(x=>x.key===key)
+        roomCheck(g&&!g.invalid,(g?.issue||targetLabel(kit,'pick.'+key)+' · 지금 시트에서 고를 수 없어요.')+
+          ' 함께 바뀌어야 하는 항목도 체크해 주세요.')
+      }
+    }
+  }
+  for(const [key,value] of Object.entries(sheet)){
+    if(key==='picks'||value===state.sheet[key])continue
+    const options=nextKit.values(key,sheet)
+    roomCheck(!options||!value||options.includes(value),nextKit.labels[key]+' · 허용되지 않은 값이에요.')
+    roomCheck(!nextKit.rule.unique.includes(key)||!value||c.friend?.[key]!==value,
+      nextKit.labels[key]+' · '+value+'은 다른 PC가 이미 골랐어요.')
+  }
+  const choice=nextKit.rule.choices
+  if(choice&&sheet[choice.key]!==state.sheet[choice.key]&&
+    choice.depends.some(k=>sheet[k]&&!nextKit.values(k,sheet).includes(sheet[k])))
+    effects.push('새 '+nextKit.labels[choice.key]+'에서 고를 수 없는 '+choice.depends.map(k=>nextKit.labels[k]).join('·')+'은 시트에서 다시 골라야 해요.')
+  return {state:{sheet,plan,options},kit:nextKit,effects}
+}
+
+// Shared by the review screen and the save path, so what the user sees is
+// exactly what gets stored.
+export function previewReflection(c,kit,sheet,proposal,selected){
+  const now=snapshot(c,kit,sheet)
+  const chosen=proposal.changes.filter(x=>selected.includes(x.target))
+  const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
+  const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
+    .map(x=>targetLabel(kit,x.target))
+  const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
+  let error=stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
+    locked.length?locked.join(', ')+' · 고정한 칸이에요.':
+    closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
+  let result=null
+  if(!error){
+    try{result=project(c,kit,now,chosen)}catch(e){error=e.message}
+  }
+  const changes=chosen.map(x=>({target:x.target,label:targetLabel(kit,x.target),
+    before:describeValue(kit,now.sheet,x.target,valueAt(now,x.target)),
+    after:describeValue(kit,result?.state.sheet||now.sheet,x.target,x.value)}))
+  const stats=[]
+  if(result&&chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))){
+    const before=kit.derived(now.sheet),after=result.kit.derived(result.state.sheet)
+    for(const stat of after){
+      const old=before.find(x=>x.label===stat.label)
+      if(String(old?.value)!==String(stat.value))stats.push(stat.label+' · '+(old?.value??'–')+' → '+stat.value)
+    }
+  }
+  return {now,result,changes,effects:result?.effects||[],stats,error}
+}
+
+// ---- model output ---------------------------------------------------------
+
 function roomText(value,label,limit=1000){
   roomCheck(typeof value==='string' && value.trim() && value.length<=limit,
     label+' 내용을 1~'+limit+'자로 작성해 주세요.')
   return value.trim()
 }
-
 function roomShape(data,keys){
   roomCheck(data && typeof data==='object' && !Array.isArray(data) &&
     Object.keys(data).every(k=>keys.includes(k)) && keys.every(k=>Object.hasOwn(data,k)),
     '응답 형식이 맞지 않아요.')
 }
-
-function roomProposal(data,editable,kit,base,other){
+function parseReflection(data,c,kit,state,scope){
   roomShape(data,['changes','summary'])
+  roomCheck(Array.isArray(data.changes)&&data.changes.length<=40,'제안 목록을 확인해 주세요.')
   const seen=new Set()
-  roomCheck(Array.isArray(data.changes) && data.changes.length<=Object.keys(editable).length,
-    '선택할 수 있는 항목만 제안해 주세요.')
   const changes=data.changes.map(item=>{
-    roomShape(item,['field','value','reason'])
-    const {field}=item
-    roomCheck(typeof field==='string' && Object.hasOwn(editable,field) && !seen.has(field),
+    roomShape(item,['target','value','reason'])
+    const {target}=item
+    roomCheck(typeof target==='string'&&allowed(scope,target)&&!seen.has(target),
       '고정된 항목, 허용되지 않은 항목 또는 중복된 제안이 있어요.')
-    seen.add(field)
-    const value=kit.scores.keys.includes(field)&&Number.isInteger(item.value)?String(item.value):item.value
-    return {field,value:roomText(value,'제안',600),reason:roomText(item.reason,'이유',600)}
+    seen.add(target)
+    const [kind,key]=splitTarget(target)
+    let value=item.value
+    if(kind==='sheet'){
+      if(kit.scores.keys.includes(key)&&Number.isInteger(value))value=String(value)
+      roomCheck(typeof value==='string'&&value.length<=600,'시트 값은 600자 이내 문자열이에요.')
+      value=value.trim()
+    }else if(kind==='plan')value=planValue(value,planLabels[key])
+    else if(kind==='option')roomCheck(typeof value==='boolean','변형은 true 또는 false로 제안해 주세요.')
+    else{
+      roomCheck(Array.isArray(value)&&value.length<=16&&value.every(v=>typeof v==='string'&&v.trim()&&v.length<=600),
+        '선택은 ID 배열로 제안해 주세요.')
+      value=[...new Set(value.map(v=>v.trim()))]
+    }
+    roomCheck(!same(value,valueAt(state,target)),'현재 값과 같은 제안이 있어요.')
+    return {target,value,reason:roomText(item.reason,'이유',600)}
   })
-  const projected={...base,...Object.fromEntries(changes.map(v=>[v.field,v.value]))}
-  for(const {field,value} of changes){
-    const options=kit.values(field,projected)
-    roomCheck(!options||options.includes(value),'허용되지 않은 선택지예요.')
-    roomCheck(!kit.rule.unique.includes(field)||other?.[field]!==value,'이미 선택한 값이에요.')
-  }
+  // Every proposal must be adoptable as a whole. Users may still pick a part.
+  project(c,kit,state,changes)
   return {changes,summary:roomText(data.summary,'요약')}
 }
 
-// A room can only know values adopted there. A later edit withdraws the
-// previous value permanently, even if another room later restores the text.
-export function refreshRoomValues(c,tools){
-  if(!c.rooms)return
-  const current=tools.visible(c.draft)||{}
-  for(const r of Object.values(c.rooms)){
-    if(!r.note)continue
-    const label=key=>tools.editable[key]||key
-    const now=Object.keys(r.accepted).map(k=>{
-      if(!Object.hasOwn(tools.editable,k)||!Object.hasOwn(current,k)||r.accepted[k]!==current[k]){
-        r.accepted[k]=null
-      }
-      return label(k)+' · '+(r.accepted[k]??'이후 직접 변경됨 · 현재값 미공유')
-    })
-    r.summary=[
-      '이 방에서 반영한 항목 · 현재 저장·제출본 우선',
-      ...(now.length?now:['없음']),
-      '이번 채택 · '+(r.taken.map(label).join(', ')||'없음'),
-      '이번 보류 · '+(r.deferred.map(label).join(', ')||'없음'),
-      '대화 요약 · 보류하거나 바꾼 내용은 미확정',
-      r.note
-    ].join('\n')
-  }
+// ---- room actions ---------------------------------------------------------
+
+function trimRoom(r){
+  const drop=Math.min(r.messages.length-roomKeep,r.cursor)
+  if(drop<=0)return
+  r.messages.splice(0,drop)
+  r.cursor-=drop
+  r.trimmed=(r.trimmed||0)+drop
 }
 
-async function roomApply(c,p,r,tools,locks){
-  const candidate=r.proposal
-  roomCheck(candidate,'먼저 이 방의 대화를 정리해 주세요.')
-  const sheet=tools.read(p.sheet??c.draft)
-  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
-  const stored=tools.visible(c.draft)
-  roomCheck(candidate.from===r.cursor && candidate.settingsVersion===(c.settingsVersion||0)
-    && (candidate.planVersion||0)===(c.planVersion||0)
-    && same(candidate.locks,locks) && same(candidate.base,tools.visible(sheet))
-    && (same(candidate.stored,stored)||same(candidate.base,stored)),
-    '시트나 잠금, 지침이 바뀌었어요. 제안을 버리고 다시 정리해 주세요.')
-  const fields=p.fields
-  roomCheck(Array.isArray(fields) && new Set(fields).size===fields.length &&
-    fields.every(k=>Object.hasOwn(tools.editable,k) && !locks.includes(k) &&
-      candidate.changes.some(item=>item.field===k)), '제안에 있는 항목만 선택해 주세요.')
-  const selected=candidate.changes.filter(item=>fields.includes(item.field))
-  for(const {field,value} of selected)sheet[field]=value
-  if(tools.start&&sheet.picks){
-    if(sheet.job!==candidate.base.job)delete sheet.picks
-    else if(sheet.race!==candidate.base.race){
-      const picks=tools.start.prune(sheet)
-      if(Object.keys(picks).length)sheet.picks=picks
-      else delete sheet.picks
-    }
-  }
-  if(selected.length)await tools.save(sheet)
-  r.taken=selected.map(item=>item.field)
-  r.deferred=candidate.changes.filter(item=>!fields.includes(item.field)).map(item=>item.field)
-  r.accepted??={}
-  const saved=tools.visible(c.draft)||{}
-  for(const key of r.taken)r.accepted[key]=saved[key]??null
-  r.note=candidate.summary
-  if(selected.length){
-    // Preserve the witnesses and transcript range, not a guessed sole author.
-    const {from,to}=candidate
-    const participants=[...new Set(r.messages.slice(from,to).map(m=>m.role))]
-    const at=Date.now()
-    r.lastApplied=selected.map(({field,reason})=>({field,reason,at,participants,from,to,version:c.version}))
-  }
-  r.cursor=candidate.to
-  delete r.proposal
-  refreshRoomValues(c,tools)
+function memory(c,kit,r){
+  const state=snapshot(c,kit,c.draft)
+  return (r.lastApplied||[]).slice(-12).map(e=>{
+    const changed=e.value!==null&&!same(valueAt(state,e.target),e.value)
+    return {item:e.label,reason:e.reason,...(changed?{later:'이후 다른 곳에서 바뀜'}:{})}
+  })
 }
 
 export async function roomAction(c,p,model,tools){
   const option=roomOptions(c).find(item=>item.id===p.room)
   roomCheck(option,'참여할 수 있는 방을 골라 주세요.')
-  const r=c.rooms?.[option.id]??{messages:[],cursor:0,summary:''}
-  const locks=[...(c.locks||[])].sort()
+  const r=normalizeRoom(c.rooms?.[option.id])
   if(p.type==='discardReflection'){
     roomCheck(r.proposal,'버릴 제안이 없어요.')
     delete r.proposal
+    c.rooms[option.id]=r
     return
   }
-  if(p.type==='applyReflection')return roomApply(c,p,r,tools,locks)
-  roomCheck(!r.proposal&&!r.plan?.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
+  if(p.type==='applyReflection')return roomApply(c,p,r,option,tools)
+  roomCheck(!r.proposal,'이 방의 제안을 먼저 반영하거나 버려 주세요.')
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  refreshRoomValues(c,tools)
-  const lastApplied=(r.lastApplied||[]).map(entry=>({...entry,superseded:r.accepted[entry.field]==null}))
-  const context={room:option.id,participants,summary:r.summary,lastApplied}
+  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r)}
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
     const last=r.messages.at(-1)
-    if(retry)roomCheck(r.messages.length>=2 && r.messages.at(-2).role==='me' &&
-      Math.max(r.cursor,r.plan?.cursor||0)<=r.messages.length-2,'이미 반영한 답변은 다시 받을 수 없어요.')
+    if(retry)roomCheck(r.messages.length>=2 && r.messages.at(-2).role==='me' && r.cursor<=r.messages.length-2,
+      '이미 반영한 답변은 다시 받을 수 없어요.')
     const speaker=retry?last.role:p.speaker
     roomCheck(option.speakers.includes(speaker),'이 방에 있는 답변자를 골라 주세요.')
     const text=roomText(retry?r.messages.at(-2).text:p.text,'대화')
     const history=retry?r.messages.slice(0,-2):r.messages
-    const latest={...context,speaker,messages:history.slice(-roomBatch),text,planSummary:r.plan?.summary||''}
+    const latest={...context,speaker,messages:history.slice(-roomBatch),text}
     if(retry)latest.previousAnswer=last.text
     if(option.id==='gm')latest.sheetStatus=c.status
     const answer=await model('talk',actors[speaker],latest,data=>{
@@ -1231,30 +1349,66 @@ export async function roomAction(c,p,model,tools){
       return roomText(data.text,'답변')
     })
     if(retry)last.text=answer
-    else r.messages.push({role:'me',text},{role:speaker,text:answer})
+    else{
+      r.messages.push({role:'me',text},{role:speaker,text:answer})
+      trimRoom(r)
+    }
   }else{
     roomCheck(p.type==='reflect','지원하지 않는 대화 작업이에요.')
     const from=r.cursor,to=Math.min(r.messages.length,from+roomBatch)
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
-    const base=tools.visible(tools.read(p.sheet??c.draft))
-    const editable=Object.fromEntries(Object.entries(tools.editable).filter(([k])=>!locks.includes(k)))
-    const unavailable=Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]]))
-    const latest={...context,speaker:'helper',sheet:base,editable,unavailable,
+    const sheet=tools.read(p.sheet??c.draft)
+    const state=snapshot(c,tools,sheet)
+    const scope=reflectionScope(c,tools,sheet)
+    const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
+      editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       messages:r.messages.slice(from,to)}
-    if(tools.start)latest.starting=tools.start.lines(base)
-    const answer=await model('reflect',null,latest,data=>roomProposal(data,editable,tools,base,c.friend))
-    r.proposal={...answer,from,to,base,stored:tools.visible(c.draft),locks,
-      settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
+    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope))
+    const base={}
+    for(const x of answer.changes)base[x.target]=valueAt(state,x.target)
+    r.proposal={format:2,...answer,from,to,base}
   }
   c.rooms??={}
   c.rooms[option.id]=r
 }
 
+async function roomApply(c,p,r,option,tools){
+  const candidate=r.proposal
+  roomCheck(candidate,'먼저 이 방의 대화를 정리해 주세요.')
+  const fields=p.fields
+  roomCheck(Array.isArray(fields)&&new Set(fields).size===fields.length&&
+    fields.every(t=>candidate.changes.some(x=>x.target===t)),'제안에 있는 항목만 선택해 주세요.')
+  const sheet=tools.read(p.sheet??c.draft)
+  const view=previewReflection(c,tools,sheet,candidate,fields)
+  roomCheck(!view.error,view.error)
+  const chosen=candidate.changes.filter(x=>fields.includes(x.target))
+  if(chosen.length){
+    const {state}=view.result
+    if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
+    if(!same(state.plan,publicPlan(c)))c.plan=state.plan
+    if(chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))||!same(tools.visible(sheet),tools.visible(c.draft))){
+      const next={...sheet,...state.sheet}
+      if(!state.sheet.picks)delete next.picks
+      await tools.save(tools.read(next))
+    }
+    const at=Date.now()
+    r.lastApplied=[...(r.lastApplied||[]),...chosen.map(x=>({target:x.target,label:targetLabel(tools,x.target),
+      value:x.value,reason:x.reason,at,version:c.version}))].slice(-40)
+    const labels=chosen.map(x=>targetLabel(tools,x.target)).join(', ')
+    c.log.push({text:option.label+' · 대화 반영 · '+labels,kind:'contribution',at,version:c.version})
+    if(option.id==='friend')c.lastHelp=labels
+  }
+  r.summary=candidate.summary
+  r.cursor=candidate.to
+  delete r.proposal
+  c.rooms[option.id]=r
+  return chosen.length>0
+}
+
 export function updatePreparation(c,tools){
-  refreshRoomValues(c,tools)
   if(!['제출','보완 요청','승인'].includes(c.status))return
   const sheet=tools.visible(c.draft)
-  const lines=[c.me.name+'의 PC · '+sheet.name+(sheet.job?' ('+sheet.job+')':''),tools.rule.name+' · '+[tools.form.name,...tools.changes].join(' / ')]
+  const lines=[c.me.name+'의 PC · '+sheet.name+(sheet.job?' ('+sheet.job+')':''),tools.rule.name+(tools.changes.length?' · '+tools.changes.join(' / '):'')]
   for(const [key,label] of Object.entries(tools.editable)){
     if(['name','job'].includes(key)||tools.scores.keys.includes(key))continue
     if(sheet[key])lines.push(label+' · '+sheet[key])
@@ -1266,171 +1420,10 @@ export function updatePreparation(c,tools){
   c.preparation={session:1,version:c.version,status:c.status,summary:lines.join('\n')}
 }
 
-// planning.js
-export const planLabels={
-  premise:'캠페인 줄거리',
-  tone:'분위기',
-  opening:'시작 상황',
-  agreements:'합의한 하우스 룰 메모'
-}
-
-function planCheck(ok,message){
-  if(!ok)throw Error(message)
-}
-const planEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
-const patchIds=c=>c.build?.patches.map(item=>item.id)??[]
-const publicPlan=c=>Object.fromEntries(Object.keys(planLabels).map(k=>[k,c.plan?.[k]??'']))
-
-// Replacing a blank form is reversible. A filled sheet needs an explicit
-// migration strategy before a different rule set can interpret its values.
-export function blankForBuild(c){
-  return c.status==='작성 중'&&c.version===1&&!c.friend&&!c.approved&&!c.history?.length&&!c.preparation&&
-    !Object.values(c.draft).some(Boolean)&&!c.suggestion&&!c.locks?.length&&
-    !Object.values(c.rooms||{}).some(room=>room.proposal||room.plan?.proposal)
-}
-
-export function changeBlankBuild(c,p){
-  planCheck(blankForBuild(c),'시트가 비어 있고 고정한 칸이나 미처리 제안이 없을 때만 룰과 양식을 바꿀 수 있어요.')
-  planCheck(typeof p.ruleId==='string'&&typeof p.formId==='string','기준 룰과 시트 양식을 선택해 주세요.')
-  const next=buildSheet(p.ruleId,p.formId,p.changes)
-  if(planEqual(c.build,next))return false
-  c.build=next
-  c.draft=Object.fromEntries(next.form.fields.map(f=>[f.key,'']))
-  return true
-}
-
-// A withdrawal after submission still has a history. Never rebuild an
-// archived edition using today's catalogue unless the whole snapshot agrees.
-export function canChangeRules(c){
-  if(!c.build||c.status!=='작성 중'||c.version>1||c.history?.length||c.approved||c.friend||c.preparation)return false
-  try{
-    const {rule,form}=c.build
-    return houseOptions.some(o=>o.base===rule.id) &&
-      planEqual(c.build,buildSheet(rule.id,form.id,patchIds(c)))
-  }catch{return false}
-}
-
-function planValue(value,label,limit=1200,empty=false){
-  planCheck(typeof value==='string' && value.length<=limit && (empty||value.trim()),
-    label+' 항목은 '+(empty?'': '한 글자 이상, ')+limit+'자 이내로 작성해 주세요.')
-  return value.trim()
-}
-
-function checkPlanKeys(obj,allowed,partial=false){
-  planCheck(obj&&typeof obj==='object'&&!Array.isArray(obj)&&
-    Object.keys(obj).every(k=>allowed.includes(k))&&
-    (partial||allowed.every(k=>Object.hasOwn(obj,k))),'캠페인 제안 형식이나 항목을 확인해 주세요.')
-}
-
-// Text agreements are public notes only. Only known ids can alter rules.
-function savePlan(c,fields,ids=patchIds(c)){
-  checkPlanKeys(fields,Object.keys(planLabels),true)
-  const current=publicPlan(c)
-  const next={...current}
-  for(const [k,v] of Object.entries(fields))next[k]=planValue(v,planLabels[k],1200,true)
-  planCheck(Array.isArray(ids)&&ids.every(id=>typeof id==='string')&&new Set(ids).size===ids.length,
-    '변형 규칙 목록을 확인해 주세요.')
-  const active=patchIds(c)
-  const changed=active.length!==ids.length||ids.some(id=>!active.includes(id))
-  if(changed){
-    planCheck(canChangeRules(c),'현재 룰 판본이 다르거나 시트가 이미 제출·확정되어 변형을 바꿀 수 없어요.')
-    c.build=buildSheet(c.build.rule.id,c.build.form.id,ids)
-  }
-  if(!changed&&planEqual(next,current))return false
-  c.plan=next
-  return true
-}
-
-function parsePlan(data,options){
-  checkPlanKeys(data,['changes','summary'])
-  const seen=new Set()
-  planCheck(Array.isArray(data.changes)&&data.changes.length<=Object.keys(planLabels).length+options.length,
-    '허용된 캠페인 항목만 제안해 주세요.')
-  const changes=data.changes.map(item=>{
-    checkPlanKeys(item,['field','value','reason'])
-    const {field}=item
-    planCheck(typeof field==='string'&&!seen.has(field),'중복된 캠페인 제안이에요.')
-    seen.add(field)
-    let value=item.value
-    if(Object.hasOwn(planLabels,field))value=planValue(value,planLabels[field])
-    else planCheck(options.some(o=>o.id===field)&&typeof value==='boolean','변형 규칙의 이름과 적용 여부를 확인해 주세요.')
-    return {field,value,reason:planValue(item.reason,'이유',600)}
-  })
-  return {changes,summary:planValue(data.summary,'요약',1000)}
-}
-
-function planBasis(c){
-  return {base:publicPlan(c),patches:patchIds(c),ruleId:c.build?.rule.id,formId:c.build?.form.id,
-    settingsVersion:c.settingsVersion||0,planVersion:c.planVersion||0}
-}
-
-function applyPlan(c,p,state){
-  const candidate=state.proposal
-  planCheck(candidate,'먼저 이 방의 캠페인 대화를 정리해 주세요.')
-  planCheck(candidate.from===state.cursor&&Object.entries(planBasis(c)).every(([k,v])=>planEqual(candidate[k],v)),
-    '캠페인이나 변형 규칙, 지침이 바뀌었어요. 제안을 버리고 다시 정리해 주세요.')
-  const fields=p.fields
-  planCheck(Array.isArray(fields)&&new Set(fields).size===fields.length&&
-    fields.every(k=>candidate.changes.some(item=>item.field===k)),'제안에 있는 항목만 선택해 주세요.')
-  const values={},ids=new Set(patchIds(c))
-  for(const {field,value} of candidate.changes){
-    if(!fields.includes(field))continue
-    if(Object.hasOwn(planLabels,field))values[field]=value
-    else{
-      planCheck(canChangeRules(c)&&typeof value==='boolean'&&houseOptions.some(o=>o.base===c.build.rule.id&&o.id===field),
-        '지금은 이 변형 규칙을 바꿀 수 없어요.')
-      if(value)ids.add(field)
-      else ids.delete(field)
-    }
-  }
-  const changed=savePlan(c,values,[...ids])
-  state.taken=[...fields]
-  state.deferred=candidate.changes.map(x=>x.field).filter(k=>!fields.includes(k))
-  state.summary=candidate.summary
-  state.cursor=candidate.to
-  delete state.proposal
-  return changed
-}
-
-// The outer transaction increments the document version only on true.
-// Plan and sheet proposals consume independent ranges of the same transcript.
-export async function planningAction(c,p,model,kit){
-  if(p.type==='editPlan')return savePlan(c,p.plan,p.changes)
-  const room=roomOptions(c).find(option=>option.id===p.room)
-  planCheck(room,'참여할 수 있는 방을 골라 주세요.')
-  const r=c.rooms?.[room.id]
-  const state=r?.plan??{cursor:0,summary:''}
-  if(p.type==='planDiscard'){
-    planCheck(state.proposal,'버릴 제안이 없어요.')
-    delete state.proposal
-    return false
-  }
-  if(p.type==='planApply')return applyPlan(c,p,state)
-  planCheck(p.type==='planReflect','지원하지 않는 캠페인 작업이에요.')
-  planCheck(!state.proposal,'이 방의 캠페인 제안을 먼저 반영하거나 버려 주세요.')
-  const from=state.cursor,to=Math.min(r?.messages.length??0,from+roomBatch)
-  planCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
-  const basis=planBasis(c)
-  const options=canChangeRules(c)?houseOptions.filter(o=>o.base===kit.rule.id)
-    .map(({id,label})=>({id,label,enabled:basis.patches.includes(id)})):[]
-  const participants={me:c.me.name}
-  for(const speaker of room.speakers){
-    participants[speaker]=speaker==='gm'?c.gm.name:speaker==='friend'?c.player.name:'AI 도우미'
-  }
-  const latest={room:room.id,participants,summary:state.summary,taken:state.taken||[],deferred:state.deferred||[],
-    messages:r.messages.slice(from,to).map(({role,text})=>({role,text})),
-    plan:basis.base,editable:planLabels,houseOptions:options}
-  const answer=await model('plan',null,latest,data=>parsePlan(data,options))
-  state.proposal={...answer,...basis,from,to}
-  r.plan=state
-  return false
-}
-
 // response.js
 // Spindle quiet calls resolve credentials inside the host. Never persist a
 // connection DTO or forward its endpoint, metadata or error body to the UI.
-const responseTalkTasks=['gmTalk','friendTalk','helperTalk']
-const responseTasks=['talk','reflect','assist','partner','friend','review','plan',...responseTalkTasks]
+export const responseTasks=['talk','reflect','friend','review']
 const responseCheck=(ok,message)=>{if(!ok)throw Error(message)}
 
 function responseText(value,limit,field){
@@ -1460,9 +1453,12 @@ function responseProfile(raw={}){
   return {connectionId,model,maxTokens,temperature}
 }
 
-function responseSettings(raw){
+// Saves before 0.7.0 may hold per-speaker or removed tasks. Reading keeps
+// only current tasks; a save from the panel rejects unknown keys.
+function responseSettings(raw,stored=false){
   responseKeys(raw,['default','tasks'])
-  const tasks=raw.tasks===undefined?{}:raw.tasks
+  let tasks=raw.tasks===undefined?{}:raw.tasks
+  if(stored)tasks=Object.fromEntries(Object.entries(tasks).filter(([k])=>responseTasks.includes(k)))
   responseKeys(tasks,responseTasks)
   return {default:responseProfile(raw.default),
     tasks:Object.fromEntries(Object.entries(tasks).map(([key,value])=>[key,responseProfile(value)]))}
@@ -1471,10 +1467,8 @@ function responseSettings(raw){
 export function responseResolve(settings,task){
   responseCheck(responseTasks.includes(task),'지원하지 않는 응답 작업이에요.')
   const result={...settings.default}
-  const path=responseTalkTasks.includes(task)?['talk',task]:[task]
-  for(const name of path){
-    const next=settings.tasks[name]
-    if(!next)continue
+  const next=settings.tasks[task]
+  if(next){
     // A model ID from a different connection may have no meaning here.
     if(next.connectionId && next.connectionId!==result.connectionId){
       result.connectionId=next.connectionId
@@ -1560,7 +1554,7 @@ export async function configureResponses(api,user,c,p){
 }
 
 export async function responseOptions(api,user,c,task){
-  const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{}),task)
+  const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{},true),task)
   if(connectionId)responseValidateModel(await responseConnection(api,user,connectionId),model)
   return {
     ...(connectionId?{connection_id:connectionId}:{}),
@@ -2022,40 +2016,35 @@ export const playbookCss=`
 .tt-table .tt-playbook .tt-job-info .tt-warning{margin-top:4px}
 `
 
+// One form per rule: the user picks a rule and, optionally, its variants.
 export function buildPicker(parent,{el,field},current){
-  const rule=field(parent,'사용할 룰',current?.rule.id||ruleBooks[0].id,ruleBooks.map(r=>[r.id,r.name]))
+  const rule=field(parent,'사용할 룰',current?.ruleId||ruleBooks[0].id,ruleBooks.map(r=>[r.id,r.name]))
   rule.dataset.rule='book'
   const area=el('div')
   parent.append(area)
-  let form,checks
-  const selected=()=>({ruleId:rule.value,formId:form.value,changes:checks.filter(n=>n.checked).map(n=>n.value)})
+  let checks=[]
+  const selected=()=>({ruleId:rule.value,changes:checks.filter(n=>n.checked).map(n=>n.value)})
   function show(){
     area.replaceChildren()
     const book=ruleBooks.find(b=>b.id===rule.value)
     area.append(el('small',book.description))
-    const available=sheetForms.filter(f=>f.family===book.family)
-    const preferred=available.find(f=>f.id===current?.form.id)||available.find(f=>f.id==='dw.playbook@2')||available[0]
-    form=field(area,'시트 양식',preferred.id,available.map(f=>[f.id,f.name]))
-    form.dataset.rule='form'
     const options=houseOptions.filter(o=>o.base===rule.value)
     if(options.length)area.append(el('small','이 모임에만 적용할 변형 · 선택'))
     const summary=el('small',null,'tt-rule-summary')
     function refresh(){
-      const {ruleId,formId,changes}=selected()
-      const kit=sheetKit(buildSheet(ruleId,formId,changes))
-      const guide=kit.start?'\n룰북을 보며 시작 액션과 장비, 주문까지 고르고 GM 검수를 받아요.':
-        kit.form.jobPrompts?'\n직업에 맞는 세 가지 질문에 직접 답하고 세부 선택은 GM과 확인해요.':''
-      summary.textContent=kit.summary+guide+(current?'':'\n모임을 열면 이 조합이 저장돼요.')
+      const {ruleId,changes}=selected()
+      const kit=sheetKit(buildSheet(ruleId,changes))
+      summary.textContent=kit.summary+(kit.start?'\n룰북을 보며 시작 액션과 장비, 주문까지 고르고 GM 검수를 받아요.':'')+
+        (current?'':'\n모임을 열면 이 조합이 저장돼요.')
     }
     checks=options.map(o=>{
       const row=el('label',null,'tt-check'),box=el('input')
       box.type='checkbox';box.value=o.id;box.onchange=refresh
-      box.checked=!!current?.patches.some(item=>item.id===o.id)
+      box.checked=!!current?.options.includes(o.id)
       row.append(box,el('span',o.label));area.append(row)
       return box
     })
     area.append(summary)
-    form.onchange=refresh
     refresh()
   }
   rule.onchange=show
@@ -2064,12 +2053,10 @@ export function buildPicker(parent,{el,field},current){
 }
 
 export function sheetValues(parent,kit,s,{el}){
-  const prompts=kit.form.jobPrompts?.[s.job]
   for(const f of kit.fields){
     if(!s[f.key])continue
     const mod=kit.scores.keys.includes(f.key)?kit.modifier(s[f.key]):undefined
-    const label=prompts?.[f.key]||f.label
-    parent.append(el('small',label),el('p',s[f.key]+(mod==null?'':' ('+signed(mod)+')')))
+    parent.append(el('small',f.label),el('p',s[f.key]+(mod==null?'':' ('+signed(mod)+')')))
   }
   for(const stat of kit.derived(s))parent.append(el('small',stat.label),el('p',stat.value+' · '+stat.formula))
   if(kit.start)for(const [key,value] of kit.start.lines(s,true))parent.append(el('small',key),el('p',value))
@@ -2081,10 +2068,9 @@ export function sheetEditor(s,kit,source,other,changed,ui){
   const {rule,fields,values,scores}=kit
   const {choices}=rule
   const inputs={},mods={},selected={}
-  const prompts=kit.form.jobPrompts,questions=new Map()
-  let jobName,jobWarning,previousJob=source.job
+  let previousJob=source.job
   let picks=source.picks||{},drawStart,startNode
-  if(prompts||kit.start){
+  if(kit.start){
     s=elInside(s,'tt-playbook')
     s.append(el('small','1레벨 · 별표가 있는 칸과 여섯 능력치를 채워 주세요. 비밀은 GM 전용 칸에만 적으세요.'))
   }
@@ -2100,7 +2086,7 @@ export function sheetEditor(s,kit,source,other,changed,ui){
   }
   const section=()=>{const grid=el('div',null,'tt-fields');s.append(grid);return grid}
   const info=el('small'),progress=el('small'),results=el('div',null,'tt-results')
-  let grid=section(),inStats=false,hint
+  let grid=section(),inStats=false
   function populate(n,key,sheet){
     const options=values(key,sheet),v=sheet[key]||''
     n.replaceChildren()
@@ -2116,12 +2102,6 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     const stat=scores.keys.includes(key)
     if(group||inStats!==stat){
       if(group)s.append(el('h4',group))
-      if(prompts&&f.jobPrompt){
-        const details=elInside(s,'tt-job-info')
-        jobName=el('strong')
-        jobWarning=el('small',null,'tt-warning')
-        details.append(jobName,el('small','직업별 선택·주문·장비는 서술 메모예요. 개수와 세부 조건은 GM과 확인하세요.'),jobWarning)
-      }
       if(stat){
         s.append(progress)
         grid=el('div',null,'stats')
@@ -2136,13 +2116,7 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     if(options)populate(n,key,source)
     else n.maxLength=600
     if(long)n.parentElement.className='tt-long'
-    if(f.usesHint)hint=n
     if(f.placeholder)n.placeholder=f.placeholder
-    if(f.jobPrompt){
-      const question=el('span',null,'tt-choice')
-      n.before(question)
-      questions.set(key,question)
-    }
     if(stat&&scores.modifiers){
       mods[key]=el('b',null,'tt-mod')
       n.before(mods[key])
@@ -2171,18 +2145,7 @@ export function sheetEditor(s,kit,source,other,changed,ui){
     if(options)n.onchange=n.oninput
   }
   function update(sheet){
-    if(hint)hint.placeholder=kit.row(sheet)?.hint||'먼저 '+kit.labels[choices.key]+'을 선택해 주세요.'
-    if(prompts){
-      const job=kit.row(sheet)?.job
-      jobName.textContent=job?job+' · 시작 선택':'먼저 직업을 골라 주세요.'
-      for(const [key,question] of questions)question.textContent=prompts[job]?.[key]||''
-      if(previousJob!==sheet.job){
-        jobWarning.textContent=[...questions.keys(),'gear'].some(k=>sheet[k])
-          ?'이전 메모를 유지했어요. 새 직업에 맞는지 확인한 후 AI에 보내세요.':''
-        previousJob=sheet.job
-      }
-    }
-    if(prompts||kit.start){
+    if(kit.start){
       for(const key of scores.keys){
         const duplicate=sheet[key]&&scores.keys.some(k=>k!==key&&sheet[k]===sheet[key])
         inputs[key].setAttribute('aria-invalid',String(!!duplicate))
@@ -2200,7 +2163,7 @@ export function sheetEditor(s,kit,source,other,changed,ui){
       results.append(box)
     }
     const issue=kit.issue(sheet,[other])
-    info.textContent=issue||(prompts?'필수 항목과 수치 확인 완료 · 서술 내용은 GM 검수 대상이에요.':'제출 조건을 충족했어요.')
+    info.textContent=issue||'제출 조건을 충족했어요.'
     info.className=issue?'tt-warning':'tt-success'
   }
   s.append(info)
@@ -2218,24 +2181,23 @@ export function sheetEditor(s,kit,source,other,changed,ui){
 }
 
 // room-ui.js
-// The editor is mounted alongside the room. Only an explicit reflection
-// sends its current public fields to the neutral editor.
+// The room sits beside one document view (my sheet or the campaign). One
+// reflection covers both; the review shows every change and its result.
 export function roomDesk(c,kit,state,cols,main,side,read,ui){
   const {el,button,field,send,render}=ui
   const rooms=roomOptions(c)
   const room=rooms.find(x=>x.id===state.room)||rooms[0]
   const id=state.room=room.id
   const r=c.rooms?.[id]||{messages:[],cursor:0}
-  const planning=!!state.planning
-  const doc=planning?(r.plan||{cursor:0}):r
-  const pending=r.messages.length-doc.cursor
-  const pick=doc.proposal
-  const otherPick=planning?r.proposal:r.plan?.proposal
+  const showPlan=state.doc==='plan'
+  const pending=r.messages.length-r.cursor
+  const pick=r.proposal
+  const offset=r.trimmed||0
   const controls=el('div',null,'tt-choose-doc')
-  function switchDoc(value){state.planning=value;state.document=true;render()}
-  button(controls,'내 시트'+(r.proposal?' · 검토':''),()=>switchDoc(false),!planning)
-  button(controls,'캠페인·룰'+(r.plan?.proposal?' · 검토':''),()=>switchDoc(true),planning)
-  const planState=planning?planDocument(c,kit,state,side,!!pick,ui):null
+  function switchDoc(value){state.doc=value;state.document=true;render()}
+  button(controls,'내 시트',()=>switchDoc('sheet'),!showPlan)
+  button(controls,'캠페인·룰',()=>switchDoc('plan'),showPlan)
+  const planState=showPlan?planDocument(c,kit,state,side,!!pick,ui):null
   side.prepend(controls)
   const names={me:c.me.name,gm:c.gm.name,friend:c.player?.name,helper:'AI 도우미'}
   const local=state.forms[id]??={speaker:room.speakers[0],text:''}
@@ -2254,15 +2216,14 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     const b=button(choices,item.label,()=>{
       state.room=item.id;state.document=false;render()
     },item.id===id)
-    const cursor=(planning?row?.plan?.cursor:row?.cursor)||0
-    if(row?.proposal||row?.plan?.proposal)b.dataset.hint='검토'
-    else if(row?.messages.length>cursor)b.dataset.hint=String(row.messages.length-cursor)
+    if(row?.proposal)b.dataset.hint='검토'
+    else if(row?.messages.length>(row?.cursor||0))b.dataset.hint=String(row.messages.length-row.cursor)
   }
   button(tabs,'대화',()=>pane(false))
-  button(tabs,planning?'캠페인·룰':'내 시트 · '+(pick?'제안 검토':c.status),()=>pane(true))
+  button(tabs,pick?'반영 검토':showPlan?'캠페인·룰':'내 시트 · '+c.status,()=>pane(true))
   pane(state.document)
   const meta=el('div',null,'tt-meta')
-  meta.append(el('small','연결된 자료'),el('strong',planning?(c.planVersion?'캠페인 · v'+c.planVersion:'캠페인 준비안'):'내 시트 · v'+c.version),el('p',kit.rule.name+'\n'+kit.form.name))
+  meta.append(el('small','연결된 자료'),el('strong','내 시트 v'+c.version+' · 캠페인'),el('p',kit.rule.name))
   if(kit.changes.length)meta.append(el('small','모임 변형'),el('p',kit.changes.join('\n')))
   if(c.rules)meta.append(el('small','제작 조건'),el('p',c.rules))
   if(c.preparation)meta.append(el('small','1회차 준비 기억'),el('p','시트 v'+c.preparation.version+' · '+c.preparation.status))
@@ -2272,45 +2233,44 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   const feed=el('div',null,'tt-feed')
   feed.setAttribute('role','log')
   feed.setAttribute('aria-label',room.label+' 대화')
-  if(doc.summary){
+  if(r.summary||r.lastApplied?.length){
     const memory=el('details',null,'tt-memory')
-    memory.append(el('summary','이 방의 작성 기억 · '+doc.cursor+'개 반영'),el('p',doc.summary))
-    for(const item of doc.lastApplied||[])memory.append(el('small','v'+item.version+' · '+kit.labels[item.field]),el('p',item.reason))
+    memory.append(el('summary','이 방의 기억 · '+(offset+r.cursor)+'개 반영'))
+    if(r.summary)memory.append(el('p',r.summary))
+    for(const item of (r.lastApplied||[]).slice(-8))memory.append(el('small','v'+item.version+' · '+item.label),el('p',item.reason))
     feed.append(memory)
   }
+  if(offset)feed.append(el('small','오래전에 반영한 대화 '+offset+'개는 기억 요약으로만 남아 있어요.','tt-divider'))
   if(!r.messages.length){
     const empty=el('div',null,'tt-empty')
     empty.append(el('strong','어떤 모험을 해 볼까요?'),
       el('p',id==='helper'?'배경이나 인연, 룰 변형을 의논해 보세요.\n도우미는 캐릭터를 연기하지 않아요.':
-        '“이번엔 어떤 캠페인을 해 볼까?”\nGM과 이야기 소재나 룰 변형부터 의논해 보세요.'),
-      el('small','내 시트와 캠페인·룰을 따로 정리할 수 있어요. 대화는 이 방에만 남아요.'))
+        '“이번엔 어떤 캠페인을 해 볼까?”\n이야기 소재, 룰, 내 캐릭터까지 한꺼번에 의논해도 좋아요.'),
+      el('small','대화는 이 방에만 남아요. 반영할 때 시트와 캠페인에 어떻게 바뀌는지 먼저 보여 드려요.'))
     feed.append(empty)
   }
   for(const [i,m] of r.messages.entries()){
-    if(doc.cursor&&i===doc.cursor)feed.append(el('small','여기부터 미반영 대화','tt-divider'))
+    if(r.cursor&&i===r.cursor)feed.append(el('small','여기부터 미반영 대화','tt-divider'))
     const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':''))
     line.append(el('small',names[m.role]),el('p',m.text))
     feed.append(line)
   }
-  if(!pick&&!otherPick&&r.messages.length>=2&&Math.max(r.cursor,r.plan?.cursor||0)<=r.messages.length-2){
+  if(!pick&&r.messages.length>=2&&r.cursor<=r.messages.length-2){
     const regen=button(feed,'답변 다시 받기',()=>send('regenerate',{room:id}))
     regen.classList.add('tt-small-btn')
     regen.title='새 답변에 성공하면 직전 답변을 교체해요. 최대 2회 호출.'
   }
   const compose=el('div',null,'tt-compose')
-  if(otherPick&&!pick){
-    compose.append(el('small','이 방에서 검토 중인 제안이 있어요.'))
-    button(compose,planning?'시트 제안 보기':'캠페인 제안 보기',()=>switchDoc(!planning),true)
-  }else if(pick){
-    compose.append(el('small','제안을 반영하거나 버린 뒤 대화를 이어 갈 수 있어요.'))
-    button(compose,'제안 검토하기',()=>{pane(true);side.scrollTop=0},true)
+  if(pick){
+    compose.append(el('small','반영할 내용을 고르거나 버린 뒤 대화를 이어 갈 수 있어요.'))
+    button(compose,'반영 검토하기',()=>{pane(true);side.scrollTop=0},true)
   }else{
     const row=el('div',null,'tt-recipient')
     if(room.speakers.length>1){
       const select=field(row,'답할 사람',local.speaker,room.speakers.map(role=>[role,names[role]+(role==='gm'?' · GM':'')]))
       select.onchange=()=>{local.speaker=select.value}
     }else row.append(el('small',names[local.speaker]+'와 대화'))
-    row.append(el('small','최근 '+roomBatch+'개와 이 방의 요약 참고 · 최대 2회 호출'))
+    row.append(el('small','최근 '+roomBatch+'개와 이 방의 기억 참고 · 최대 2회 호출'))
     const input=el('textarea',null,'tt-text')
     input.rows=2;input.maxLength=1000
     input.setAttribute('aria-label','보낼 메시지')
@@ -2326,51 +2286,68 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     }
     actions.prepend(input)
     compose.append(row,actions)
-  }
-  const foot=el('div',null,'tt-reflect')
-  foot.append(el('small','미반영 대화 '+pending+'개'+(pending>roomBatch?' · 앞에서 '+roomBatch+'개씩':'') ))
-  if(!pick&&!otherPick){
-    const trigger=button(foot,planning?'캠페인·룰에 반영':'지금까지 대화 반영',()=>{
-      if(planning)send('planReflect',{room:id})
-      else send('reflect',{room:id,sheet:kit.visible(read())})
-    })
+    const foot=el('div',null,'tt-reflect')
+    foot.append(el('small','미반영 대화 '+pending+'개'+(pending>roomBatch?' · 앞에서 '+roomBatch+'개씩':'')))
+    const trigger=button(foot,'지금까지 대화 반영',()=>send('reflect',{room:id,sheet:kit.visible(read())}))
     trigger.disabled=!pending||!!planState?.dirty
     if(planState)planState.update=()=>{trigger.disabled=!pending||planState.dirty}
+    compose.append(foot,el('small',planState?.dirty?'캠페인 편집을 먼저 저장하거나 취소해 주세요.':
+      '시트·직업 선택·캠페인·룰 변형을 한 번에 정리해요. 공개 칸만 보내요. 최대 2회 호출.'))
   }
-  if(!pick&&!otherPick)compose.append(foot,el('small',planning?'캠페인 편집 중에는 먼저 저장해 주세요. 정리 시 최대 2회 호출.':'공개 시트와 이 방의 대화를 비교해요. 최대 2회 호출.'))
   chat.append(head,feed,compose)
   main.append(chat)
   feed.scrollTop=feed.scrollHeight
-  if(!pick)return
+  if(pick)controls.after(reflectionReview(c,kit,r,pick,id,read,ui))
+}
 
+function reflectionReview(c,kit,r,pick,room,read,{el,button,send}){
   const review=el('section',null,'tt-reflection')
-  review.append(el('h3','대화 반영 · '+(pick.from+1)+'~'+pick.to+'번째'),el('p',pick.summary))
-  const marked=[]
+  const offset=r.trimmed||0
+  review.append(el('h3','대화 반영 · '+(offset+pick.from+1)+'~'+(offset+pick.to)+'번째'),el('p',pick.summary))
+  if(!pick.changes.length)review.append(el('p','바꿀 내용은 없었어요. 반영하면 이 구간의 요약만 남겨요.'))
+  const boxes=[]
+  const sheet=read()
+  const first=previewReflection(c,kit,sheet,pick,pick.changes.map(x=>x.target))
   for(const item of pick.changes){
     const box=el('input'),label=el('label',null,'tt-check')
-    box.type='checkbox';box.value=item.field;box.checked=true
-    const option=planning&&houseOptions.find(o=>o.id===item.field)
-    label.append(box,el('strong',option?.label||(planning?planLabels:kit.labels)[item.field]))
+    const row=first.changes.find(x=>x.target===item.target)
+    box.type='checkbox';box.value=item.target;box.checked=true
+    label.append(box,el('strong',row.label))
     const diff=el('div',null,'tt-proposal')
-    const oldValue=option?(pick.patches.includes(item.field)?'사용':'사용 안 함'):pick.base[item.field]
-    const newValue=option?(item.value?'사용':'사용 안 함'):item.value
-    diff.append(label,el('small','이전'),el('p',oldValue||'빈칸'),el('small','제안'),el('p',newValue),el('small',item.reason))
-    if(!planning&&kit.start&&pick.base.picks&&oldValue!==newValue&&['job','race'].includes(item.field)){
-      diff.append(el('small',item.field==='job'?'직업을 바꾸면 이전 직업의 선택과 장비가 초기화돼요.':'새 종족으로 유지할 수 없는 선택은 해제돼요.','tt-warning'))
-    }
+    diff.append(label,el('small','지금'),el('p',row.before),el('small','바꿀 내용'),el('p',row.after),el('small',item.reason))
     review.append(diff)
-    marked.push(box)
+    boxes.push(box)
   }
-  review.append(el('small',planning?'선택한 내용만 모임 전체에 공개해요. 체크한 변형은 시트 계산과 검수에도 적용돼요.':'선택한 제안과 현재 입력을 초안에 저장해요. 선택하지 않은 칸은 그대로 두고 이 구간을 요약해요.'))
-  const apply=button(review,'선택 반영 후 초안 저장',()=>send(planning?'planApply':'applyReflection',{
-    room:id,...(planning?{}:{sheet:read()}),fields:marked.filter(n=>n.checked).map(n=>n.value)
+  const result=el('div',null,'tt-preview')
+  result.setAttribute('aria-live','polite')
+  review.append(result)
+  const apply=button(review,'선택 반영 후 저장',()=>send('applyReflection',{
+    room,sheet:read(),fields:boxes.filter(n=>n.checked).map(n=>n.value)
   }),true)
-  const rename=()=>{apply.textContent=marked.some(n=>n.checked)?(planning?'선택한 내용 공개 적용':'선택 반영 후 초안 저장'):'요약만 반영'}
-  for(const box of marked)box.onchange=rename
-  rename()
-  button(review,'제안 버리기',()=>send(planning?'planDiscard':'discardReflection',{room:id}))
+  function update(){
+    const fields=boxes.filter(n=>n.checked).map(n=>n.value)
+    const view=previewReflection(c,kit,read(),pick,fields)
+    result.replaceChildren(el('strong',fields.length?'반영하면 이렇게 바뀌어요':'요약만 반영해요'))
+    if(view.error){
+      result.append(el('p',view.error,'tt-warning'))
+    }else{
+      const groups={sheet:[],plan:[]}
+      for(const x of view.changes)(x.target.startsWith('plan.')||x.target.startsWith('option.')?groups.plan:groups.sheet)
+        .push(x.label+' · '+x.before+' → '+x.after)
+      if(groups.sheet.length)result.append(el('small','내 시트 · 초안으로 저장'),el('p',groups.sheet.join('\n')))
+      if(groups.plan.length)result.append(el('small','캠페인·룰 · 모임 전체에 공개'),el('p',groups.plan.join('\n')))
+      if(view.stats.length)result.append(el('small','다시 계산되는 값'),el('p',view.stats.join('\n')))
+      for(const effect of view.effects)result.append(el('p',effect,'tt-warning'))
+      if(groups.sheet.length&&c.status!=='작성 중')result.append(el('small','제출·승인된 시트는 새 판 초안이 되고, 다시 제출해 검수받아야 해요.'))
+    }
+    apply.disabled=!!view.error
+    apply.textContent=fields.length?'선택 반영 후 저장':'요약만 반영'
+  }
+  for(const box of boxes)box.onchange=update
+  update()
+  button(review,'제안 버리기',()=>send('discardReflection',{room}))
   if(pick.to<r.messages.length)review.append(el('small','다음에 정리할 대화 '+(r.messages.length-pick.to)+'개'))
-  controls.after(review)
+  return review
 }
 
 function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasLocalSheet}){
@@ -2379,27 +2356,27 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
   const s=el('section',null,'tt-plan')
   side.append(s)
   s.append(el('h3','캠페인·룰 · 모임 전체 공개'),el('strong',kit.rule.name),el('small',kit.summary))
-  s.append(el('p','어떤 이야기를 할지 GM과 먼저 의논해 보세요. 이 문서에 저장한 내용은 모든 방에서 참고해요.'))
+  s.append(el('p','직접 고치거나, 대화한 뒤 「지금까지 대화 반영」으로 시트와 함께 정리할 수 있어요.'))
   let swap
   if(blankForBuild(c)&&!hasLocalSheet()){
     const menu=el('details')
-    menu.append(el('summary','기준 룰과 시트 양식 다시 선택'),el('small','대화와 캠페인 메모는 유지해요. 적용하면 새 조합의 빈 시트가 열려요.'))
+    menu.append(el('summary','기준 룰 다시 선택'),el('small','대화와 캠페인 메모는 유지해요. 적용하면 새 룰의 빈 시트가 열려요.'))
     const selected=buildPicker(menu,{el,field},c.build)
-    swap=button(menu,'이 조합으로 변경',()=>send('chooseBuild',selected()))
+    swap=button(menu,'이 룰로 변경',()=>send('chooseBuild',selected()))
     s.append(menu)
-  }else s.append(el('small','기준 룰·양식은 빈 시트에서 잠금과 제안을 정리한 뒤 바꿀 수 있어요. 제출 이력이나 친구 PC가 있으면 새 모임에서 선택하세요.'))
+  }
   const ruleControls=[],inputs={}
   const mutable=canChangeRules(c)
-  const patches=draft?.changes||c.build.patches.map(o=>o.id)
+  const options=draft?.changes||c.build.options
   for(const o of houseOptions.filter(o=>o.base===kit.rule.id)){
     const line=el('label',null,'tt-check')
     const box=el('input')
-    box.type='checkbox';box.value=o.id;box.checked=patches.includes(o.id)
+    box.type='checkbox';box.value=o.id;box.checked=options.includes(o.id)
     box.disabled=!mutable||pending;box.onchange=change
     ruleControls.push(box)
     line.append(box,el('span',o.label));s.append(line)
   }
-  if(ruleControls.length)s.append(el('small',mutable?'최초 제출 또는 친구 PC 작성 전에 바꿀 수 있어요.':'시트와 판본을 보호하기 위해 수치 변형은 고정돼요.'))
+  if(ruleControls.length)s.append(el('small',mutable?'첫 제출이나 친구 PC 작성 전까지 바꿀 수 있어요.':'제출한 시트를 보호하기 위해 변형은 고정돼요.'))
   for(const [k,label] of Object.entries(planLabels)){
     const input=field(s,label,draft?.plan[k]??c.plan?.[k]??'',null,true)
     input.dataset.plan=k
@@ -2414,16 +2391,15 @@ function planDocument(c,kit,state,side,pending,{el,field,button,send,render,hasL
   const save=button(s,'캠페인 저장',()=>send('editPlan',state.planDraft),true)
   const discard=button(s,'편집 취소',()=>{delete state.planDraft;render()})
   function sync(){
-    const stale=draft&&draft.basePlan!==(c.planVersion||0)
-    status.textContent=stale?'저장된 캠페인이 바뀌었어요. 필요한 입력을 복사하고 편집을 취소하세요.':local.dirty?'편집 중 · 대화를 반영하기 전에 저장해 주세요.':''
-    save.disabled=pending||!local.dirty||!!stale
+    status.textContent=pending?'검토 중인 반영 제안을 먼저 처리해 주세요.':local.dirty?'편집 중 · 대화를 반영하기 전에 저장해 주세요.':''
+    save.disabled=pending||!local.dirty
     if(swap)swap.disabled=local.dirty
     discard.hidden=!local.dirty
     local.update?.()
   }
   function change(){
     state.planDraft={plan:Object.fromEntries(Object.entries(inputs).map(([k,n])=>[k,n.value])),
-      basePlan:draft?.basePlan??(c.planVersion||0),...(mutable?{changes:ruleControls.filter(n=>n.checked).map(n=>n.value)}:{})}
+      ...(mutable?{changes:ruleControls.filter(n=>n.checked).map(n=>n.value)}:{})}
     local.dirty=true
     sync()
   }
@@ -2457,25 +2433,26 @@ export const responseCss=`
 .tt-table .tt-chat:has(.tt-pending) .tt-compose,.tt-table .tt-feed:has(.tt-pending) .tt-small-btn{display:none}
 .tt-table .tt-feed:has(.tt-pending) .tt-empty{display:none}
 .tt-table .tt-review-note{margin-top:4px;color:#f7d693}
+.tt-table .tt-preview{border:1px solid #6f977b;border-radius:9px;padding:10px 12px;margin:10px 0;background:#14291f}
+.tt-table .tt-preview p{white-space:pre-line;margin:4px 0 8px}
 `
 
 const responseScopes=[
   ['default','모임 기본','모임에서 공통으로 지킬 설정과 표현을 적으세요.'],
-  ['talk','준비방 대화 공통','대화 길이, 질문 방식 등 준비방 전체에 적용할 기준이에요.'],
-  ['gmTalk','GM · 준비 대화','캠페인을 함께 정할 때 GM으로서 어떤 질문을 하면 좋을까요?'],
-  ['friendTalk','친구 · 준비 대화','캐릭터의 취향과 나와의 거리감을 살려 의논해요.'],
-  ['helperTalk','도우미 · 준비 대화','배역 없이 기획과 편집을 도와요.'],
-  ['plan','캠페인·룰 정리','합의한 소재와 시작 상황을 정리하고 룰 변경의 근거를 적어요.'],
-  ['reflect','내 시트 대화 반영','이번에 합의한 내용과 미결 질문을 구분하고 변경 이유를 적어요.'],
-  ['assist','도우미 · 한 칸 제안','역할극 없이 문장과 근거를 적어요.'],
-  ['partner','친구 · 한 칸 제안','친구의 취향과 한마디를 담아요.'],
+  ['talk','준비방 대화','GM·친구·도우미의 대화 길이와 질문 방식을 적어요.'],
+  ['reflect','대화 반영','합의한 내용과 미결을 구분하고 시트·캠페인 변경 이유를 적어요.'],
   ['friend','친구 PC 작성','자기 취향으로 인물을 고르고 선택 이유를 말해요.'],
-  ['review','GM · 검수와 재검수','제작 조건과 이전 설명을 대조하고 판단 근거를 남겨요.']
+  ['review','GM 검수','제작 조건과 이전 설명을 대조하고 판단 근거를 남겨요.']
 ]
+const scopeKeys=responseScopes.map(([k])=>k)
 
 export function responsePanel(c,form,panel,side,{el,field,button,send,render}){
-  form.responses??=JSON.parse(JSON.stringify(c.responses||{default:{},tasks:{}}))
-  form.scope??='default'
+  if(!form.responses){
+    const saved=JSON.parse(JSON.stringify(c.responses||{default:{},tasks:{}}))
+    saved.tasks=Object.fromEntries(Object.entries(saved.tasks||{}).filter(([k])=>scopeKeys.includes(k)))
+    form.responses=saved
+  }
+  if(!scopeKeys.includes(form.scope))form.scope='default'
   const scope=form.scope,all=form.responses,connections=form.connections||[]
   const [_,title,hint]=responseScopes.find(row=>row[0]===scope)
   const global=scope==='default',guideKey=global?'common':scope
@@ -2491,7 +2468,7 @@ export function responsePanel(c,form,panel,side,{el,field,button,send,render}){
   const task=field(editor,'설정할 작업',scope,responseScopes.map(([k,v])=>[k,v]))
   task.onchange=()=>go(task.value)
   editor.append(el('small',global?'모든 작업의 기본값이에요. 공통 지침에는 모두에게 보여도 되는 내용만 적으세요.':
-    scope.endsWith('Talk')?'모임 기본 → 준비방 대화 공통 → 답변자 순서로 적용해요.':'비워 둔 설정은 모임 기본값을 사용해요.'))
+    '비워 둔 설정은 모임 기본값을 사용해요.'))
   const controls=el('div')
   editor.append(controls)
   const choices=[['',global?'Lumiverse 기본 연결':'상위 연결 사용'],...connections.map(row=>[row.id,row.name+(row.isDefault?' · 기본':'')])]
@@ -2568,8 +2545,7 @@ export function generationNotice(c,type,data,note,body,cancel,{el,button}){
   const previous=c.rooms?.[data.room]?.messages?.at(-1)
   const speaker=type==='regenerate'?previous?.role:data.speaker
   const name=speaker==='gm'?c.gm.name:speaker==='friend'?c.player?.name:'AI 도우미'
-  const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트 변경안 정리 중',
-    planReflect:'캠페인과 룰 정리 중',suggest:(data.mode==='partner'?c.player?.name:'도우미')+' · 문장 작성 중',
+  const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트와 캠페인 변경안 정리 중',
     review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
   const box=el('div',null,'tt-progress'),details=el('div'),stage=el('small')
   details.append(el('strong',label),stage)
@@ -2868,13 +2844,13 @@ export function setup(ctx){
     win.addEventListener('resize',resize)
     resize()
   }else tab.root.append(root)
-  let chat='',list=[],cards=[],active='',page='홈',waiting='',timer,pending=''
+  let chat='',list=[],cards=[],active='',page='준비방',waiting='',timer,pending=''
   const drafts=new Map()
-  const editing=new Map(),writing=new Map(),desks=new Map()
+  const editing=new Map(),desks=new Map()
   const ui={el,button,field,send,render,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
-  const aiRequests=new Set(['talk','regenerate','planReflect','reflect','suggest','review','friend'])
+  const aiRequests=new Set(['talk','regenerate','reflect','review','friend'])
   let notice
   const requestKey=()=>'tt-'+Date.now()+'-'+Math.random().toString(36).slice(2)
   function clearRequest(){
@@ -2933,7 +2909,7 @@ export function setup(ctx){
   }
   function refresh(){
     clearRequest()
-    chat=current();list=[];cards=[];active='';page='홈'
+    chat=current();list=[];cards=[];active='';page='준비방'
     render();send('open')
   }
   const off=ctx.onBackendMessage(msg=>{
@@ -2976,27 +2952,22 @@ export function setup(ctx){
     if(msg.cards)cards=msg.cards
     if(list.some(c=>c.id===req)){active=req;page='준비방'}
     const c=list.find(x=>x.id===active)
-    if(pending==='chooseBuild'){
-      drafts.delete(key())
-      writing.delete(key())
-      desks.get(key()).planning=false
-    }
+    if(pending==='chooseBuild')drafts.delete(key())
     if(pending==='settings'&&c){
       const last=editing.get(key())
-      editing.set(key(),{baseSettings:c.settingsVersion||0,guides:{...c.guides},scope:last?.scope,
-        connections:last?.connections,models:last?.models})
+      editing.set(key(),{guides:{...c.guides},scope:last?.scope,connections:last?.connections,models:last?.models})
     }
-    if(pending==='accept')writing.delete(key())
     const desk=desks.get(key())
     if(desk){
       if(pending==='talk')desk.forms[desk.room].text=''
-      if(['reflect','applyReflection','planReflect','planApply'].includes(pending))desk.document=true
+      if(['reflect','applyReflection'].includes(pending))desk.document=true
       if(pending==='editPlan')delete desk.planDraft
+      if(pending==='chooseBuild')desk.doc='sheet'
     }
-    const applied=pending==='applyReflection'&&c&&c.rooms[desk.room].taken.length>0
+    const applied=pending==='applyReflection'&&currentPacket.fields.length>0
     const draft=drafts.get(key())
     if(c&&draft){
-      if(applied||pending==='accept'||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
+      if(applied||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
       else if(previous?.rev===draft.rev && JSON.stringify(c.draft)===JSON.stringify(previous.draft))draft.rev=c.rev
     }
     render()
@@ -3006,16 +2977,10 @@ export function setup(ctx){
       if(column)column.scrollTop=sheetScroll||0
       input?.focus({preventScroll:true})
     }
-    if(pending==='applyReflection')note.textContent=applied?'선택한 칸과 초안을 저장했어요.':'이 방의 요약만 갱신했어요.'
+    if(pending==='applyReflection')note.textContent=applied?'선택한 내용을 반영해 저장했어요.':'이 방의 기억만 갱신했어요.'
     if(pending==='settings')note.textContent='이 모임의 연결·모델과 지침을 저장했어요.'
     if(pending==='editPlan')note.textContent='캠페인을 저장했어요.'
-    if(pending==='chooseBuild')note.textContent='기준 룰과 시트 양식을 확인했어요.'
-    if(pending==='planApply')note.textContent=currentPacket.fields.length?'선택한 내용을 모임 전체에 적용했어요.':'이 방의 캠페인 요약만 갱신했어요.'
-    if(pending==='accept')note.textContent='제안을 채택해 초안을 저장했어요.'
-    if(['suggest','locks','discard'].includes(pending)){
-      const target=body.querySelector('.tt-cowrite')
-      if(target)target.scrollIntoView?.({block:'nearest'})
-    }
+    if(pending==='chooseBuild')note.textContent='기준 룰을 바꿨어요.'
   })
   function button(parent,title,click,on=false){
     const n=el('button',title,on?'on':'')
@@ -3035,7 +3000,7 @@ export function setup(ctx){
 
   function guidePage(c,panel,side){
     const id=key()
-    if(!editing.has(id))editing.set(id,{baseSettings:c.settingsVersion||0,guides:{...c.guides}})
+    if(!editing.has(id))editing.set(id,{guides:{...c.guides}})
     const form=editing.get(id)
     const overview=responsePanel(c,form,panel,side,ui)
     const b=panel('본편 프리셋 가져오기',side)
@@ -3081,10 +3046,8 @@ export function setup(ctx){
     const save=panel('이 모임에 적용',side)
     overview.before(save)
     summary()
-    save.append(selected,el('small','연결·모델·지침과 프리셋 선택을 함께 저장해요. 변경 전 미채택 제안은 다시 요청해야 해요.'))
-    if(form.baseSettings!==(c.settingsVersion||0)){
-      save.append(el('p','다른 창에서 지침이 바뀌었어요. 필요한 입력을 복사한 뒤 편집 취소로 최신 설정을 확인하세요.'))
-    }else button(save,'응답 설정 저장',()=>send('settings',{baseSettings:form.baseSettings,guides:form.guides,selection:form.selection,responses:form.responses}),true)
+    save.append(selected,el('small','연결·모델·지침과 프리셋 선택을 함께 저장해요. 검토 중인 반영 제안은 그대로 유지돼요.'))
+    button(save,'응답 설정 저장',()=>send('settings',{guides:form.guides,selection:form.selection,responses:form.responses}),true)
     button(save,'편집 취소',()=>{editing.delete(id);render()})
   }
   function lockButtons(parent,c,kit){
@@ -3096,43 +3059,6 @@ export function setup(ctx){
       btn.setAttribute('aria-pressed',String(fixed))
     }
     parent.append(group)
-  }
-  function cowrite(c,panel,side,read,kit){
-    const {labels,writable}=kit
-    const id=key(),fields=Object.keys(writable),locks=c.locks||[]
-    if(!writing.has(id))writing.set(id,{field:c.suggestion?.field||fields[0],mode:c.suggestion?.mode||'assist',instruction:''})
-    const form=writing.get(id)
-    const s=panel('한 칸만 제안받기',side)
-    s.classList.add('tt-cowrite')
-    const pick=c.suggestion
-    if(pick){
-      const diff=el('div',null,'tt-proposal')
-      diff.append(el('strong',pick.author+' · '+labels[pick.field]))
-      if(pick.comment)diff.append(el('p','“'+pick.comment+'”','tt-entry'))
-      diff.append(el('small','요청 당시'),el('p',pick.base[pick.field]||'빈칸'),
-        el('small','제안'),el('p',pick.value),el('small','이렇게 쓴 이유'),el('p',pick.reason))
-      if(pick.outdated)diff.append(el('small','기준이 바뀌었어요. 새로 제안받아 주세요.'))
-      else if(locks.includes(pick.field))diff.append(el('small','고정한 칸이에요.'))
-      else button(diff,'채택하고 초안 저장',()=>send('accept',{sheet:read()}),true)
-      button(diff,'제안 버리기',()=>send('discard'))
-      s.append(diff)
-    }
-    s.append(el('small','AI가 바꾸지 못하게 고정할 칸을 누르세요. 직접 수정은 가능해요.'))
-    lockButtons(s,c,kit)
-    const target=field(s,'제안받을 칸',form.field,fields.map(k=>[k,labels[k]+(locks.includes(k)?' · 고정':'')]))
-    const author=field(s,'작성자',form.mode,[['assist','AI 도우미 · 글과 근거만'],...(c.player?[['partner',c.player.name+'에게 부탁 · 친구의 한마디']]:[])])
-    author.onchange=()=>{form.mode=author.value}
-    const ask=field(s,'이번 부탁 (선택)',form.instruction,null,true)
-    ask.maxLength=1000
-    ask.placeholder='예) 누구를 기다리는지는 비워 두고 노래와 연결해 줘.'
-    ask.oninput=()=>{form.instruction=ask.value}
-    s.append(el('small','비밀 칸을 제외한 현재 시트와 부탁을 보내요. 응답 설정에 따라 최대 2회 호출. 채택하면 현재 입력한 다른 칸도 초안에 저장돼요.'))
-    const submit=button(s,pick?'새 제안으로 교체':'제안 받기',()=>{
-      const sheet=kit.visible(read())
-      send('suggest',{field:target.value,mode:author.value,instruction:ask.value,sheet})
-    },true)
-    target.onchange=()=>{form.field=target.value;submit.disabled=locks.includes(target.value)}
-    target.onchange()
   }
   function render(){
     note.replaceChildren()
@@ -3165,7 +3091,7 @@ export function setup(ctx){
           item.append(el('small','이 판의 룰이나 양식을 열 수 없어요. 저장 자료는 그대로 보존했어요.'))
           continue
         }
-        item.append(el('small',x.build.rule.name+' · '+x.build.form.name))
+        item.append(el('small',sheetKit(x.build).rule.name))
         if(x.rules)item.append(el('p',x.rules.slice(0,160)+(x.rules.length>160?'…':'')))
         item.append(el('p','GM '+x.gm.name+' · '+x.status))
         if(x.next)item.append(el('small','다음 약속 · '+x.next))
@@ -3180,60 +3106,27 @@ export function setup(ctx){
       button(s,'모임 열기',()=>send('create',{...selected(),title:title.value,rules:rules.value,gm:gm.value,player:friend.value}),true)
       return
     }
-    const kit=sheetKit(c.build||buildSheet())
+    const kit=sheetKit(c.build)
     const showSheet=(node,sheet)=>sheetValues(node,kit,sheet,ui)
     button(intro,'← 내 모임',()=>{active='';render()})
     const heading=el('div')
     heading.append(el('h2',c.title),el('small','GM '+c.gm.name+'  /  '+[c.me.name,c.player?.name].filter(Boolean).join(' · ')))
     intro.append(heading)
     const nav=el('nav')
-    const hasGuide=kit.rule.family==='dw'
+    const hasGuide=!!kit.start
     const openGuide=()=>{page='룰북';render()}
-    if(!hasGuide&&page==='룰북')page='홈'
-    for(const name of ['준비방','홈','내 시트',...(hasGuide?['룰북']:[]),'검수',...(c.player?['친구 PC']:[]),'추억','응답 설정']){
+    const pages=['준비방','내 시트',...(hasGuide?['룰북']:[]),...(c.player?['친구 PC']:[]),'모임 기록','응답 설정']
+    if(!pages.includes(page))page='준비방'
+    for(const name of pages){
       button(nav,name,()=>{page=name;render()},page===name)
     }
     intro.append(nav)
     if(page==='룰북')ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{page='내 시트';render()})
     if(page==='응답 설정')guidePage(c,panel,side)
-    if(page==='홈'){
-      const s=panel('준비 현황')
-      s.append(el('h4',kit.rule.name+' · '+kit.form.name),el('small',kit.summary))
-      if(c.plan?.premise)s.append(el('h4','캠페인 줄거리'),el('p',c.plan.premise))
-      if(c.plan?.opening)s.append(el('small','시작 상황'),el('p',c.plan.opening))
-      button(s,'GM과 캠페인 의논하기',()=>{
-        if(!desks.has(key()))desks.set(key(),{forms:{}})
-        Object.assign(desks.get(key()),{room:'gm',planning:true,document:false})
-        page='준비방';render()
-      })
-      if(kit.rule.credit)s.append(el('small',kit.rule.credit))
-      s.append(el('p',c.rules||'자유 설정'),el('p',c.me.name+' · '+(c.draft.name||'PC 미정')+' / '+c.status))
-      if(c.player)s.append(el('p',c.player.name+' · '+(c.friend?.name||'PC 미정')))
-      if(c.approved&&c.status!=='승인'){
-        const d=el('details');d.append(el('summary','현재 적용 중인 승인판'));showSheet(d,c.approved);s.append(d)
-      }
-      button(s,['제출','보완 요청'].includes(c.status)?'검수 확인':'내 시트 열기',()=>{page=['제출','보완 요청'].includes(c.status)?'검수':'내 시트';render()},true)
-      if(c.player)button(s,'친구 PC 보기',()=>{page='친구 PC';render()})
-      button(s,'준비방 열기',()=>{page='준비방';render()})
-      const recent=panel('최근 기록')
-      for(const e of c.log.slice(-3).reverse())recent.append(el('p',e.text,'tt-entry'))
-      const m=panel('다음 약속',side)
-      const next=field(m,'이야기 속 날짜와 시간',c.next)
-      next.maxLength=120
-      button(m,'약속 저장',()=>send('plan',{next:next.value}),true)
-      if(c.next){
-        m.append(el('p','확정된 약속 · '+c.next))
-        button(m,'모였어요',()=>send('held'))
-        button(m,'이번 회차 취소',()=>send('cancel'))
-      }
-      const b=panel('본편에서 기억하기',side)
-      const mode=field(b,'같은 채팅의 참가자와 공유',c.mode,[['off','끄기'],['line','한 줄'],['detail','관련 요약']])
-      mode.onchange=()=>send('mode',{mode:mode.value})
-      b.append(el('small','관련 요약은 GM 단독 채팅에 최근 검수 대화도 전달해요.'))
-    }
     const deskState=desks.get(key())
-    if(page==='준비방'&&deskState?.planning){
-      roomDesk(c,kit,deskState,cols,main,side,null,ui)
+    const localSheet=()=>drafts.get(key())?.values||c.draft
+    if(page==='준비방'&&deskState?.doc==='plan'){
+      roomDesk(c,kit,deskState,cols,main,side,localSheet,ui)
     }else if(page==='내 시트'||page==='준비방'){
       const desk=page==='준비방'
       const draft=drafts.get(key())
@@ -3255,7 +3148,7 @@ export function setup(ctx){
         lockButtons(locks,c,kit)
         s.append(locks)
       }
-      const choices=list.filter(x=>x.approved&&x.id!==c.id&&x.build.form.id===kit.form.id&&x.build.rule.id===kit.rule.id)
+      const choices=list.filter(x=>x.approved&&x.id!==c.id&&x.build.formId===kit.form.id&&x.build.ruleId===kit.rule.id)
       if(choices.length){
         const copy=field(s,'다른 모임의 승인 시트 복사','',[['','선택하세요'],...choices.map(x=>[x.id,x.title+' · '+x.approved.name])])
         copy.onchange=()=>{
@@ -3267,7 +3160,6 @@ export function setup(ctx){
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
-      if(['제출','보완 요청'].includes(c.status))button(actions,'검수로 이동',()=>{page='검수';render()})
       for(const h of [...c.history].reverse()){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }
@@ -3276,12 +3168,11 @@ export function setup(ctx){
       }else{
         const guide=panel('제작 조건',side)
         guide.append(el('p',c.rules||'자유 설정'),el('small',kit.summary))
-        button(guide,'준비방에서 의논하기',()=>{page='준비방';if(deskState)deskState.planning=false;render()},true)
-        if(Object.keys(kit.writable).length)cowrite(c,panel,side,read,kit)
+        button(guide,'준비방에서 의논하기',()=>{page='준비방';if(deskState)deskState.doc='sheet';render()},true)
       }
     }
-    if(page==='검수'||page==='내 시트'){
-      const s=panel(c.gm.name+'와의 검수 · '+c.status,page==='검수'?main:side)
+    if(page==='내 시트'){
+      const s=panel(c.gm.name+'와의 검수 · '+c.status,side)
       const thread=el('div',null,'tt-review')
       const records=c.log.filter(x=>x.private)
       if(!records.length)thread.append(el('p','시트를 제출하면 GM에게 검수를 요청할 수 있어요.'))
@@ -3295,12 +3186,6 @@ export function setup(ctx){
       if(['제출','보완 요청'].includes(c.status)){
         s.append(el('small','저장된 제출판과 비밀을 GM에게 전송합니다. 응답 설정에 따라 최대 2회 호출.'))
         button(s,'GM 검수 요청',()=>send('review'),true)
-      }
-      if(page==='검수'){
-        button(s,'시트 보기',()=>{page='내 시트';render()})
-        const saved=panel('저장된 시트 v'+c.version,side)
-        if(c.draft.name)showSheet(saved,c.draft)
-        else saved.append(el('p','아직 이름을 정하지 않았어요.'))
       }
     }
     if(page==='친구 PC'){
@@ -3316,18 +3201,44 @@ export function setup(ctx){
         button(s,'친구에게 작성 맡기기',()=>send('friend'),true)
       }
     }
-    if(page==='추억'){
-      const s=panel('함께 모인 날 '+c.meetings.filter(m=>m.held).length+'회')
-      for(const e of [...c.log].reverse())s.append(el('small',new Date(e.at).toLocaleString('ko-KR')+(e.private?' · GM과 나':e.kind==='contribution'?' · 시트 작성':'')),el('p',e.text,'tt-entry'))
+    if(page==='모임 기록'){
+      const s=panel('준비 현황')
+      s.append(el('h4',kit.rule.name+(kit.changes.length?' · '+kit.changes.join(' / '):'')),el('small',kit.summary))
+      for(const [k,label] of Object.entries(planLabels))if(c.plan?.[k])s.append(el('small',label),el('p',c.plan[k]))
+      button(s,'GM과 캠페인 의논하기',()=>{
+        if(!desks.has(key()))desks.set(key(),{forms:{}})
+        Object.assign(desks.get(key()),{room:'gm',doc:'plan',document:false})
+        page='준비방';render()
+      })
+      if(kit.rule.credit)s.append(el('small',kit.rule.credit))
+      s.append(el('p',c.rules||'자유 설정'),el('p',c.me.name+' · '+(c.draft.name||'PC 미정')+' / '+c.status))
+      if(c.player)s.append(el('p',c.player.name+' · '+(c.friend?.name||'PC 미정')))
+      if(c.approved&&c.status!=='승인'){
+        const d=el('details');d.append(el('summary','현재 적용 중인 승인판'));showSheet(d,c.approved);s.append(d)
+      }
+      button(s,'내 시트 열기',()=>{page='내 시트';render()},true)
+      const all=panel('함께 모인 날 '+c.meetings.filter(m=>m.held).length+'회 · 기록')
+      for(const e of [...c.log].reverse())all.append(el('small',new Date(e.at).toLocaleString('ko-KR')+(e.private?' · GM과 나':e.kind==='contribution'?' · 대화 반영':'')),el('p',e.text,'tt-entry'))
+      const m=panel('다음 약속',side)
+      const next=field(m,'이야기 속 날짜와 시간',c.next)
+      next.maxLength=120
+      button(m,'약속 저장',()=>send('plan',{next:next.value}),true)
+      if(c.next){
+        m.append(el('p','확정된 약속 · '+c.next))
+        button(m,'모였어요',()=>send('held'))
+        button(m,'이번 회차 취소',()=>send('cancel'))
+      }
+      for(const x of [...c.meetings].reverse())m.append(el('p',x.when+(x.held?' · 참석':' · 취소'),'tt-entry'))
       if(c.preparation){
         const prep=c.preparation
         const memory=panel(prep.session+'회차 준비 기억',side)
         memory.append(el('small','제출한 시트 v'+prep.version+' · '+prep.status),el('p',prep.summary))
         if(prep.version!==c.version)memory.append(el('small','지금 쓰는 초안은 제출한 뒤에 반영돼요.'))
       }
-      const history=panel('모임 일정',side)
-      history.append(el('p',c.next?'다음 약속 · '+c.next:'다음 약속이 없어요.'))
-      for(const m of [...c.meetings].reverse())history.append(el('p',m.when+(m.held?' · 참석':' · 취소'),'tt-entry'))
+      const b=panel('본편에서 기억하기',side)
+      const mode=field(b,'같은 채팅의 참가자와 공유',c.mode,[['off','끄기'],['line','한 줄'],['detail','관련 요약']])
+      mode.onchange=()=>send('mode',{mode:mode.value})
+      b.append(el('small','관련 요약은 GM 단독 채팅에 최근 검수 대화도 전달해요.'))
     }
   }
   const switchOff=ctx.events.on('CHAT_SWITCHED',refresh)

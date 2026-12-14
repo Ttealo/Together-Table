@@ -1,7 +1,8 @@
 import {responsePanel,generationNotice,responseCss} from './response-ui.js'
-import {sheetKit,buildSheet} from './rules.js'
+import {sheetKit} from './rules.js'
 import {buildPicker,sheetEditor,sheetValues,playbookCss} from './sheet-ui.js'
 import {roomDesk} from './room-ui.js'
+import {planLabels} from './rooms.js'
 import {startCss} from './start-ui.js'
 import {ruleGuide,ruleGuideCss} from './guide-ui.js'
 const css=responseCss+playbookCss+startCss+ruleGuideCss+`
@@ -263,13 +264,13 @@ export function setup(ctx){
     win.addEventListener('resize',resize)
     resize()
   }else tab.root.append(root)
-  let chat='',list=[],cards=[],active='',page='홈',waiting='',timer,pending=''
+  let chat='',list=[],cards=[],active='',page='준비방',waiting='',timer,pending=''
   const drafts=new Map()
-  const editing=new Map(),writing=new Map(),desks=new Map()
+  const editing=new Map(),desks=new Map()
   const ui={el,button,field,send,render,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
-  const aiRequests=new Set(['talk','regenerate','planReflect','reflect','suggest','review','friend'])
+  const aiRequests=new Set(['talk','regenerate','reflect','review','friend'])
   let notice
   const requestKey=()=>'tt-'+Date.now()+'-'+Math.random().toString(36).slice(2)
   function clearRequest(){
@@ -328,7 +329,7 @@ export function setup(ctx){
   }
   function refresh(){
     clearRequest()
-    chat=current();list=[];cards=[];active='';page='홈'
+    chat=current();list=[];cards=[];active='';page='준비방'
     render();send('open')
   }
   const off=ctx.onBackendMessage(msg=>{
@@ -371,27 +372,22 @@ export function setup(ctx){
     if(msg.cards)cards=msg.cards
     if(list.some(c=>c.id===req)){active=req;page='준비방'}
     const c=list.find(x=>x.id===active)
-    if(pending==='chooseBuild'){
-      drafts.delete(key())
-      writing.delete(key())
-      desks.get(key()).planning=false
-    }
+    if(pending==='chooseBuild')drafts.delete(key())
     if(pending==='settings'&&c){
       const last=editing.get(key())
-      editing.set(key(),{baseSettings:c.settingsVersion||0,guides:{...c.guides},scope:last?.scope,
-        connections:last?.connections,models:last?.models})
+      editing.set(key(),{guides:{...c.guides},scope:last?.scope,connections:last?.connections,models:last?.models})
     }
-    if(pending==='accept')writing.delete(key())
     const desk=desks.get(key())
     if(desk){
       if(pending==='talk')desk.forms[desk.room].text=''
-      if(['reflect','applyReflection','planReflect','planApply'].includes(pending))desk.document=true
+      if(['reflect','applyReflection'].includes(pending))desk.document=true
       if(pending==='editPlan')delete desk.planDraft
+      if(pending==='chooseBuild')desk.doc='sheet'
     }
-    const applied=pending==='applyReflection'&&c&&c.rooms[desk.room].taken.length>0
+    const applied=pending==='applyReflection'&&currentPacket.fields.length>0
     const draft=drafts.get(key())
     if(c&&draft){
-      if(applied||pending==='accept'||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
+      if(applied||JSON.stringify(c.draft)===JSON.stringify(draft.values))drafts.delete(key())
       else if(previous?.rev===draft.rev && JSON.stringify(c.draft)===JSON.stringify(previous.draft))draft.rev=c.rev
     }
     render()
@@ -401,16 +397,10 @@ export function setup(ctx){
       if(column)column.scrollTop=sheetScroll||0
       input?.focus({preventScroll:true})
     }
-    if(pending==='applyReflection')note.textContent=applied?'선택한 칸과 초안을 저장했어요.':'이 방의 요약만 갱신했어요.'
+    if(pending==='applyReflection')note.textContent=applied?'선택한 내용을 반영해 저장했어요.':'이 방의 기억만 갱신했어요.'
     if(pending==='settings')note.textContent='이 모임의 연결·모델과 지침을 저장했어요.'
     if(pending==='editPlan')note.textContent='캠페인을 저장했어요.'
-    if(pending==='chooseBuild')note.textContent='기준 룰과 시트 양식을 확인했어요.'
-    if(pending==='planApply')note.textContent=currentPacket.fields.length?'선택한 내용을 모임 전체에 적용했어요.':'이 방의 캠페인 요약만 갱신했어요.'
-    if(pending==='accept')note.textContent='제안을 채택해 초안을 저장했어요.'
-    if(['suggest','locks','discard'].includes(pending)){
-      const target=body.querySelector('.tt-cowrite')
-      if(target)target.scrollIntoView?.({block:'nearest'})
-    }
+    if(pending==='chooseBuild')note.textContent='기준 룰을 바꿨어요.'
   })
   function button(parent,title,click,on=false){
     const n=el('button',title,on?'on':'')
@@ -430,7 +420,7 @@ export function setup(ctx){
 
   function guidePage(c,panel,side){
     const id=key()
-    if(!editing.has(id))editing.set(id,{baseSettings:c.settingsVersion||0,guides:{...c.guides}})
+    if(!editing.has(id))editing.set(id,{guides:{...c.guides}})
     const form=editing.get(id)
     const overview=responsePanel(c,form,panel,side,ui)
     const b=panel('본편 프리셋 가져오기',side)
@@ -476,10 +466,8 @@ export function setup(ctx){
     const save=panel('이 모임에 적용',side)
     overview.before(save)
     summary()
-    save.append(selected,el('small','연결·모델·지침과 프리셋 선택을 함께 저장해요. 변경 전 미채택 제안은 다시 요청해야 해요.'))
-    if(form.baseSettings!==(c.settingsVersion||0)){
-      save.append(el('p','다른 창에서 지침이 바뀌었어요. 필요한 입력을 복사한 뒤 편집 취소로 최신 설정을 확인하세요.'))
-    }else button(save,'응답 설정 저장',()=>send('settings',{baseSettings:form.baseSettings,guides:form.guides,selection:form.selection,responses:form.responses}),true)
+    save.append(selected,el('small','연결·모델·지침과 프리셋 선택을 함께 저장해요. 검토 중인 반영 제안은 그대로 유지돼요.'))
+    button(save,'응답 설정 저장',()=>send('settings',{guides:form.guides,selection:form.selection,responses:form.responses}),true)
     button(save,'편집 취소',()=>{editing.delete(id);render()})
   }
   function lockButtons(parent,c,kit){
@@ -491,43 +479,6 @@ export function setup(ctx){
       btn.setAttribute('aria-pressed',String(fixed))
     }
     parent.append(group)
-  }
-  function cowrite(c,panel,side,read,kit){
-    const {labels,writable}=kit
-    const id=key(),fields=Object.keys(writable),locks=c.locks||[]
-    if(!writing.has(id))writing.set(id,{field:c.suggestion?.field||fields[0],mode:c.suggestion?.mode||'assist',instruction:''})
-    const form=writing.get(id)
-    const s=panel('한 칸만 제안받기',side)
-    s.classList.add('tt-cowrite')
-    const pick=c.suggestion
-    if(pick){
-      const diff=el('div',null,'tt-proposal')
-      diff.append(el('strong',pick.author+' · '+labels[pick.field]))
-      if(pick.comment)diff.append(el('p','“'+pick.comment+'”','tt-entry'))
-      diff.append(el('small','요청 당시'),el('p',pick.base[pick.field]||'빈칸'),
-        el('small','제안'),el('p',pick.value),el('small','이렇게 쓴 이유'),el('p',pick.reason))
-      if(pick.outdated)diff.append(el('small','기준이 바뀌었어요. 새로 제안받아 주세요.'))
-      else if(locks.includes(pick.field))diff.append(el('small','고정한 칸이에요.'))
-      else button(diff,'채택하고 초안 저장',()=>send('accept',{sheet:read()}),true)
-      button(diff,'제안 버리기',()=>send('discard'))
-      s.append(diff)
-    }
-    s.append(el('small','AI가 바꾸지 못하게 고정할 칸을 누르세요. 직접 수정은 가능해요.'))
-    lockButtons(s,c,kit)
-    const target=field(s,'제안받을 칸',form.field,fields.map(k=>[k,labels[k]+(locks.includes(k)?' · 고정':'')]))
-    const author=field(s,'작성자',form.mode,[['assist','AI 도우미 · 글과 근거만'],...(c.player?[['partner',c.player.name+'에게 부탁 · 친구의 한마디']]:[])])
-    author.onchange=()=>{form.mode=author.value}
-    const ask=field(s,'이번 부탁 (선택)',form.instruction,null,true)
-    ask.maxLength=1000
-    ask.placeholder='예) 누구를 기다리는지는 비워 두고 노래와 연결해 줘.'
-    ask.oninput=()=>{form.instruction=ask.value}
-    s.append(el('small','비밀 칸을 제외한 현재 시트와 부탁을 보내요. 응답 설정에 따라 최대 2회 호출. 채택하면 현재 입력한 다른 칸도 초안에 저장돼요.'))
-    const submit=button(s,pick?'새 제안으로 교체':'제안 받기',()=>{
-      const sheet=kit.visible(read())
-      send('suggest',{field:target.value,mode:author.value,instruction:ask.value,sheet})
-    },true)
-    target.onchange=()=>{form.field=target.value;submit.disabled=locks.includes(target.value)}
-    target.onchange()
   }
   function render(){
     note.replaceChildren()
@@ -560,7 +511,7 @@ export function setup(ctx){
           item.append(el('small','이 판의 룰이나 양식을 열 수 없어요. 저장 자료는 그대로 보존했어요.'))
           continue
         }
-        item.append(el('small',x.build.rule.name+' · '+x.build.form.name))
+        item.append(el('small',sheetKit(x.build).rule.name))
         if(x.rules)item.append(el('p',x.rules.slice(0,160)+(x.rules.length>160?'…':'')))
         item.append(el('p','GM '+x.gm.name+' · '+x.status))
         if(x.next)item.append(el('small','다음 약속 · '+x.next))
@@ -575,60 +526,27 @@ export function setup(ctx){
       button(s,'모임 열기',()=>send('create',{...selected(),title:title.value,rules:rules.value,gm:gm.value,player:friend.value}),true)
       return
     }
-    const kit=sheetKit(c.build||buildSheet())
+    const kit=sheetKit(c.build)
     const showSheet=(node,sheet)=>sheetValues(node,kit,sheet,ui)
     button(intro,'← 내 모임',()=>{active='';render()})
     const heading=el('div')
     heading.append(el('h2',c.title),el('small','GM '+c.gm.name+'  /  '+[c.me.name,c.player?.name].filter(Boolean).join(' · ')))
     intro.append(heading)
     const nav=el('nav')
-    const hasGuide=kit.rule.family==='dw'
+    const hasGuide=!!kit.start
     const openGuide=()=>{page='룰북';render()}
-    if(!hasGuide&&page==='룰북')page='홈'
-    for(const name of ['준비방','홈','내 시트',...(hasGuide?['룰북']:[]),'검수',...(c.player?['친구 PC']:[]),'추억','응답 설정']){
+    const pages=['준비방','내 시트',...(hasGuide?['룰북']:[]),...(c.player?['친구 PC']:[]),'모임 기록','응답 설정']
+    if(!pages.includes(page))page='준비방'
+    for(const name of pages){
       button(nav,name,()=>{page=name;render()},page===name)
     }
     intro.append(nav)
     if(page==='룰북')ruleGuide(kit,drafts.get(key())?.values||c.draft,panel,side,ui,()=>{page='내 시트';render()})
     if(page==='응답 설정')guidePage(c,panel,side)
-    if(page==='홈'){
-      const s=panel('준비 현황')
-      s.append(el('h4',kit.rule.name+' · '+kit.form.name),el('small',kit.summary))
-      if(c.plan?.premise)s.append(el('h4','캠페인 줄거리'),el('p',c.plan.premise))
-      if(c.plan?.opening)s.append(el('small','시작 상황'),el('p',c.plan.opening))
-      button(s,'GM과 캠페인 의논하기',()=>{
-        if(!desks.has(key()))desks.set(key(),{forms:{}})
-        Object.assign(desks.get(key()),{room:'gm',planning:true,document:false})
-        page='준비방';render()
-      })
-      if(kit.rule.credit)s.append(el('small',kit.rule.credit))
-      s.append(el('p',c.rules||'자유 설정'),el('p',c.me.name+' · '+(c.draft.name||'PC 미정')+' / '+c.status))
-      if(c.player)s.append(el('p',c.player.name+' · '+(c.friend?.name||'PC 미정')))
-      if(c.approved&&c.status!=='승인'){
-        const d=el('details');d.append(el('summary','현재 적용 중인 승인판'));showSheet(d,c.approved);s.append(d)
-      }
-      button(s,['제출','보완 요청'].includes(c.status)?'검수 확인':'내 시트 열기',()=>{page=['제출','보완 요청'].includes(c.status)?'검수':'내 시트';render()},true)
-      if(c.player)button(s,'친구 PC 보기',()=>{page='친구 PC';render()})
-      button(s,'준비방 열기',()=>{page='준비방';render()})
-      const recent=panel('최근 기록')
-      for(const e of c.log.slice(-3).reverse())recent.append(el('p',e.text,'tt-entry'))
-      const m=panel('다음 약속',side)
-      const next=field(m,'이야기 속 날짜와 시간',c.next)
-      next.maxLength=120
-      button(m,'약속 저장',()=>send('plan',{next:next.value}),true)
-      if(c.next){
-        m.append(el('p','확정된 약속 · '+c.next))
-        button(m,'모였어요',()=>send('held'))
-        button(m,'이번 회차 취소',()=>send('cancel'))
-      }
-      const b=panel('본편에서 기억하기',side)
-      const mode=field(b,'같은 채팅의 참가자와 공유',c.mode,[['off','끄기'],['line','한 줄'],['detail','관련 요약']])
-      mode.onchange=()=>send('mode',{mode:mode.value})
-      b.append(el('small','관련 요약은 GM 단독 채팅에 최근 검수 대화도 전달해요.'))
-    }
     const deskState=desks.get(key())
-    if(page==='준비방'&&deskState?.planning){
-      roomDesk(c,kit,deskState,cols,main,side,null,ui)
+    const localSheet=()=>drafts.get(key())?.values||c.draft
+    if(page==='준비방'&&deskState?.doc==='plan'){
+      roomDesk(c,kit,deskState,cols,main,side,localSheet,ui)
     }else if(page==='내 시트'||page==='준비방'){
       const desk=page==='준비방'
       const draft=drafts.get(key())
@@ -650,7 +568,7 @@ export function setup(ctx){
         lockButtons(locks,c,kit)
         s.append(locks)
       }
-      const choices=list.filter(x=>x.approved&&x.id!==c.id&&x.build.form.id===kit.form.id&&x.build.rule.id===kit.rule.id)
+      const choices=list.filter(x=>x.approved&&x.id!==c.id&&x.build.formId===kit.form.id&&x.build.ruleId===kit.rule.id)
       if(choices.length){
         const copy=field(s,'다른 모임의 승인 시트 복사','',[['','선택하세요'],...choices.map(x=>[x.id,x.title+' · '+x.approved.name])])
         copy.onchange=()=>{
@@ -662,7 +580,6 @@ export function setup(ctx){
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
-      if(['제출','보완 요청'].includes(c.status))button(actions,'검수로 이동',()=>{page='검수';render()})
       for(const h of [...c.history].reverse()){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }
@@ -671,12 +588,11 @@ export function setup(ctx){
       }else{
         const guide=panel('제작 조건',side)
         guide.append(el('p',c.rules||'자유 설정'),el('small',kit.summary))
-        button(guide,'준비방에서 의논하기',()=>{page='준비방';if(deskState)deskState.planning=false;render()},true)
-        if(Object.keys(kit.writable).length)cowrite(c,panel,side,read,kit)
+        button(guide,'준비방에서 의논하기',()=>{page='준비방';if(deskState)deskState.doc='sheet';render()},true)
       }
     }
-    if(page==='검수'||page==='내 시트'){
-      const s=panel(c.gm.name+'와의 검수 · '+c.status,page==='검수'?main:side)
+    if(page==='내 시트'){
+      const s=panel(c.gm.name+'와의 검수 · '+c.status,side)
       const thread=el('div',null,'tt-review')
       const records=c.log.filter(x=>x.private)
       if(!records.length)thread.append(el('p','시트를 제출하면 GM에게 검수를 요청할 수 있어요.'))
@@ -690,12 +606,6 @@ export function setup(ctx){
       if(['제출','보완 요청'].includes(c.status)){
         s.append(el('small','저장된 제출판과 비밀을 GM에게 전송합니다. 응답 설정에 따라 최대 2회 호출.'))
         button(s,'GM 검수 요청',()=>send('review'),true)
-      }
-      if(page==='검수'){
-        button(s,'시트 보기',()=>{page='내 시트';render()})
-        const saved=panel('저장된 시트 v'+c.version,side)
-        if(c.draft.name)showSheet(saved,c.draft)
-        else saved.append(el('p','아직 이름을 정하지 않았어요.'))
       }
     }
     if(page==='친구 PC'){
@@ -711,18 +621,44 @@ export function setup(ctx){
         button(s,'친구에게 작성 맡기기',()=>send('friend'),true)
       }
     }
-    if(page==='추억'){
-      const s=panel('함께 모인 날 '+c.meetings.filter(m=>m.held).length+'회')
-      for(const e of [...c.log].reverse())s.append(el('small',new Date(e.at).toLocaleString('ko-KR')+(e.private?' · GM과 나':e.kind==='contribution'?' · 시트 작성':'')),el('p',e.text,'tt-entry'))
+    if(page==='모임 기록'){
+      const s=panel('준비 현황')
+      s.append(el('h4',kit.rule.name+(kit.changes.length?' · '+kit.changes.join(' / '):'')),el('small',kit.summary))
+      for(const [k,label] of Object.entries(planLabels))if(c.plan?.[k])s.append(el('small',label),el('p',c.plan[k]))
+      button(s,'GM과 캠페인 의논하기',()=>{
+        if(!desks.has(key()))desks.set(key(),{forms:{}})
+        Object.assign(desks.get(key()),{room:'gm',doc:'plan',document:false})
+        page='준비방';render()
+      })
+      if(kit.rule.credit)s.append(el('small',kit.rule.credit))
+      s.append(el('p',c.rules||'자유 설정'),el('p',c.me.name+' · '+(c.draft.name||'PC 미정')+' / '+c.status))
+      if(c.player)s.append(el('p',c.player.name+' · '+(c.friend?.name||'PC 미정')))
+      if(c.approved&&c.status!=='승인'){
+        const d=el('details');d.append(el('summary','현재 적용 중인 승인판'));showSheet(d,c.approved);s.append(d)
+      }
+      button(s,'내 시트 열기',()=>{page='내 시트';render()},true)
+      const all=panel('함께 모인 날 '+c.meetings.filter(m=>m.held).length+'회 · 기록')
+      for(const e of [...c.log].reverse())all.append(el('small',new Date(e.at).toLocaleString('ko-KR')+(e.private?' · GM과 나':e.kind==='contribution'?' · 대화 반영':'')),el('p',e.text,'tt-entry'))
+      const m=panel('다음 약속',side)
+      const next=field(m,'이야기 속 날짜와 시간',c.next)
+      next.maxLength=120
+      button(m,'약속 저장',()=>send('plan',{next:next.value}),true)
+      if(c.next){
+        m.append(el('p','확정된 약속 · '+c.next))
+        button(m,'모였어요',()=>send('held'))
+        button(m,'이번 회차 취소',()=>send('cancel'))
+      }
+      for(const x of [...c.meetings].reverse())m.append(el('p',x.when+(x.held?' · 참석':' · 취소'),'tt-entry'))
       if(c.preparation){
         const prep=c.preparation
         const memory=panel(prep.session+'회차 준비 기억',side)
         memory.append(el('small','제출한 시트 v'+prep.version+' · '+prep.status),el('p',prep.summary))
         if(prep.version!==c.version)memory.append(el('small','지금 쓰는 초안은 제출한 뒤에 반영돼요.'))
       }
-      const history=panel('모임 일정',side)
-      history.append(el('p',c.next?'다음 약속 · '+c.next:'다음 약속이 없어요.'))
-      for(const m of [...c.meetings].reverse())history.append(el('p',m.when+(m.held?' · 참석':' · 취소'),'tt-entry'))
+      const b=panel('본편에서 기억하기',side)
+      const mode=field(b,'같은 채팅의 참가자와 공유',c.mode,[['off','끄기'],['line','한 줄'],['detail','관련 요약']])
+      mode.onchange=()=>send('mode',{mode:mode.value})
+      b.append(el('small','관련 요약은 GM 단독 채팅에 최근 검수 대화도 전달해요.'))
     }
   }
   const switchOff=ctx.events.on('CHAT_SWITCHED',refresh)

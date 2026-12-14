@@ -12,7 +12,7 @@ function fixture(t,source=pc){
   const {window}=new JSDOM('<body></body>')
   t.after(()=>window.close())
   const root=window.document.body
-  const kit=sheetKit(buildSheet('dw.kr@1','dw.playbook@2'))
+  const kit=sheetKit(buildSheet('dw.kr@1'))
   function el(tag,text,cls){
     const node=window.document.createElement(tag)
     if(text!=null)node.textContent=text

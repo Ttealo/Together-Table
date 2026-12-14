@@ -25,25 +25,26 @@ export const responseCss=`
 .tt-table .tt-chat:has(.tt-pending) .tt-compose,.tt-table .tt-feed:has(.tt-pending) .tt-small-btn{display:none}
 .tt-table .tt-feed:has(.tt-pending) .tt-empty{display:none}
 .tt-table .tt-review-note{margin-top:4px;color:#f7d693}
+.tt-table .tt-preview{border:1px solid #6f977b;border-radius:9px;padding:10px 12px;margin:10px 0;background:#14291f}
+.tt-table .tt-preview p{white-space:pre-line;margin:4px 0 8px}
 `
 
 const responseScopes=[
   ['default','모임 기본','모임에서 공통으로 지킬 설정과 표현을 적으세요.'],
-  ['talk','준비방 대화 공통','대화 길이, 질문 방식 등 준비방 전체에 적용할 기준이에요.'],
-  ['gmTalk','GM · 준비 대화','캠페인을 함께 정할 때 GM으로서 어떤 질문을 하면 좋을까요?'],
-  ['friendTalk','친구 · 준비 대화','캐릭터의 취향과 나와의 거리감을 살려 의논해요.'],
-  ['helperTalk','도우미 · 준비 대화','배역 없이 기획과 편집을 도와요.'],
-  ['plan','캠페인·룰 정리','합의한 소재와 시작 상황을 정리하고 룰 변경의 근거를 적어요.'],
-  ['reflect','내 시트 대화 반영','이번에 합의한 내용과 미결 질문을 구분하고 변경 이유를 적어요.'],
-  ['assist','도우미 · 한 칸 제안','역할극 없이 문장과 근거를 적어요.'],
-  ['partner','친구 · 한 칸 제안','친구의 취향과 한마디를 담아요.'],
+  ['talk','준비방 대화','GM·친구·도우미의 대화 길이와 질문 방식을 적어요.'],
+  ['reflect','대화 반영','합의한 내용과 미결을 구분하고 시트·캠페인 변경 이유를 적어요.'],
   ['friend','친구 PC 작성','자기 취향으로 인물을 고르고 선택 이유를 말해요.'],
-  ['review','GM · 검수와 재검수','제작 조건과 이전 설명을 대조하고 판단 근거를 남겨요.']
+  ['review','GM 검수','제작 조건과 이전 설명을 대조하고 판단 근거를 남겨요.']
 ]
+const scopeKeys=responseScopes.map(([k])=>k)
 
 export function responsePanel(c,form,panel,side,{el,field,button,send,render}){
-  form.responses??=JSON.parse(JSON.stringify(c.responses||{default:{},tasks:{}}))
-  form.scope??='default'
+  if(!form.responses){
+    const saved=JSON.parse(JSON.stringify(c.responses||{default:{},tasks:{}}))
+    saved.tasks=Object.fromEntries(Object.entries(saved.tasks||{}).filter(([k])=>scopeKeys.includes(k)))
+    form.responses=saved
+  }
+  if(!scopeKeys.includes(form.scope))form.scope='default'
   const scope=form.scope,all=form.responses,connections=form.connections||[]
   const [_,title,hint]=responseScopes.find(row=>row[0]===scope)
   const global=scope==='default',guideKey=global?'common':scope
@@ -59,7 +60,7 @@ export function responsePanel(c,form,panel,side,{el,field,button,send,render}){
   const task=field(editor,'설정할 작업',scope,responseScopes.map(([k,v])=>[k,v]))
   task.onchange=()=>go(task.value)
   editor.append(el('small',global?'모든 작업의 기본값이에요. 공통 지침에는 모두에게 보여도 되는 내용만 적으세요.':
-    scope.endsWith('Talk')?'모임 기본 → 준비방 대화 공통 → 답변자 순서로 적용해요.':'비워 둔 설정은 모임 기본값을 사용해요.'))
+    '비워 둔 설정은 모임 기본값을 사용해요.'))
   const controls=el('div')
   editor.append(controls)
   const choices=[['',global?'Lumiverse 기본 연결':'상위 연결 사용'],...connections.map(row=>[row.id,row.name+(row.isDefault?' · 기본':'')])]
@@ -136,8 +137,7 @@ export function generationNotice(c,type,data,note,body,cancel,{el,button}){
   const previous=c.rooms?.[data.room]?.messages?.at(-1)
   const speaker=type==='regenerate'?previous?.role:data.speaker
   const name=speaker==='gm'?c.gm.name:speaker==='friend'?c.player?.name:'AI 도우미'
-  const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트 변경안 정리 중',
-    planReflect:'캠페인과 룰 정리 중',suggest:(data.mode==='partner'?c.player?.name:'도우미')+' · 문장 작성 중',
+  const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트와 캠페인 변경안 정리 중',
     review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
   const box=el('div',null,'tt-progress'),details=el('div'),stage=el('small')
   details.append(el('strong',label),stage)

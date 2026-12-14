@@ -1,21 +1,28 @@
 import {listResponseConnections,listResponseModels,responseOptions} from './response.js'
-import {planningAction,canChangeRules,changeBlankBuild} from './planning.js'
 import {houseOptions} from './packs.js'
 // Together Table · Spindle backend
-import { listPresets, readBlocks, presetInfo, configure, lockList, checkTarget, compose, partialRequest, proposal } from './creation.js'
-import {buildSheet,sheetKit} from './rules.js'
-import {roomAction,refreshRoomValues,updatePreparation} from './rooms.js'
+import { listPresets, readBlocks, presetInfo, configure, lockList, compose } from './creation.js'
+import {buildSheet,sheetKit,normalizeBuild} from './rules.js'
+import {roomAction,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
-const legacyBuild=buildSheet()
+// Records kept per table. Older entries are dropped when a request saves.
+const keep={log:300,history:10}
 function view(c) {
   const {friend,preset,...rest}=c
-  const build=c.build??legacyBuild
   try{
-    return {...rest,build,preset:presetInfo(preset),friend:sheetKit(build).visible(friend)}
+    return {...rest,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
   }catch{
     return {id:c.id,title:c.title,unavailable:true}
   }
+}
+// Bring a table saved by an older release to the current shape in memory.
+// It is written back only when a request on that table saves.
+function upgrade(c){
+  c.build=normalizeBuild(c.build)
+  for(const key of ['suggestion','settingsVersion','planVersion'])delete c[key]
+  for(const [id,r] of Object.entries(c.rooms||{}))c.rooms[id]=normalizeRoom(r)
+  return c
 }
 function members(chat) {
   const ids=chat.metadata?.character_ids
@@ -26,7 +33,7 @@ function remember(c, ids) {
   const gmOnly=ids.length===1 && ids[0]===c.gm.id
   const summary=[c.title,'GM '+c.gm.name]
   if(gmOnly) summary.push(c.me.name+' 시트 '+c.status)
-  const kit=sheetKit(c.build??legacyBuild)
+  const kit=sheetKit(c.build)
   for(const [who,pc] of [[c.me,c.approved],[c.player,c.friend]]) {
     const s=kit.visible(pc)
     if(s) summary.push(who.name+'의 PC '+s.name.slice(0,70)+(s.job?' ('+s.job.slice(0,70)+')':'')+(c.mode==='detail'&&s.intro?' '+s.intro.slice(0,160):''))
@@ -36,7 +43,7 @@ function remember(c, ids) {
     summary.push('실제 모임 '+c.meetings.filter(m=>m.held).length+'회')
     if(c.reason) summary.push(c.player.name+'의 선택 이유 '+c.reason)
     if(ids.length===1 && ids[0]===c.player?.id && c.lastHelp)
-      summary.push(c.player.name+'가 '+c.me.name+'의 시트 작성을 도왔다. 그때 한 말 '+c.lastHelp.slice(0,180))
+      summary.push(c.player.name+'와 의논해 '+c.me.name+'의 시트에서 정한 것 '+c.lastHelp.slice(0,180))
     if(gmOnly) summary.push(...c.log.filter(e=>e.private).slice(-3).map(e=>e.text.slice(0,180)))
   }
   return summary.join(' · ').slice(0,1700)
@@ -60,13 +67,12 @@ function providerFailure(error){
 }
 
 async function generate(api,user,c,kit,job,task,actor,latest,parse) {
-  const role=task==='talk'?latest.speaker+'Talk':task
   const {signal}=job.controller
   signal.throwIfAborted()
   job.report('prepare',0)
   const card=actor?await api.characters.get(actor.id,user):null
   check(!actor||card,'캐릭터 카드를 찾을 수 없어요.')
-  const options=await responseOptions(api,user,c,role)
+  const options=await responseOptions(api,user,c,task)
   const messages=compose(c,task,actor||{name:'AI 도우미'},card,latest,kit)
   for(let attempt=1;attempt<=2;attempt++){
     signal.throwIfAborted()
@@ -111,7 +117,7 @@ async function runGeneration(job,run){
 
 export function start(api){
   const queues=new Map(),activeJobs=new Map()
-  const aiTasks=new Set(['talk','regenerate','reflect','planReflect','suggest','review','friend'])
+  const aiTasks=new Set(['talk','regenerate','reflect','review','friend'])
   const path=id=>'tables/'+id+'.json'
   async function load(user,id){
     if(!await api.userStorage.exists(path(id),user)) return {schema:1,list:[],requests:[]}
@@ -128,7 +134,7 @@ export function start(api){
     const pid=chat.metadata?.active_persona_id
     const active=pid?null:await api.personas.getActive(user)
     const owner=pid||active?.id||''
-    const owned=()=>db.list.filter(x=>x.me.id===owner)
+    const owned=()=>db.list.filter(x=>x.me.id===owner).map(upgrade)
     const response=()=>({list:owned().map(view)})
     if(p.type==='open'){
       const cards=new Map()
@@ -160,7 +166,7 @@ export function start(api){
       const persona=pid?await api.personas.get(pid,user):active
       check(!pid||persona?.id===pid,'현재 페르소나를 찾지 못했어요.')
       check(clean(p.title)&&p.gm!==p.player,'모임 이름을 쓰고 GM과 다른 친구를 골라 주세요.')
-      const build=buildSheet(p.ruleId,p.formId,p.changes)
+      const build=buildSheet(p.ruleId,p.changes)
       c={build,id:p.requestId,rev:0,title:clean(p.title,80),rules:clean(p.rules,2000),gm:await seat(p.gm),
         player:p.player?await seat(p.player):null,me:{id:persona?.id||'',name:persona?.name||'나'},
         mode:'line',draft:sheetKit(build).read({}),version:1,status:'작성 중',history:[],log:[],next:'',meetings:[]}
@@ -169,8 +175,8 @@ export function start(api){
       check(c && c.rev===p.rev,'다른 창에서 변경됐어요. 편집 내용을 복사해 두고 다시 불러와 주세요.')
     }
     const log=(text,privateEvent=false)=>c.log.push({text,private:privateEvent,at:Date.now(),version:c.version})
-    const kit=sheetKit(c.build??legacyBuild)
-    const {read,visible,writable,validate}=kit
+    const kit=sheetKit(c.build)
+    const {read,visible,validate}=kit
     const model=(task,actor,latest,parse)=>{
       if(task==='talk')latest.houseOptions=canChangeRules(c)?houseOptions.filter(o=>o.base===kit.rule.id).map(o=>o.label):[]
       return runGeneration(job,()=>generate(api,user,c,kit,job,task,actor,latest,parse))
@@ -183,29 +189,16 @@ export function start(api){
       }
       c.draft=next
       c.status=submit?'제출':'작성 중'
-      if(c.suggestion && JSON.stringify(visible(next))!==JSON.stringify(c.suggestion.base))c.suggestion.outdated=true
-      refreshRoomValues(c,kit)
       log(c.me.name+' · '+next.name+' 시트 '+c.status,true)
     }
     switch(p.type){
       case 'connectionList':return {connections:await listResponseConnections(api,user)}
       case 'modelList':return {connectionId:p.connectionId,models:await listResponseModels(api,user,p.connectionId)}
       case 'chooseBuild':
-        if(changeBlankBuild(c,p)){
-          c.planVersion=(c.planVersion||0)+1
-          log('준비할 룰과 시트 선택 · '+c.build.rule.name+' / '+c.build.form.name)
-        }
+        if(changeBlankBuild(c,p))log('준비할 룰 선택 · '+sheetKit(c.build).rule.name)
         break
-      case 'planReflect':
-      case 'planApply':
-      case 'planDiscard':
       case 'editPlan':
-        if(p.type==='editPlan'&&p.basePlan!==undefined)check(p.basePlan===(c.planVersion||0),'캠페인이 바뀌었어요. 원문을 다시 확인해 주세요.')
-        if(await planningAction(c,p,model,kit)){
-          c.planVersion=(c.planVersion||0)+1
-          if(c.suggestion)c.suggestion.outdated=true
-          log('캠페인 준비안 v'+c.planVersion+' 저장 · '+(c.build?.patches.map(o=>o.label).join(', ')||'기본 룰'))
-        }
+        if(savePlan(c,p.plan||{},p.changes))log('캠페인 저장 · '+(sheetKit(c.build).changes.join(', ')||'기본 룰'))
         break
       case 'regenerate':
       case 'talk':
@@ -218,36 +211,11 @@ export function start(api){
       case 'presetBlocks': return presetInfo(await readBlocks(api,user,p.presetId))
       case 'settings': await configure(api,user,c,p); break
       case 'locks': c.locks=lockList(p.locks,kit.editable); break
-      case 'suggest': {
-        const base=visible(read(p.sheet??c.draft))
-        const request=partialRequest(c,p,base,writable)
-        if(kit.start)request.starting=kit.start.lines(base)
-        const result=await model(p.mode,p.mode==='partner'?c.player:null,request,data=>proposal(data,p.mode))
-        c.suggestion={...result,mode:p.mode,field:p.field,base,author:p.mode==='partner'?c.player.name:'AI 도우미'}
-        break
-      }
-      case 'discard': delete c.suggestion; break
       case 'create': log('모임을 열었어요.'); break
-      case 'accept':
       case 'save':
-      case 'submit': {
-        const next=read(p.sheet??c.draft)
-        const suggestion=p.type==='accept'?c.suggestion:null
-        if(p.type==='accept'){
-          check(suggestion&&!suggestion.outdated,'새 지침으로 제안을 다시 받아 주세요.')
-          checkTarget(c,suggestion.field,suggestion.mode,writable)
-          check(JSON.stringify(visible(next))===JSON.stringify(suggestion.base),'제안 이후 시트가 바뀌었어요. 다시 요청해 주세요.')
-          next[suggestion.field]=suggestion.value
-        }
-        save(next,p.type==='submit')
-        if(suggestion){
-          if(suggestion.comment)c.lastHelp=suggestion.comment
-          c.log.push({text:suggestion.author+' · '+writable[suggestion.field]+' 제안 채택\n'+suggestion.reason+(suggestion.comment?'\n“'+suggestion.comment+'”':''),
-            kind:'contribution',at:Date.now(),version:c.version})
-          delete c.suggestion
-        }
+      case 'submit':
+        save(read(p.sheet??c.draft),p.type==='submit')
         break
-      }
       case 'review': {
         check(['제출','보완 요청'].includes(c.status),'먼저 시트를 제출해 주세요.')
         validate(c.draft,[c.friend])
@@ -303,6 +271,8 @@ export function start(api){
       default: throw Error('지원하지 않는 요청이에요.')
     }
     if(['submit','review','reply'].includes(p.type))updatePreparation(c,kit)
+    if(c.log.length>keep.log)c.log.splice(0,c.log.length-keep.log)
+    if(c.history.length>keep.history)c.history.splice(0,c.history.length-keep.history)
     if(job){
       job.controller.signal.throwIfAborted()
       job.saving=true

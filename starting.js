@@ -75,13 +75,15 @@ export function startingKit(data){
       return {key,label,min,max,when,countBy,excludeKey,options}
     })
   }
-  function guidance(job){
+  // Friend creation needs every open job, but not the reader-facing guide
+  // text or jobs already taken by another PC.
+  function guidance(exclude=[]){
     return {format:'picks는 그룹 key별로 options의 ID 배열이다. 단일 선택과 직접 입력도 배열이다. min~max개, 중복 없이 고른다. 선택하지 않은 키는 생략한다. when은 종족 또는 선행 선택 조건, excludeKey와 중복 불가. countBy는 선행 선택에 따른 정확한 개수다.',
       quest:'성기사는 GM과 합의하지 않은 신성한 임무와 맹세를 만들지 않는다. 이 경우 quest를 생략한다.',
       spells:'인간 사제와 인간 마법사는 spellBorrowed 하나. 0레벨은 자동, 1레벨은 후보에만 추가. 다른 직업의 나머지 주문은 제외. 엘프는 detect 자동이라 선택 불가. 마법사 spellBook은 1레벨 3개, spellPrepared는 그중 1~2개. 사제는 예배로 1레벨 1~2개.',
-      jobs:Object.fromEntries((job&&own(moves,job)?[job]:Object.keys(moves)).map(k=>{
+      jobs:Object.fromEntries(Object.keys(moves).filter(k=>!exclude.includes(k)).map(k=>{
         const borrowed=own(spells,k)?.groups.find(g=>g.key==='spellBorrowed')
-        return [k,{guide:moves[k].guide,automatic:moves[k].moves.map(m=>m.name),groups:optionsFor(k).map(g=>{
+        return [k,{groups:optionsFor(k).map(g=>{
           if(!borrowed||!['spellBook','spellPrepared'].includes(g.key))return g
           return {...g,options:Object.fromEntries(Object.entries(g.options).filter(([id])=>!borrowed.options.some(o=>o.id===id)))}
         })}]
