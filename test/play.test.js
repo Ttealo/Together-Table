@@ -1,0 +1,326 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {start} from '../dist/backend.js'
+import {buildSheet,sheetKit,previewReflection,previewKey,storyFields} from '../dist/frontend.js'
+
+const ruleId='dw.kr@1',formId='dw.playbook@2'
+// 지혜 16 → 수정치 +2. 주사위는 0.2 → 2, 0.5 → 4.
+const stats={str:9,dex:15,con:13,int:12,wis:16,cha:8}
+function character(kit,job,name){
+  const s=kit.read({name,job,race:'인간',intro:'나루에서 기다린다.',secret:'개인단서_601',...stats})
+  s.picks=kit.start.recommend(s)
+  for(const g of kit.start.view(s).groups)if(g.text&&g.min>0)s.picks[g.key]=['직접 입력']
+  return s
+}
+const secret='GM비밀_77',adventureSecret='전체비밀_31'
+
+// 모의 호스트. 모델 응답은 answers에서 차례로 꺼내고, 모든 요청을 prompts에 남긴다.
+async function playTable(rule=ruleId,form=formId){
+  const kit=sheetKit(buildSheet(rule))
+  const prompts=[],answers=[],replies=new Map(),dice=[]
+  const cards=[{id:'gm',name:'태오'},{id:'friend',name:'서리'}]
+  let receive,recall,storage,c,n=0
+  start({
+    userStorage:{exists:()=>!!storage,getJson:()=>structuredClone(storage),setJson:(_,v)=>{storage=structuredClone(v)}},
+    chats:{get:()=>({character_id:'gm',metadata:{character_ids:['gm','friend']}})},
+    personas:{getActive:()=>({id:'me',name:'하늘'})},
+    characters:{get:id=>cards.find(x=>x.id===id),list:()=>cards},
+    generate:{quiet:({messages})=>{prompts.push(structuredClone(messages));return JSON.stringify(answers.shift())}},
+    onFrontendMessage:f=>{receive=f},registerInterceptor:f=>{recall=f},
+    sendToFrontend:msg=>replies.set(msg.requestId,structuredClone(msg))
+  },{random:()=>dice.length?dice.shift():0.99})
+  async function send(type,extra={},ok=true){
+    const requestId=extra.requestId||'p-'+(++n)
+    await receive({requestId,chatId:'room',id:c?.id,rev:c?.rev,type,...extra},'owner','tab')
+    const r=replies.get(requestId)
+    assert.equal(r.ok,ok,type+' '+(r.error||''))
+    if(r.list)c=r.list[0]
+    return r
+  }
+  await send('create',{ruleId:rule,formId:form,title:'두 번 오는 막배',gm:'gm',player:'friend'})
+  return {kit,send,answers,prompts,dice,get c(){return c},stored:()=>storage.list[0],
+    latest:()=>JSON.parse(prompts.at(-1).at(-1).content),
+    recall:()=>recall([],{userId:'owner',chatId:'room',generationType:'normal'}),
+    session:id=>c.sessions.find(s=>s.id===id)}
+}
+
+async function preparedTable(){
+  const f=await playTable()
+  await f.send('submit',{sheet:character(f.kit,'도적','리안')})
+  f.answers.push({approve:true,comment:'좋아.'})
+  await f.send('review')
+  f.answers.push({...f.kit.visible(character(f.kit,'전사','서리PC')),reason:'같이 가 보고 싶어.'})
+  await f.send('friend')
+  await f.send('saveGmNote',{focus:'adventure',noteRev:0,text:adventureSecret})
+  await f.send('saveGmNote',{focus:'s01',noteRev:0,text:secret})
+  const fields=storyFields(f.c,'s01')
+  await f.send('editStory',{focus:'s01',changes:[{target:'session.s01.opening',value:'막배가 두 번 나루에 닿는다.',locked:false,
+    base:fields['session.s01.opening'].value,wasLocked:false}]})
+  // 준비방에서 첫 질문만 정해 반영한다.
+  f.answers.push({text:'좋아, 마중 이야기로 열자.'})
+  await f.send('talk',{room:'group',speaker:'gm',text:'첫 질문은 누구를 마중 나왔는지로 하자',focus:'s01'})
+  f.answers.push({summary:'첫 질문을 정했다.',changes:[{target:'session.s01.firstQuestion',value:'오늘 누구를 마중 나왔어?',reason:'함께 정함'}]})
+  await f.send('reflect',{room:'group',focus:'s01'})
+  const view=previewReflection(f.c,sheetKit(f.c.build),f.c.draft,f.c.rooms.group.proposal,['session.s01.firstQuestion'])
+  await f.send('applyReflection',{room:'group',fields:['session.s01.firstQuestion'],seen:previewKey(view)})
+  await f.send('addSession')
+  const next=storyFields(f.c,'s02')
+  await f.send('editStory',{focus:'s02',changes:[{target:'session.s02.opening',value:'리안의 언니 이솔을 구하러 검표소로 간다.',locked:false,
+    base:next['session.s02.opening'].value,wasLocked:false}]})
+  return f
+}
+
+test('J 전체 · 준비방의 첫 질문이 1회차 첫 발언이 되고, 판정·마감을 거쳐 예상 밖 답이 2회차 준비로 이어진다',async()=>{
+  const f=await preparedTable()
+  await f.send('startSession',{focus:'s01'})
+  const live=f.session('s01')
+  assert.equal(live.status,'live')
+  assert.deepEqual(live.play.pending,{kind:'opening'})
+  assert.doesNotMatch(JSON.stringify(f.c),new RegExp(secret+'|'+adventureSecret))
+  await f.send('startSession',{focus:'s02'},false)
+
+  // 시작 뒤의 시트 변경은 진행 중인 회차에 영향을 주지 않는다.
+  await f.send('save',{sheet:{...f.c.draft,intro:'시작 뒤에 바꾼 소개'}})
+  assert.equal(f.session('s01').play.pcs[0].sheet.intro,'나루에서 기다린다.')
+
+  // 1. 첫 발언: 정한 첫 질문과 GM만 아는 원고가 GM 입력에 들어간다.
+  f.answers.push({say:'두 번째 막배가 닿는다. 오늘 누구를 마중 나왔어?',facts:['막배가 두 번 나루에 닿았다.']})
+  await f.send('playGm',{session:'s01'})
+  let input=f.latest()
+  assert.equal(input.firstQuestion,'오늘 누구를 마중 나왔어?')
+  assert.equal(input.gmNotes.session,secret)
+  assert.equal(input.pcs[0].mods.wis,2)
+  assert.equal(f.session('s01').play.wait,'me')
+  await f.send('playGm',{session:'s01'},false)
+
+  // 2. 예상 밖의 답 → GM이 상황 파악을 요청한다.
+  await f.send('playSay',{session:'s01',text:'언니가 아니라 처음 보는 아이를 마중 나왔어.'})
+  f.answers.push({say:'아이는 표를 꼭 쥐고 있어. 배를 살핀다면 상황 파악으로 볼게.',facts:['리안은 처음 보는 아이를 마중 나왔다.'],
+    move:{id:'discern',reason:'두 배를 꼼꼼히 비교한다'}})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.session('s01').play.action.stage,'roll')
+
+  // 판정 중에는 장면 발언이 막히고, 테이블 이야기는 판정을 소모하지 않는다.
+  await f.send('playSay',{session:'s01',text:'배로 간다'},false)
+  await f.send('playSay',{session:'s01',text:'아까는 왜 안 굴렸어?',table:true})
+  f.answers.push({say:'그땐 네가 정한 거였고 지금은 살피는 거야.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.session('s01').play.action.stage,'roll')
+
+  // 3. 굴림은 한 번만. 2 + 4 + 2 = 8 → 질문 1개.
+  f.dice.push(0.2,0.5)
+  await f.send('playRoll',{session:'s01'})
+  let a=f.session('s01').play.action
+  assert.deepEqual([a.dice,a.total,a.asks,a.stage],[[2,4],8,1,'choose'])
+  await f.send('playRoll',{session:'s01'},false)
+  await f.send('playChoose',{session:'s01',question:9},false)
+  await f.send('playChoose',{session:'s01',question:5})
+
+  // 답 생성이 두 번 실패해도 질문은 한 번만 쓰고, 다시 굴리지 않는다.
+  f.answers.push({say:''},{say:'',facts:[]})
+  await f.send('playGm',{session:'s01'},false)
+  a=f.session('s01').play.action
+  assert.deepEqual([a.stage,a.asked,a.total],['answer',[5],8])
+  f.answers.push({say:'두 번째 배의 그림자에는 난간이 없어.',facts:['두 번째 배의 그림자에는 난간이 없다.']})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.session('s01').play.action,null)
+  // 다시 받기는 말만 바꾼다.
+  f.answers.push({say:'물에 비친 배에는 난간이 보이지 않아.',facts:['물에 비친 두 번째 배에는 난간이 없다.']})
+  await f.send('playGm',{session:'s01',again:true})
+  const play=f.session('s01').play
+  assert.equal(play.feed.filter(m=>m.role==='gm').at(-1).text,'물에 비친 배에는 난간이 보이지 않아.')
+  assert.deepEqual(play.facts.map(x=>x.text).at(-1),'물에 비친 두 번째 배에는 난간이 없다.')
+  assert.equal(play.facts.length,3)
+  assert.equal(f.stored().sessions[0].play.actions[0].total,8)
+
+  // 4. 친구 차례: 친구는 GM 원고를 받지 않는다.
+  f.answers.push({say:'서리PC가 아이에게 다가가 표를 보여 달라고 한다.'})
+  await f.send('playFriend',{session:'s01'})
+  assert.doesNotMatch(JSON.stringify(f.prompts.at(-1)),new RegExp(secret+'|'+adventureSecret))
+  assert.equal(f.session('s01').play.wait,'gm')
+  await f.send('closeSession',{session:'s01'},false)
+  f.answers.push({say:'아이는 표를 감춘다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+
+  // 5. 마감과 회고. 2회차의 도입만 다시 확인 대상이 되고 고쳐지지는 않는다.
+  await f.send('closeSession',{session:'s01'})
+  assert.equal(f.session('s01').status,'closed')
+  f.answers.push({recap:'리안은 낯선 아이를 마중 나왔고 물에 비친 배에 난간이 없음을 알았다.',gmNext:'이솔 구출안 보류_GM',
+    checks:[{target:'session.s02.opening',why:'1회차에서 리안은 언니가 아닌 아이를 마중 나왔어요.'},{target:'plan.premise',why:'x'}]})
+  await f.send('recap',{session:'s01'},false)
+  f.answers.push({recap:'리안은 낯선 아이를 마중 나왔고 물에 비친 배에 난간이 없음을 알았다.',gmNext:'이솔 구출안 보류_GM',
+    checks:[{target:'session.s02.opening',why:'1회차에서 리안은 언니가 아닌 아이를 마중 나왔어요.'}]})
+  await f.send('recap',{session:'s01'})
+  assert.equal(f.latest().gmNotes.session,secret)
+  const s02=f.session('s02')
+  assert.equal(s02.opening,'리안의 언니 이솔을 구하러 검표소로 간다.')
+  assert.equal(s02.checks[0].target,'session.s02.opening')
+  assert.doesNotMatch(JSON.stringify(f.c),/구출안 보류_GM/)
+  assert.equal(f.session('s01').close.settle.length,0)
+
+  // 6. 2회차 준비: 마친 회차의 공개 사실을 받아 첫 질문을 고친다.
+  f.answers.push({text:'그 아이 이야기로 시작하자.'})
+  await f.send('talk',{room:'group',speaker:'gm',text:'2회차 첫 질문 다시 정하자',focus:'s02'})
+  input=f.latest()
+  assert.match(JSON.stringify(input.previous),/처음 보는 아이/)
+  assert.match(input.story['session.s02.opening'].recheck,/아이를 마중/)
+  assert.doesNotMatch(JSON.stringify(f.prompts.at(-1)),/구출안 보류_GM|GM비밀_77/)
+  f.answers.push({summary:'2회차 질문',changes:[{target:'session.s02.firstQuestion',value:'아이가 쥔 표에는 누구 이름이 있지?',reason:'1회차의 아이'}]})
+  await f.send('reflect',{room:'group',focus:'s02'})
+  const view=previewReflection(f.c,sheetKit(f.c.build),f.c.draft,f.c.rooms.group.proposal,['session.s02.firstQuestion'])
+  await f.send('applyReflection',{room:'group',fields:['session.s02.firstQuestion'],seen:previewKey(view)})
+  assert.equal(f.session('s02').firstQuestion,'아이가 쥔 표에는 누구 이름이 있지?')
+  const fields=storyFields(f.c,'s02')
+  await f.send('editStory',{focus:'s02',changes:[{target:'session.s02.opening',value:'아이가 둑에서 젖은 표를 쥐고 있다.',locked:false,
+    base:fields['session.s02.opening'].value,wasLocked:false}]})
+  assert.equal(f.session('s02').checks,undefined)
+  f.answers.push({text:'2회차 GM 원고'})
+  await f.send('gmPrep',{focus:'s02'})
+  assert.match(JSON.stringify(f.latest().previous),/구출안 보류_GM/)
+
+  // 7. 본편 기억에는 공개 회고만 간다.
+  await f.send('mode',{mode:'detail'})
+  const memory=JSON.stringify(await f.recall())
+  assert.match(memory,/마친 회차 1회/)
+  assert.match(memory,/낯선 아이/)
+  assert.doesNotMatch(memory,/GM비밀_77|구출안 보류_GM|전체비밀_31/)
+
+  // 2회차는 1회차가 끝난 뒤 새로 시작할 수 있다.
+  await f.send('startSession',{focus:'s02'})
+  assert.equal(f.session('s02').play.pending.kind,'opening')
+  await f.send('deleteSession',{focus:'s01'},false)
+})
+
+test('J 진행 · 실패하면 경험치가 쌓이고, 승인 전 시작·판정 없는 룰의 판정 요청은 거절한다',async()=>{
+  const f=await preparedTable()
+  await f.send('startSession',{focus:'s01'})
+  f.answers.push({say:'배가 닿는다.',facts:[],move:{id:'discern',reason:'시작하자마자'}})
+  await f.send('playGm',{session:'s01'},false)
+  f.answers.length=0
+  f.answers.push({say:'배가 닿는다. 누구를 마중 나왔어?',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  await f.send('playSay',{session:'s01',text:'배를 살펴'})
+  f.answers.push({say:'상황 파악이야.',facts:[],move:{id:'discern',reason:'살핀다'}})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(0,0)
+  await f.send('playRoll',{session:'s01'})
+  assert.equal(f.session('s01').play.action.total,4)
+  assert.equal(f.session('s01').play.xp.me,1)
+  await f.send('closeSession',{session:'s01'},false)
+  f.answers.push({say:'물이 차오른다. 어떻게 할래?',facts:['검표소에 물이 차오른다.']})
+  await f.send('playGm',{session:'s01'})
+  await f.send('closeSession',{session:'s01'})
+  assert.deepEqual(f.session('s01').close.settle,[{seat:'me',xp:1}])
+  await f.send('playSay',{session:'s01',text:'더 말하기'},false)
+
+  const simple=await playTable('simple@1','simple.pc@1')
+  await simple.send('startSession',{focus:'s01'},false)
+  await simple.send('submit',{sheet:{name:'리안',job:'기록관',intro:'나루',observe:4,talk:3,act:2}})
+  simple.answers.push({approve:true,comment:'좋아'})
+  await simple.send('review')
+  await simple.send('startSession',{focus:'s01'})
+  simple.answers.push({say:'나루야. 누구를 기다려?',facts:[]})
+  await simple.send('playGm',{session:'s01'})
+  await simple.send('playSay',{session:'s01',text:'배를 살펴'})
+  simple.answers.push({say:'판정',facts:[],move:{id:'discern',reason:'x'}},{say:'판정',facts:[],move:{id:'discern',reason:'x'}})
+  await simple.send('playGm',{session:'s01'},false)
+  const request=JSON.parse(simple.prompts.at(-1).findLast(m=>m.content.includes('"moves"')).content)
+  assert.deepEqual([request.task.kind,request.moves],['reply',[]])
+  assert.equal(simple.session('s01').play.wait,'gm')
+})
+
+test('J 진행 · 위험 무릅쓰기·대결의 결과 단계, +1 보너스, 수정치 정정과 판정 취소, 잠시 중단, 친구 없이 시작, 마무리 경험치',async()=>{
+  const f=await preparedTable()
+  await f.send('startSession',{focus:'s01',friend:false})
+  assert.deepEqual(f.session('s01').play.pcs.map(p=>p.seat),['me'])
+  await f.send('playFriend',{session:'s01'},false)
+  f.answers.push({say:'다리가 보인다. 어떻게 할래?',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  await f.send('playSay',{session:'s01',text:'무너지는 다리를 뛰어 건넌다'})
+  f.answers.push({say:'위험 무릅쓰기',facts:[],move:{id:'defy',stat:'luck',reason:'뛴다'}},{say:'위험 무릅쓰기',facts:[],move:{id:'defy',reason:'뛴다'}})
+  await f.send('playGm',{session:'s01'},false)
+  f.answers.push({say:'재빠르게 건너는 거지? 위험 무릅쓰기, 민첩성.',facts:[],move:{id:'defy',stat:'dex',reason:'뛴다'}})
+  await f.send('playGm',{session:'s01'})
+  let a=f.session('s01').play.action
+  assert.deepEqual([a.label,a.statLabel,a.mod],['위험 무릅쓰기','민첩성',1])
+  f.dice.push(0.5,0.5)
+  await f.send('playRoll',{session:'s01'})
+  a=f.session('s01').play.action
+  assert.deepEqual([a.total,a.tier,a.stage],[9,'weak','result'])
+  assert.equal(f.session('s01').play.wait,'gm')
+  f.answers.push({say:'건넜지만 가방이 물에 빠진다.',facts:['리안은 다리를 건넜다.']})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.latest().action.outcome,'해내지만 GM이 더 나쁜 결과·어려운 선택·대가 중 하나를 제시한다')
+  assert.equal(f.session('s01').play.action,null)
+
+  // 상황 파악 10+ → 질문 하나 쓰고 그만두면 +1 보너스가 남는다.
+  await f.send('playSay',{session:'s01',text:'주변을 살핀다'})
+  f.answers.push({say:'상황 파악.',facts:[],move:{id:'discern',reason:'살핀다'}})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(0.99,0.99)
+  await f.send('playRoll',{session:'s01'})
+  assert.equal(f.session('s01').play.action.asks,3)
+  await f.send('playChoose',{session:'s01',question:0})
+  f.answers.push({say:'다리가 방금 무너졌어.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  await f.send('playChoose',{session:'s01',question:null})
+  const discern=f.session('s01').play.actions.at(-1).id
+  assert.equal(f.session('s01').play.effects.length,1)
+
+  // 대결에 보너스를 쓰고 실패 → 경험치. 정정으로 수정치를 고치면 부분 성공, 경험치는 되돌린다.
+  await f.send('playSay',{session:'s01',text:'칼을 휘두른다'})
+  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'공격'}})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(0,0)
+  await f.send('playRoll',{session:'s01',forward:true})
+  a=f.session('s01').play.action
+  assert.deepEqual([a.bonus,a.total,a.tier],[1,3,'miss'])
+  assert.equal(f.session('s01').play.effects.length,0)
+  assert.equal(f.session('s01').play.xp.me,1)
+  f.answers.push({say:'칼이 미끄러진다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  const hack=f.session('s01').play.actions.at(-1).id
+  await f.send('playRoll',{session:'s01'},false)
+  await f.send('playCorrect',{session:'s01',action:hack,kind:'mod',mod:4,reason:''},false)
+  await f.send('playCorrect',{session:'s01',action:hack,kind:'mod',mod:4,reason:'근력 보너스를 빠뜨렸어요'})
+  let play=f.session('s01').play
+  assert.deepEqual([play.actions.at(-1).total,play.actions.at(-1).tier,play.xp.me],[7,'weak',0])
+  assert.deepEqual(play.actions.at(-1).dice,[1,1])
+  assert.match(play.feed.at(-1).text,/정정 · 대결 · 수정치 0 → 4 · 3 → 7/)
+  await f.send('playCorrect',{session:'s01',action:discern,kind:'void',reason:'살필 상황이 아니었어요'})
+  play=f.session('s01').play
+  assert.ok(!play.actions.some(x=>x.id===discern))
+  await f.send('playSay',{session:'s01',text:'계속'})
+  f.answers.push({say:'정정한 대로 칼끝이 스친다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.latest().corrections.length,2)
+
+  // 잠시 중단하면 발언·GM 요청이 멈추고, 이어서 하면 같은 차례로 돌아온다.
+  await f.send('pauseSession',{session:'s01'})
+  await f.send('playSay',{session:'s01',text:'더'},false)
+  await f.send('resumeSession',{session:'s01'})
+  assert.equal(f.session('s01').play.wait,'me')
+
+  await f.send('closeSession',{session:'s01',endQuestions:[true,true,'예']},false)
+  await f.send('closeSession',{session:'s01',endQuestions:[true,true,false]})
+  assert.deepEqual(f.session('s01').close.settle,[{seat:'me',xp:2}])
+  assert.equal(f.c.progress.xp,2)
+  await f.send('levelUp',{stat:'dex',move:'고급 액션'},false)
+})
+
+test('J 성장 · 경험치 8에 레벨을 올리면 능력치 보너스가 다음 회차에 반영되고, 다른 PC에는 넘어가지 않는다',async()=>{
+  const {levelUp,startSession,growthOf}=await import('../dist/backend.js')
+  const kit=sheetKit(buildSheet(ruleId))
+  const approved=kit.visible(character(kit,'도적','리안'))
+  const c={build:buildSheet(ruleId),approved,me:{name:'하늘'},version:1,progress:{pc:'리안|도적',level:1,xp:9,advances:[]}}
+  assert.throws(()=>levelUp(c,{stat:'dex',move:''}),/새 고급 액션/)
+  const g=levelUp(c,{stat:'dex',move:'뒷거래 · 2레벨 고급 액션'})
+  assert.deepEqual([g.level,g.xp,g.advances[0].stat],[2,1,'dex'])
+  assert.throws(()=>levelUp(c,{stat:'dex',move:'x'}),/경험치가 9/)
+  const s=startSession(c,'s01')
+  assert.equal(s.started.pcs[0].mods.dex,2)
+  assert.equal(s.started.pcs[0].growth.level,2)
+  const other={...c,approved:{...approved,name:'다른 PC'},sessions:undefined}
+  assert.equal(growthOf(other),null)
+  assert.equal(startSession(other,'s01').started.pcs[0].mods.dex,1)
+})

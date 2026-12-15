@@ -458,7 +458,7 @@ test('J1 · 시나리오에서 첫 질문만 반영하고 GM 비공개 편집, �
   assert.equal(first().value,'누구를 마중 나왔어?')
   assert.equal(get('[data-gm=note]').value,'편집 중인 비밀_932')
   assert.equal(f.c.sessions[1].firstQuestion,'두 번째 밤에는 누구를 찾니?')
-  assert.deepEqual(f.c.sessions[0].links,[{id:'p01',rev:1}])
+  assert.deepEqual(f.c.sessions[0].links,['p01'])
   assert.ok(!f.c.plan)
   assert.ok(!JSON.stringify(calls).match(/비밀_932|비밀_331|두 번째 밤/))
   await click('GM 원고 저장')

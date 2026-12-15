@@ -3,11 +3,12 @@ import {sheetKit} from './rules.js'
 import {buildPicker,sheetEditor,sheetValues,playbookCss} from './sheet-ui.js'
 import {versionPanel} from './version-ui.js'
 import {scenarioCss} from './scenario-ui.js'
+import {playDesk,growthPanel,playCss} from './play-ui.js'
 import {roomDesk} from './room-ui.js'
 import {planLabels} from './rooms.js'
 import {startCss} from './start-ui.js'
 import {ruleGuide,ruleGuideCss} from './guide-ui.js'
-const css=scenarioCss+responseCss+playbookCss+startCss+ruleGuideCss+`
+const css=playCss+scenarioCss+responseCss+playbookCss+startCss+ruleGuideCss+`
 .tt-table{font:15px/1.55 system-ui,sans-serif;color:#f1efe7;background:#12251f;padding:16px;border-radius:14px;overflow-wrap:anywhere;min-height:320px;color-scheme:dark;cursor:default;user-select:text}
 .tt-table *{box-sizing:border-box}
 .tt-table header,.tt-table nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
@@ -305,7 +306,7 @@ export function setup(ctx){
   const ui={el,button,field,send,render,confirm,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
-  const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep'])
+  const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])
   let notice
   const requestKey=()=>'tt-'+Date.now()+'-'+Math.random().toString(36).slice(2)
   function clearRequest(){
@@ -433,7 +434,11 @@ export function setup(ctx){
       if(pending==='editStory')delete desk.storyDraft
       if(pending==='addSession')desk.focus=c.sessions.at(-1).id
       if(pending==='saveGmNote')desk.notes.delete(currentPacket.focus)
+      if(pending==='deleteSession')desk.notes?.delete(currentPacket.focus)
       if(pending==='chooseBuild')desk.doc='sheet'
+      if(pending==='playSay')delete desk.playText
+      if(pending==='startSession')delete desk.prep
+      if(pending==='playCorrect'){delete desk.fixWhy;delete desk.fixing}
     }
     // Only a chosen sheet or pick change saves the sheet; then the local
     // edits went with it. Otherwise unsaved sheet edits stay on screen.
@@ -455,6 +460,8 @@ export function setup(ctx){
       currentPacket.fields.length?'캠페인·룰에 반영했어요. 내 시트는 그대로예요.':'이 방의 기억만 갱신했어요.'
     if(pending==='settings')note.textContent='이 모임의 연결·모델과 지침을 저장했어요.'
     if(pending==='editStory')note.textContent='공개 원고를 저장했어요.'
+    if(pending==='deleteSession')note.textContent='회차 초안을 지웠어요.'
+    if(pending==='deletePart')note.textContent='공개 재료를 지웠어요.'
     if(pending==='saveGmNote'||pending==='gmPrep')note.textContent='비공개 GM 원고를 저장했어요.'
     if(pending==='editPlan')note.textContent='캠페인을 저장했어요.'
     if(pending==='chooseBuild')note.textContent='기준 룰을 바꿨어요.'
@@ -462,6 +469,17 @@ export function setup(ctx){
     if(pending==='removeFriend')note.textContent='친구 PC를 지웠어요.'
     if(pending==='deleteTable')note.textContent='모임을 삭제했어요.'
     if(pending==='useVersion')note.textContent=currentPacket.versionId+'번 판을 지금 내용으로 바꿨어요. 이 판만 AI에게 전해요.'
+    if(pending==='playCorrect')note.textContent='정정을 기록했어요. 주사위는 그대로예요.'
+    if(pending==='pauseSession')note.textContent='잠시 중단했어요. 언제든 이어서 할 수 있어요.'
+    if(pending==='levelUp')note.textContent='레벨을 올렸어요. 다음 회차부터 반영돼요.'
+    if(pending==='closeSession')note.textContent='회차를 마쳤어요. 확정한 사실과 경험치를 남겼어요.'
+    if(pending==='recap')note.textContent='회고를 정리했어요. 다시 확인할 원고는 시나리오에 표시돼요.'
+    // Saved steps that hand the turn to the GM ask for the GM's reply next;
+    // a closed session asks for its recap. A failure leaves a retry button.
+    const played=c?.sessions?.find(s=>s.id===currentPacket.session||s.id===currentPacket.focus)
+    if(['startSession','playSay','playRoll','playChoose','playFriend'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm')
+      send('playGm',{session:played.id})
+    if(pending==='closeSession'&&played?.status==='closed')send('recap',{session:played.id})
   })
   function button(parent,title,click,on=false){
     const n=el('button',title,on?'on':'')
@@ -624,7 +642,11 @@ export function setup(ctx){
     if(page==='응답 설정')guidePage(c,panel,side)
     const deskState=desks.get(key())
     const localSheet=()=>drafts.get(key())?.values||c.draft
-    if(page==='준비방'&&['plan','story'].includes(deskState?.doc)){
+    const live=c.sessions?.find(s=>s.status==='live')
+    if(page==='준비방'&&live&&!deskState?.prep){
+      if(!desks.has(key()))desks.set(key(),{forms:{}})
+      playDesk(c,kit,live,desks.get(key()),cols,main,side,ui)
+    }else if(page==='준비방'&&['plan','story'].includes(deskState?.doc)){
       roomDesk(c,kit,deskState,cols,main,side,localSheet,ui)
     }else if(page==='내 시트'||page==='준비방'){
       const desk=page==='준비방'
@@ -685,6 +707,7 @@ export function setup(ctx){
       }
     }
     if(page==='내 시트'){
+      growthPanel(c,kit,side,ui)
       const s=panel(c.gm.name+'와의 검수 · '+c.status,side)
       const thread=el('div',null,'tt-review')
       const records=c.log.filter(x=>x.private)

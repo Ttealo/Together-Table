@@ -1,4 +1,5 @@
-import {storyTarget,storyFields,storyScope,storyValue,storyContext,storyDescription,assembleStory,saveStory,focusLabel} from './scenario.js'
+import {storyTarget,storyFields,storyScope,storyValue,storyContext,storyDescription,assembleStory,saveStory,focusLabel,openFocus} from './scenario.js'
+import {previousSessions,clearChecks} from './play.js'
 import {houseOptions} from './packs.js'
 import {buildSheet,sheetKit} from './rules.js'
 
@@ -416,11 +417,20 @@ export async function roomAction(c,p,model,tools){
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
   const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
-  const focus=again?r.proposal?.focus:p.type==='regenerate'?r.messages.at(-1)?.focus:p.focus
+  // A reflection covers the scenario its messages were about, whichever
+  // document is open now: the latest still-open focus tagged in the batch,
+  // else the scenario shown. A deleted session is no longer a focus.
+  const open=f=>f&&openFocus(c,f)?f:undefined
+  const batchFocus=()=>r.messages.slice(r.cursor,r.cursor+roomBatch).map(m=>m.focus).reverse().find(open)
+  const focus=again?open(r.proposal?.focus):p.type==='regenerate'?open(r.messages.at(-1)?.focus):
+    p.type==='reflect'?batchFocus()||open(p.focus):p.focus
   if(focus){
     const info=storyScope(c,focus)
     context.preparing=info.title
     if(p.type!=='reflect')context.story=info.story
+    // What earlier sessions established, in public. Drafts must not contradict it.
+    const previous=previousSessions(c,focus==='adventure'?undefined:focus,false)
+    if(previous.length)context.previous=previous
   }
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
@@ -524,6 +534,7 @@ async function roomApply(c,p,r,option,tools){
   if(chosen.length){
     const {state}=view.result
     const added=view.result.updates?saveStory(c,candidate.focus,view.result.updates):null
+    if(added)clearChecks(c,chosen.map(x=>x.target))
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
     // The sheet is saved only when a sheet or pick change was chosen. A

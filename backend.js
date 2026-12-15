@@ -4,7 +4,8 @@ import {houseOptions,retiredForms} from './packs.js'
 import { listPresets, readBlocks, presetInfo, configure, lockList, compose } from './creation.js'
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
-import {storyView,storyScope,addSession,editStory,gmNote,writeGmNote} from './scenario.js'
+import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
+import {liveSession,startSession,pausedCheck,playCorrect,pauseSession,levelUp,playSay,playRoll,playChoose,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -16,7 +17,7 @@ function view(c) {
     // Preset text never goes to the screen, in history either.
     const kept=versions&&Object.fromEntries(Object.entries(versions).map(([k,v])=>[k,k!=='guides'?v:
       {...v,list:v.list.map(x=>({...x,value:{...x.value,preset:presetInfo(x.value.preset)}}))}]))
-    return {...rest,...(scenario||sessions?storyView(c):{}),versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
+    return {...rest,...(scenario||sessions?playStoryView(c):{}),versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
   }catch{
     return {id:c.id,title:c.title,unavailable:true}
   }
@@ -63,6 +64,12 @@ function remember(c, ids) {
     if(s) summary.push(who.name+'의 PC '+s.name.slice(0,70)+(s.job?' ('+s.job.slice(0,70)+')':'')+(c.mode==='detail'&&s.intro?' '+s.intro.slice(0,160):''))
   }
   if(c.next) summary.push('다음 약속 '+c.next)
+  // Only what was played in the open: the public recap, never GM notes.
+  const played=(c.sessions||[]).filter(s=>s.status==='closed')
+  if(played.length){
+    const last=played.at(-1)
+    summary.push('마친 회차 '+played.length+'회'+(c.mode==='detail'&&last.close.recap?' · 지난 회차 '+last.close.recap.slice(0,240):''))
+  }
   if(c.mode==='detail'){
     summary.push('실제 모임 '+c.meetings.filter(m=>m.held).length+'회')
     if(c.reason) summary.push(c.player.name+'의 선택 이유 '+c.reason)
@@ -90,13 +97,15 @@ function providerFailure(error){
   return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
 }
 
+// Play tasks share the settings of the preparation task closest to them.
+export const settingTask=task=>({play:'gmPrep',recap:'gmPrep',playFriend:'talk'})[task]||task
 async function generate(api,user,c,kit,job,task,actor,latest,parse) {
   const {signal}=job.controller
   signal.throwIfAborted()
   job.report('prepare',0)
   const card=actor?await api.characters.get(actor.id,user):null
   check(!actor||card,'캐릭터 카드를 찾을 수 없어요.')
-  const options=await responseOptions(api,user,c,task)
+  const options=await responseOptions(api,user,c,settingTask(task))
   const messages=compose(c,task,actor||{name:'AI 도우미'},card,latest,kit)
   for(let attempt=1;attempt<=2;attempt++){
     signal.throwIfAborted()
@@ -139,9 +148,9 @@ async function runGeneration(job,run){
   }
 }
 
-export function start(api){
+export function start(api,{random=Math.random}={}){
   const queues=new Map(),activeJobs=new Map()
-  const aiTasks=new Set(['talk','regenerate','reflect','review','friend','gmPrep'])
+  const aiTasks=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])
   const path=id=>'tables/'+id+'.json'
   async function load(user,id){
     if(!await api.userStorage.exists(path(id),user)) return {schema:1,list:[],requests:[]}
@@ -224,7 +233,16 @@ export function start(api){
         break
       case 'editStory':
         editStory(c,p)
+        clearChecks(c,p.changes.map(x=>x.target))
         log('시나리오 · 공개 원고 저장')
+        break
+      case 'deleteSession':
+        deleteSession(c,p.focus)
+        log('회차 초안 지우기')
+        break
+      case 'deletePart':
+        deletePart(c,p.part)
+        log('시나리오 · 공개 재료 지우기')
         break
       case 'readGmNote':
         return {note:gmNote(c,p.focus)}
@@ -232,12 +250,13 @@ export function start(api){
         writeGmNote(c,p.focus,p.noteRev,p.text)
         break
       case 'gmPrep': {
-        check(!gmNote(c,p.focus).rev,'이미 GM 원고가 있어요. 내용을 확인한 뒤 직접 고칠 수 있어요.')
+        // 다시 맡기기 replaces the note unseen; the old text is not sent back.
+        const old=gmNote(c,p.focus).rev
+        check(!old||p.again===true,'이미 GM 원고가 있어요. 다시 맡기거나 내용을 열어 고칠 수 있어요.')
         const {story,title}=storyScope(c,p.focus)
-        const seats=storyView(c).sessions.find(s=>s.id===p.focus)?.seats
-        const party=[visible(c.approved)]
-        if(!seats||seats.includes('friend'))party.push(visible(c.friend))
-        const latest={title,story,party:party.filter(Boolean)}
+        const latest={title,story,party:[visible(c.approved),visible(c.friend)].filter(Boolean)}
+        const previous=previousSessions(c,p.focus==='adventure'?undefined:p.focus,true)
+        if(previous.length)latest.previous=previous
         if(p.focus!=='adventure'){
           const outline=gmNote(c,'adventure').text
           if(outline)latest.gmOutline=outline
@@ -246,7 +265,59 @@ export function start(api){
           check(typeof data?.text==='string'&&data.text.trim()&&data.text.length<=3000&&Object.keys(data).length===1,'원고 형식 오류')
           return data.text
         })
-        writeGmNote(c,p.focus,0,text)
+        writeGmNote(c,p.focus,old,text)
+        break
+      }
+      case 'startSession': {
+        const s=startSession(c,p.focus,p.friend)
+        log(s.number+'회차 시작')
+        break
+      }
+      case 'playSay':playSay(c,p);break
+      case 'playRoll':playRoll(c,p,random);break
+      case 'playChoose':playChoose(c,p);break
+      case 'playGm': {
+        const s=liveSession(c)
+        check(s&&s.id===p.session,'진행 중인 회차가 아니에요.')
+        pausedCheck(s)
+        if(p.again===true)undoGm(s)
+        check(s.play.wait==='gm','GM이 답할 차례가 아니에요.')
+        const reply=await model('play',c.gm,gmInput(c,s),data=>parseGm(c,s,data))
+        applyGm(c,s,reply)
+        break
+      }
+      case 'playFriend': {
+        const s=liveSession(c)
+        check(s&&s.id===p.session&&c.player,'진행 중인 회차가 아니에요.')
+        pausedCheck(s)
+        friendCheck(s)
+        const text=await model('playFriend',c.player,friendInput(c,s),data=>{
+          check(Object.keys(data||{}).join()==='say'&&typeof data.say==='string'&&data.say.trim()&&data.say.length<=1000,'친구 발언 형식 오류')
+          return data.say
+        })
+        friendTurn(c,s,text)
+        break
+      }
+      case 'playCorrect':playCorrect(c,p);break
+      case 'pauseSession':pauseSession(c,p,true);break
+      case 'resumeSession':pauseSession(c,p,false);break
+      case 'levelUp': {
+        const g=levelUp(c,p)
+        log(c.approved.name+' · 레벨 '+g.level+' · '+kit.labels[p.stat]+' +1 · '+g.advances.at(-1).move)
+        break
+      }
+      case 'closeSession': {
+        const s=closeSession(c,p)
+        log(s.number+'회차 마침 · 확정한 사실 '+s.play.facts.length+'개')
+        break
+      }
+      case 'recap': {
+        const s=(c.sessions||[]).find(s=>s.id===p.session)
+        check(s?.status==='closed','마친 회차만 정리할 수 있어요.')
+        check(!s.close.recap||p.again===true,'이미 회고가 있어요.')
+        const r=await model('recap',c.gm,recapInput(c,s),data=>parseRecap(c,data))
+        applyRecap(c,s,r)
+        log(s.number+'회차 회고 정리'+(r.checks.length?' · 다시 확인할 원고 '+r.checks.length+'곳':''))
         break
       }
       case 'chooseBuild':

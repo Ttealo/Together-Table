@@ -1,4 +1,4 @@
-import {storyFields,storyView,partKinds,focusLabel} from './scenario.js'
+import {storyFields,storyView,partKinds,focusLabel,firstFocus} from './scenario.js'
 
 export const scenarioCss=`
 .tt-table .tt-choose-doc{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
@@ -20,7 +20,9 @@ export const scenarioCss=`
 // separate GM editor is never collected by a public save or reflection.
 export function storyDocument(c,state,side,{el,field,button,send,render,confirm}){
   const {sessions,scenario}=c.sessions?c:storyView(c)
-  const focus=state.focus??='s01'
+  // A deleted or started session falls back to the first draft.
+  if(state.focus!=='adventure'&&!sessions.some(s=>s.id===state.focus&&s.status==='draft'))state.focus=firstFocus(c)
+  const focus=state.focus
   const session=sessions.find(s=>s.id===focus)
   const fields=storyFields(c,focus)
   const box=el('section',null,'tt-story')
@@ -37,10 +39,22 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     lead.append(el('small','캠페인 · 모임 전체 공개'),el('p',c.plan.premise||c.plan.opening))
     box.append(lead)
   }else box.append(el('small','모임 전체에 공개돼요. 첫 장면이나 질문부터 적어 보세요.'))
+  // What the last finished session left: its public recap and facts.
+  const played=sessions.filter(s=>s.status==='closed')
+  const last=played.at(-1)
+  if(last){
+    const past=el('details',null,'tt-lead')
+    past.open=focus!=='adventure'&&!!session
+    past.append(el('summary','지난 회차 · '+last.number+'회차'))
+    if(last.close?.recap)past.append(el('p',last.close.recap))
+    else button(past,'회고 다시 받기',()=>send('recap',{session:last.id})).title='확정한 사실은 이미 남아 있어요. 회고만 다시 정리해요.'
+    if(last.play?.facts.length)past.append(el('small','확정된 사실'),el('p',last.play.facts.map(f=>'· '+f.text).join('\n')))
+    box.append(past)
+  }
   const edits=new Map((state.storyDraft?.changes||[]).map(x=>[x.target,x]))
-  let friendSeat=state.storyDraft?.friendSeat
   const blank=Object.keys(fields).find(t=>t.startsWith('scenario.new.')&&edits.has(t))
-  const local={}
+  const local={},removers=[]
+  let generate,regenerate,starter
   function update(target,value,locked,force=false){
     const f=fields[target],old=edits.get(target)
     const base=old?.base??f.value,wasLocked=old?.wasLocked??f.locked
@@ -49,7 +63,7 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     track()
   }
   function track(){
-    if(edits.size||friendSeat!==undefined)state.storyDraft={focus,changes:[...edits.values()],friendSeat}
+    if(edits.size)state.storyDraft={focus,changes:[...edits.values()]}
     else delete state.storyDraft
     sync()
   }
@@ -60,7 +74,7 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     parent.append(row)
     return check
   }
-  function input(parent,target,label,hint){
+  function input(parent,target,label,hint,remove){
     const f=fields[target],edit=edits.get(target)
     const line=el('div',null,'tt-line'),bar=el('div',null,'tt-caption')
     bar.append(el('strong',label))
@@ -76,6 +90,8 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     n.oninput=change;locked.onchange=change
     line.append(bar,n)
     if(f.locked)line.append(el('small','먼저 고정을 풀고 저장하면 수정할 수 있어요.'))
+    if(f.check)line.append(el('small','다시 확인 · '+f.check+' 고쳐 저장하면 표시가 사라져요.','tt-warning'))
+    if(remove)removers.push(confirm(line,'지우기','연결한 회차에서도 빠져요. 되돌릴 수 없어요.',remove))
     parent.append(line)
   }
 
@@ -89,31 +105,38 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     if(!scenario.parts.length){
       material.append(el('small','모험 전체에서 인물이나 단서를 적어 두면 여기서 골라 쓸 수 있어요.'))
     }else{
+      // Linked material is read as it is now; play start (stage 2) keeps the
+      // text a session actually used.
       const t=prefix+'materials',f=fields[t],edit=edits.get(t)
       const list=edit?.value??f.value
-      const checks=[],stale=session.links.filter(l=>scenario.parts.some(p=>p.id===l.id&&p.rev!==l.rev))
-      let renew=!!edit
+      const checks=[]
       for(const part of scenario.parts){
         const n=checkRow(material,partKinds[part.kind]+' · '+part.text,list.includes(part.id))
         n.value=part.id;n.disabled=f.locked
         checks.push(n)
-        if(stale.some(l=>l.id===part.id))material.append(el('small','연결한 뒤 바뀐 원고예요. 이번 회차에도 쓸지 확인해 주세요.','tt-warning'))
       }
-      const lock=checkRow(material,'재료 목록 고정',edit?.locked??f.locked)
-      const change=()=>update(t,checks.filter(n=>n.checked).map(n=>n.value),lock.checked,renew&&!!stale.length)
-      for(const n of [...checks,lock])n.onchange=change
-      if(stale.length&&!f.locked)button(material,'바뀐 재료 확인',()=>{renew=true;change()})
+      const change=()=>update(t,checks.filter(n=>n.checked).map(n=>n.value),f.locked)
+      for(const n of checks)n.onchange=change
     }
     box.append(el('small',c.approved?'내 PC · '+c.approved.name:'시트 승인 전에도 회차를 준비할 수 있어요.'))
-    if(c.player){
-      const invited=session.seats.includes('friend')
-      const join=checkRow(box,c.player.name+'의 PC도 참여'+(c.friend?' · '+c.friend.name:''),friendSeat??invited)
-      join.dataset.seat='friend'
-      join.onchange=()=>{friendSeat=join.checked===invited?undefined:join.checked;track()}
+    // Starting freezes today's sheets, rule and manuscript for this session.
+    const live=sessions.find(s=>s.status==='live')
+    // Who joins is decided now, at the start, for this session only.
+    let join
+    if(c.player&&c.friend){
+      const row=el('label',null,'tt-check');join=el('input');join.type='checkbox';join.checked=true;join.dataset.seat='friend'
+      row.append(join,el('span',c.player.name+'의 PC '+c.friend.name+'도 이번 회차에 참여'));box.append(row)
     }
+    starter=confirm(box,session.number+'회차 시작','지금의 승인 시트·룰·원고로 이 회차를 고정하고 플레이를 시작해요.',()=>send('startSession',{focus,friend:join?join.checked:false}))
+    starter.classList.add('on')
+    const recheck=Object.values(fields).filter(f=>f.check).length
+    if(recheck)box.append(el('small','다시 확인할 곳이 '+recheck+'개 남아 있어요. 그대로 시작할 수도 있어요.','tt-warning'))
+    if(!c.approved||live)box.append(el('small',live?focusLabel(c,live.id)+'이 진행 중이에요. 마친 뒤 시작할 수 있어요.':'GM 승인을 받은 내 시트가 있어야 시작할 수 있어요.'))
+    if(sessions.indexOf(session)>0)removers.push(confirm(box,'이 회차 지우기','첫 장면·첫 질문·GM 원고가 함께 지워져요. 되돌릴 수 없어요.',()=>send('deleteSession',{focus})))
   }else{
     box.append(el('small','공개 원고를 부분별로 작성해요. 열린 질문은 답을 정하지 않고 남겨 두세요.'))
-    for(const p of scenario.parts)input(box,'scenario.'+p.id,fields['scenario.'+p.id].label+' · '+p.rev+'판','모험에 쓸 공개 재료')
+    for(const p of scenario.parts)input(box,'scenario.'+p.id,fields['scenario.'+p.id].label,'모험에 쓸 공개 재료',
+      p.locked?null:()=>send('deletePart',{part:p.id}))
     const entry=el('div',null,'tt-line')
     box.append(entry)
     const kind=field(entry,'새 재료',blank?.slice('scenario.new.'.length)||'intro',Object.entries(partKinds))
@@ -122,13 +145,12 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     const text=field(entry,'내용',edits.get(target())?.value||'',null,true)
     text.placeholder='같은 막배가 두 번 나루에 닿았다.'
     text.maxLength=1200;text.dataset.part='new'
-    const lock=checkRow(entry,'새 재료 고정',edits.get(target())?.locked||false)
     let key=target()
     const change=()=>{
       edits.delete(key);key=target()
-      update(key,text.value,!!text.value.trim()&&lock.checked)
+      update(key,text.value,false)
     }
-    kind.onchange=text.oninput=lock.onchange=change
+    kind.onchange=text.oninput=change
   }
   const status=el('small',null,'tt-review-note')
   const actions=el('div',null,'tt-actions')
@@ -142,7 +164,6 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
   box.append(drawer)
   const notes=state.notes??=new Map()
   const note=notes.get(focus)
-  let generate
   if(note){
     const n=field(drawer,title+' · 편집자만 열람',note.text,null,true)
     n.maxLength=3000;n.dataset.gm='note'
@@ -154,8 +175,10 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     confirm(drawer,'원고 닫기','저장하지 않은 비공개 편집은 사라져요.',close)
   }else{
     drawer.append(el('small','내용을 열면 반전을 알 수 있어요. PC와 준비방 대화에는 공개되지 않아요.'))
-    if(ready)button(drawer,'내용 보기',()=>send('readGmNote',{focus}))
-    else{
+    if(ready){
+      button(drawer,'내용 보기',()=>send('readGmNote',{focus}))
+      regenerate=confirm(drawer,'다시 맡기기','지금 GM 원고를 보지 않고 새 원고로 바꿔요. 이전 원고는 남지 않아요.',()=>send('gmPrep',{focus,again:true}))
+    }else{
       generate=button(drawer,'GM에게 빈칸 맡기기',()=>send('gmPrep',{focus}))
       button(drawer,'직접 쓰기',()=>{notes.set(focus,{rev:0,text:''});render()})
       drawer.append(el('small','저장한 자료와 모험 전체의 GM 원고를 참고해요. 최대 2회 호출.'))
@@ -166,7 +189,8 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     select.disabled=add.disabled=dirty
     save.disabled=!dirty;discard.hidden=!dirty
     status.textContent=dirty?'다른 회차로 가거나 대화를 반영하기 전에 원고를 저장하거나 취소해 주세요.':''
-    if(generate)generate.disabled=dirty||!!state.planDraft
+    for(const n of [generate,regenerate,...removers])if(n)n.disabled=dirty||!!state.planDraft
+    if(starter)starter.disabled=dirty||!c.approved||sessions.some(s=>s.status==='live')
     local.update?.()
   }
   sync()

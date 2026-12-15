@@ -1,0 +1,125 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {setup} from '../dist/frontend.js'
+import {start} from '../dist/backend.js'
+const {JSDOM}=createRequire(import.meta.url)('jsdom')
+
+// 간편 룰 모임을 화면에서 열고, 모델 응답은 answers 순서로 돌려준다.
+async function playScreen(t){
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  const root=document.body
+  const cards=[{id:'gm',name:'태오'},{id:'friend',name:'서리'}]
+  const calls=[],answers=[]
+  let listener,receive,db
+  const off=start({
+    userStorage:{exists:()=>!!db,getJson:()=>structuredClone(db),setJson:(_,v)=>{db=structuredClone(v)}},
+    chats:{get:()=>({character_id:'gm',metadata:{}})},personas:{getActive:()=>({id:'me',name:'하늘'})},
+    characters:{get:id=>cards.find(x=>x.id===id),list:()=>cards},
+    generate:{quiet:args=>{calls.push(args);return JSON.stringify(answers.shift())}},
+    registerInterceptor:()=>{},onFrontendMessage:f=>{listener=f},sendToFrontend:r=>receive(structuredClone(r))
+  })
+  const stop=setup({ui:{registerDrawerTab:()=>({root})},events:{on:()=>{}},getActiveChat:()=>({chatId:'test'}),
+    onBackendMessage:f=>{receive=f},sendToBackend:p=>listener(structuredClone(p),'u','tab')})
+  t.after(()=>{stop();off();dom.window.close();delete globalThis.document})
+  const tick=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r))}
+  const get=s=>root.querySelector(s),all=s=>[...root.querySelectorAll(s)]
+  const button=label=>all('button').find(n=>n.textContent===label)
+  const click=async label=>{
+    const b=button(label)
+    assert.ok(b&&!b.disabled,label+' '+get('[role=status]')?.textContent)
+    b.click();await tick()
+  }
+  const fill=(n,value)=>{n.value=value;for(const k of ['input','change'])n.dispatchEvent(new dom.window.Event(k,{bubbles:true}))}
+  await tick()
+  fill(get('input'),'막배')
+  fill(all('select')[1],'friend')
+  fill(all('select')[2],'simple@1')
+  await click('모임 열기')
+  return {get,all,click,fill,button,calls,answers,tick,get c(){return db.list[0]}}
+}
+
+test('J 화면 · 시나리오에서 회차를 시작해 첫 발언을 받고, 마친 뒤 회고와 다시 확인할 원고가 시나리오에 보인다',async t=>{
+  const f=await playScreen(t)
+  const {get,all,click,fill,button,answers}=f
+  await click('내 시트')
+  for(const [k,v] of Object.entries({name:'리안',job:'기록관',intro:'나루에서 기다린다',observe:'4',talk:'3',act:'2'}))fill(get('[data-sheet='+k+']'),v)
+  await click('제출하기')
+  answers.push({approve:true,comment:'좋아'})
+  await click('GM 검수 요청')
+  await click('준비방')
+  await click('시나리오')
+  fill(get('[data-story$=".firstQuestion"]'),'오늘 누구를 마중 나왔어?')
+  await click('원고 저장')
+  await click('회차 추가')
+  fill(get('[data-story$=".opening"]'),'언니를 구하러 검표소로 간다.')
+  await click('원고 저장')
+  fill(get('[data-focus=story]'),'s01')
+
+  answers.push({say:'막배가 닿는다. 오늘 누구를 마중 나왔어?',facts:['막배가 두 번 닿았다.']})
+  assert.ok(!get('[data-seat=friend]'))
+  await click('1회차 시작')
+  await click('한 번 더 눌러 1회차 시작')
+  assert.match(get('.tt-feed').textContent,/오늘 누구를 마중 나왔어\?/)
+  assert.match(get('.tt-play-state').textContent,/말하거나 행동할 차례/)
+  assert.match(JSON.parse(f.calls.at(-1).messages.at(-1).content).firstQuestion,/마중/)
+
+  // 실패하면 GM 응답 받기 버튼이 남고, 보낸 말은 저장돼 있다.
+  answers.push({say:''},{say:''})
+  fill(get('.tt-text'),'처음 보는 아이를 마중 나왔어.')
+  await click('말하기')
+  assert.ok(button('GM 응답 받기'))
+  assert.match(get('.tt-feed').textContent,/처음 보는 아이/)
+  answers.push({say:'아이가 표를 쥐고 있어.',facts:['낯선 아이가 표를 쥐고 있다.']})
+  await click('GM 응답 받기')
+  assert.ok(button('다시 받기'))
+
+  // 잠시 중단하면 입력 대신 이어서 하기만 보인다.
+  await click('잠시 중단')
+  assert.ok(!get('.tt-text'))
+  await click('이어서 하기')
+  assert.ok(get('.tt-text'))
+
+  // 준비 대화를 보다가 진행으로 돌아갈 수 있다.
+  await click('준비 대화 보기')
+  await click('1회차 진행으로 돌아가기')
+  assert.ok(get('.tt-play-state'))
+
+  answers.push({recap:'리안은 낯선 아이를 만났다.',gmNext:'비밀메모_8',checks:[{target:'session.s02.opening',why:'언니 대신 아이를 만났어요.'}]})
+  await click('이 회차 마치기')
+  await click('한 번 더 눌러 이 회차 마치기')
+  assert.equal(f.c.sessions[0].status,'closed')
+  assert.ok(!get('.tt-play-state'))
+  assert.equal(get('[data-focus=story]').value,'s02')
+  assert.match(get('.tt-story').textContent,/리안은 낯선 아이를 만났다/)
+  assert.match(get('.tt-story').textContent,/다시 확인 · 언니 대신 아이를 만났어요/)
+  assert.doesNotMatch(document.body.textContent,/비밀메모_8/)
+  assert.ok(!all('option').some(o=>o.value==='s01'))
+})
+
+test('J 화면 · 경험치가 차면 성장 칸에서 능력치와 고급 액션을 골라 레벨 업을 요청한다',async t=>{
+  const {growthPanel,sheetKit,buildSheet}=await import('../dist/frontend.js')
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  t.after(()=>{dom.window.close();delete globalThis.document})
+  const kit=sheetKit(buildSheet('dw.kr@1'))
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n}
+  const sent=[]
+  const button=(p,label,click)=>{const n=el('button',label);n.onclick=click;p.append(n);return n}
+  const field=(p,label,value,options,long)=>{const n=el(options?'select':long?'textarea':'input');for(const [v,l] of options||[]){const o=el('option',l);o.value=v;n.append(o)};n.value=value;p.append(el('label',label),n);return n}
+  const ui={el,button,field,send:(type,data)=>sent.push([type,data]),confirm:(p,label,_,action)=>button(p,label,action)}
+  const c={approved:{name:'리안',job:'도적',str:'16',dex:'15',con:'13',int:'12',wis:'9',cha:'8'},
+    progress:{pc:'리안|도적',level:1,xp:9,advances:[]},sessions:[]}
+  growthPanel(c,kit,document.body,ui)
+  assert.match(document.body.textContent,/경험치 9 \/ 8/)
+  const [stat]=document.querySelectorAll('select')
+  assert.equal([...stat.options].find(o=>o.value==='dex').textContent,'민첩성 15')
+  stat.value='dex'
+  document.querySelector('textarea').value='뒷거래'
+  ;[...document.querySelectorAll('button')].find(b=>b.textContent==='레벨 2로 올리기').click()
+  assert.deepEqual(sent,[['levelUp',{stat:'dex',move:'뒷거래'}]])
+  document.body.replaceChildren()
+  growthPanel({...c,approved:{...c.approved,name:'새 PC'}},kit,document.body,ui)
+  assert.equal(document.body.textContent,'')
+})

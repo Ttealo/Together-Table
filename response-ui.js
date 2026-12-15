@@ -159,7 +159,7 @@ export function generationNotice(c,type,data,note,body,cancel,{el,button}){
   const speaker=type==='regenerate'?previous?.role:data.speaker
   const name=speaker==='gm'?c.gm.name:speaker==='friend'?c.player?.name:'AI 도우미'
   const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트와 캠페인 변경안 정리 중',
-    gmPrep:c.gm.name+' · 비공개 원고 준비 중',review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
+    gmPrep:c.gm.name+' · 비공개 원고 준비 중',playGm:c.gm.name+' · 진행 중',playFriend:c.player?.name+' · 차례',recap:c.gm.name+' · 회고 정리 중',review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
   const box=el('div',null,'tt-progress'),details=el('div'),stage=el('small')
   details.append(el('strong',label),stage)
   box.append(el('span',null,'tt-spin'),details)

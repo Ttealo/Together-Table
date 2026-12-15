@@ -1043,12 +1043,17 @@ export const sessionFields={opening:'첫 장면',firstQuestion:'첫 질문',mate
 export const storyTarget=t=>/^(scenario|session)\./.test(t)
 const storyCheck=(ok,message='시나리오의 대상과 회차를 다시 확인해 주세요.')=>{if(!ok)throw Error(message)}
 const numbered=(prefix,n)=>prefix+String(n).padStart(2,'0')
-// Seats point at the current approved PCs. Only play start will freeze copies.
-const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],
-  seats:c.player?['me','friend']:['me'],rev:1})
+// Who takes part is decided when play starts (stage 2), not while drafting.
+const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],rev:1})
+// A draft links material by ID only and always reads its latest text. 0.9.0
+// stored {id,rev}; the text a session used is frozen when play starts.
+const linkIds=s=>(s.links||[]).map(l=>typeof l==='string'?l:l.id)
 const draftsOf=c=>c.sessions?.length?c.sessions:[newSession(c,'s01',1)]
+export const sessionsOf=draftsOf
 const partsOf=c=>c.scenario?.parts||[]
 const privatePart=(c,focus)=>partsOf(c).find(p=>p.audience==='gm'&&p.scope===focus)
+// For the GM's own inputs only (play start, recap). Never in a view.
+export const privateText=(c,focus)=>privatePart(c,focus)?.text||''
 export const focusLabel=(c,focus)=>focus==='adventure'?'모험 전체':
   (draftsOf(c).find(s=>s.id===focus)?.number??'?')+'회차'
 
@@ -1059,12 +1064,14 @@ export function storyView(c){
     .map(({id,kind,rev,text,locked})=>({id,kind,rev,text,locked:!!locked,audience:'public'}))
   const sessions=draftsOf(c).map(s=>({
     id:s.id,number:s.number,status:s.status,rev:s.rev,opening:s.opening,firstQuestion:s.firstQuestion,
-    seats:s.seats.filter(role=>role==='me'||role==='friend'),
-    locks:s.locks.filter(k=>Object.hasOwn(sessionFields,k)),
-    links:s.links.filter(l=>parts.some(p=>p.id===l.id)).map(({id,rev})=>({id,rev})),
-    gmReady:!!privatePart(c,s.id)
+    // Only the opening and first question can be fixed; 0.9.0 also locked the
+    // material list, which now stays editable.
+    locks:s.locks.filter(k=>k!=='materials'&&Object.hasOwn(sessionFields,k)),
+    links:linkIds(s).filter(id=>parts.some(p=>p.id===id)),
+    gmReady:!!privatePart(c,s.id),
+    ...(s.checks?{checks:s.checks}:{})
   }))
-  return {scenario:{parts,gmReady:!!privatePart(c,'adventure')},sessions}
+  return {scenario:{parts,gmReady:!!privatePart(c,'adventure'),...(c.scenario?.checks?{checks:c.scenario.checks}:{})},sessions}
 }
 
 function editableSession(c,focus){
@@ -1081,6 +1088,24 @@ export function addSession(c){
   c.scenario={parts:[],...c.scenario,sessionSeq:seq}
   c.sessions=[...sessions,newSession(c,id,Math.max(...sessions.map(s=>s.number))+1)]
   return id
+}
+
+// Deleting keeps IDs stable and renumbers the remaining drafts for display.
+// The first session stays, so there is always one to prepare.
+export function deleteSession(c,focus){
+  const sessions=draftsOf(c)
+  const s=editableSession({sessions},focus)
+  storyCheck(sessions.indexOf(s)>0,'첫 회차는 지울 수 없어요. 내용을 고쳐 주세요.')
+  c.sessions=sessions.filter(x=>x!==s)
+  c.sessions.forEach((x,i)=>{x.number=i+1})
+  if(c.scenario)c.scenario.parts=partsOf(c).filter(p=>!(p.audience==='gm'&&p.scope===focus))
+}
+export function deletePart(c,id){
+  const part=partsOf(c).find(p=>p.id===id&&p.audience==='public')
+  storyCheck(part,'지울 재료를 찾지 못했어요.')
+  storyCheck(!part.locked,'고정된 재료는 먼저 고정을 풀고 저장해 주세요.')
+  c.scenario.parts=partsOf(c).filter(p=>p!==part)
+  for(const s of c.sessions||[])if(s.status==='draft')s.links=linkIds(s).filter(x=>x!==id)
 }
 
 // The table owner has to explicitly open one note. Never write it to plan,
@@ -1105,30 +1130,33 @@ export function writeGmNote(c,focus,rev,text){
 // Only exact keys listed here may be edited. The model never supplies an ID
 // for a new part. A temporary new.<kind> reference lasts for one proposal.
 export function storyFields(c,focus){
-  const {scenario:{parts},sessions}=storyView(c)
+  const {scenario,sessions}=storyView(c),{parts}=scenario
   const fields={}
   const s=focus==='adventure'?null:editableSession({sessions},focus)
   const counts={}
   for(const part of parts){
     const n=counts[part.kind]=(counts[part.kind]||0)+1
     fields['scenario.'+part.id]={label:partKinds[part.kind]+' '+n,kind:part.kind,id:part.id,
-      value:part.text,locked:part.locked,rev:part.rev}
+      value:part.text,locked:part.locked,rev:part.rev,check:checkFor(scenario.checks,'scenario.'+part.id)}
   }
   for(const [kind,name] of Object.entries(partKinds)){
     fields['scenario.new.'+kind]={label:'새 '+name,kind,value:'',locked:false}
   }
   if(s)for(const [key,name] of Object.entries(sessionFields)){
     fields['session.'+s.id+'.'+key]={label:s.number+'회차 · '+name,key,
-      value:key==='materials'?s.links.map(l=>l.id):s[key],locked:s.locks.includes(key)}
+      value:key==='materials'?[...s.links]:s[key],locked:s.locks.includes(key),check:checkFor(s.checks,'session.'+s.id+'.'+key)}
   }
   return fields
 }
+
+const checkFor=(list,target)=>list?.find(k=>k.target===target)?.why
 
 export function storyScope(c,focus){
   const fields=storyFields(c,focus)
   const story={},editable={}
   for(const [target,f] of Object.entries(fields)){
-    if(f.id||f.key)story[target]={label:f.label,value:f.value,locked:f.locked}
+    // recheck: a closed session found this may no longer fit what happened.
+    if(f.id||f.key)story[target]={label:f.label,value:f.value,locked:f.locked,...(f.check?{recheck:f.check}:{})}
     if(!f.locked)editable[target]=f.label
   }
   return {title:focusLabel(c,focus),story,editable}
@@ -1139,10 +1167,10 @@ export function storyContext(c,focus,target,value){
   const f=fields[target]
   storyCheck(f&&!f.locked,'고정됐거나 편집할 수 없는 시나리오 항목이에요.')
   if(!f.key)return {rev:f.rev||0}
+  // The first question follows from the opening scene; other session fields
+  // only need their own value unchanged (checked by the proposal's base).
   const s=editableSession(c,focus)
-  const ids=new Set([...s.links.map(l=>l.id),...(f.key==='materials'?value:[])])
-  const refs=[...ids].map(id=>[id,fields['scenario.'+id]?.rev||0])
-  return {refs,...(f.key==='firstQuestion'?{opening:s.opening||c.plan?.opening||''}:{})}
+  return f.key==='firstQuestion'?{opening:s.opening||c.plan?.opening||''}:{}
 }
 
 export function storyValue(target,value,manual=false){
@@ -1214,9 +1242,8 @@ export function saveStory(c,focus,updates){
   for(const x of updates.values())if(x.key){
     if(x.key==='materials')s.links=x.value.map(ref=>{
       const id=added.get(ref)||ref
-      const p=parts.find(p=>p.id===id&&p.audience==='public')
-      storyCheck(p)
-      return {id,rev:p.rev}
+      storyCheck(parts.some(p=>p.id===id&&p.audience==='public'))
+      return id
     })
     else s[x.key]=x.value
     s.locks=s.locks.filter(k=>k!==x.key)
@@ -1227,11 +1254,7 @@ export function saveStory(c,focus,updates){
 }
 
 export function editStory(c,p){
-  storyCheck(Array.isArray(p.changes)&&(p.changes.length||p.friendSeat!==undefined)&&p.changes.length<=40)
-  if(p.friendSeat!==undefined){
-    storyCheck(c.player&&typeof p.friendSeat==='boolean')
-    editableSession(c,p.focus)
-  }
+  storyCheck(Array.isArray(p.changes)&&p.changes.length&&p.changes.length<=40)
   const fields=storyFields(c,p.focus)
   for(const x of p.changes){
     const f=fields[x?.target]
@@ -1239,11 +1262,453 @@ export function editStory(c,p){
       '편집을 시작한 뒤 원고가 바뀌었어요. 저장된 원고를 다시 확인해 주세요.')
   }
   saveStory(c,p.focus,assembleStory(c,p.focus,p.changes,true))
-  if(p.friendSeat!==undefined){
-    const s=editableSession(c,p.focus)
-    s.seats=p.friendSeat?['me','friend']:['me']
-    if(!p.changes.some(x=>x.target.startsWith('session.')))s.rev++
+}
+// Whether a focus can still be prepared: the adventure or a draft session.
+// Where the scenario opens: the first session still being prepared.
+export const firstFocus=c=>draftsOf(c).find(s=>s.status==='draft')?.id||'adventure'
+export const openFocus=(c,focus)=>focus==='adventure'||draftsOf(c).some(s=>s.id===focus&&s.status==='draft')
+
+// play.js
+// Playing one session: start, the GM's replies, rule moves, corrections,
+// closing and growth between sessions.
+// Everything that decides the outcome (who waits, dice, chosen questions)
+// is saved before a model is asked to describe it, so a failed or repeated
+// request never rolls or spends a choice twice.
+
+
+
+const playCheck=(ok,message='진행 상태를 다시 확인해 주세요.')=>{if(!ok)throw Error(message)}
+const playText=(v,limit,label)=>{
+  playCheck(typeof v==='string'&&v.trim()&&v.length<=limit,label+'은 1~'+limit+'자로 써 주세요.')
+  return v.trim()
+}
+export const playKeep={feed:400,context:40}
+
+// Moves the table resolves itself, per rule family. A rule without entries
+// is played by conversation only: the GM never asks it for a roll.
+// Dungeon World SRD basic moves (CC BY 3.0), summarised. 10+ strong, 7-9
+// weak, 6- miss: the GM makes a move and the PC marks XP. 위험 무릅쓰기 rolls
+// the stat the GM names for how the danger is faced.
+const dwStats=['str','dex','con','int','wis','cha']
+export const playMoves={
+  dw:[
+    {id:'discern',label:'상황 파악',stat:'wis',when:'상황이나 사람을 꼼꼼히 살필 때',
+      strong:'질문 3개',weak:'질문 1개',asks:{strong:3,weak:1},
+      questions:['여기서 최근에 무슨 일이 있었나?','곧 무슨 일이 일어날 것인가?','무엇을 조심해야 하나?',
+        '여기서 내게 쓸모 있거나 값진 것은 무엇인가?','여기서 실제로 주도권을 쥔 자는 누구인가?','여기서 겉보기와 다른 것은 무엇인가?'],
+      after:'상황 파악의 답에 따라 행동하면 다음 판정 +1'},
+    {id:'defy',label:'위험 무릅쓰기',stats:dwStats,when:'위험을 무릅쓰거나 재앙을 피하려 할 때. 근력은 힘으로, 민첩성은 재빠르게, 체력은 버텨서, 지능은 재치로, 지혜는 의지로, 매력은 말과 매력으로',
+      strong:'해낸다',weak:'해내지만 GM이 더 나쁜 결과·어려운 선택·대가 중 하나를 제시한다'},
+    {id:'hack',label:'대결',stat:'str',when:'근접한 적과 맞서 공격할 때',
+      strong:'피해를 주고 반격을 피한다(또는 피해 +1d6을 더 주고 반격을 받는다)',weak:'피해를 주고 적의 반격을 받는다'},
+    {id:'volley',label:'사격',stat:'dex',when:'멀리서 노리고 쏘거나 던질 때',
+      strong:'명중해 피해를 준다',weak:'명중하되 위험한 위치로 몰리기·탄약 소모·피해 감소 중 하나를 고른다'},
+    {id:'defend',label:'수호',stat:'con',when:'사람이나 물건, 장소를 지킬 때',
+      strong:'보호 3점을 얻어 공격 돌리기·대신 받기·반격 등에 쓴다',weak:'보호 1점'},
+    {id:'spout',label:'지식 더듬기',stat:'int',when:'쌓아 둔 지식에서 무언가를 떠올릴 때',
+      strong:'흥미롭고 바로 쓸모 있는 사실을 안다',weak:'흥미롭지만 어떻게 쓸지는 스스로 찾아야 한다'},
+    {id:'parley',label:'협상',stat:'cha',when:'상대가 원하는 것을 지렛대로 무언가를 얻으려 할 때',
+      strong:'약속만 해도 요구를 들어준다',weak:'약속에 대한 구체적인 보장을 먼저 요구한다'}
+  ]
+}
+// End-of-session questions that each give 1 XP (Dungeon World).
+export const sessionEndQuestions={dw:['이번 회차에 세상이나 모험에 대해 새롭고 중요한 사실을 알게 됐나요?',
+  '내 성향에 맞는 행동을 했나요?','인연 하나를 해소했나요?']}
+const familyOf=build=>sheetKit(build).rule.family
+const movesFor=c=>playMoves[familyOf(c.build)]||[]
+const tierOf=total=>total>=10?'strong':total>=7?'weak':'miss'
+
+export const liveSession=c=>sessionsOf(c).find(s=>s.status==='live')
+function playSession(c,id,paused=false){
+  const s=sessionsOf(c).find(s=>s.id===id)
+  playCheck(s?.status==='live','진행 중인 회차가 아니에요.')
+  playCheck(paused||!s.play.paused,'잠시 중단한 회차예요. 이어서 하기를 먼저 눌러 주세요.')
+  return s
+}
+export const pausedCheck=s=>playCheck(!s.play.paused,'잠시 중단한 회차예요. 이어서 하기를 먼저 눌러 주세요.')
+
+// Growth carried between sessions for the user's PC. It belongs to one PC
+// (name and job); a new PC starts without it.
+const pcKey=sheet=>[sheet?.name,sheet?.job].join('|')
+export const levelNeed=level=>level+7
+export function growthOf(c){
+  const g=c.progress
+  return g&&g.pc===pcKey(c.approved)?g:null
+}
+const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
+
+// What the session used when it started. Later sheet, friend or manuscript
+// edits do not change it. The GM notes are copied for the GM only.
+export function startSession(c,focus,withFriend=true){
+  playCheck(!liveSession(c),'이미 진행 중인 회차가 있어요. 먼저 이어서 하거나 마쳐 주세요.')
+  c.sessions=sessionsOf(c)
+  const s=c.sessions.find(s=>s.id===focus)
+  playCheck(s?.status==='draft','준비 중인 회차만 시작할 수 있어요.')
+  playCheck(c.approved,'GM 승인을 받은 내 PC가 있어야 시작할 수 있어요.')
+  const kit=sheetKit(c.build)
+  const pcs=[{seat:'me',player:c.me.name,sheet:kit.visible(c.approved)}]
+  if(c.player&&c.friend&&withFriend!==false)pcs.push({seat:'friend',player:c.player.name,sheet:kit.visible(c.friend)})
+  const growth=growthOf(c)
+  for(const pc of pcs){
+    const g=pc.seat==='me'?growth:null
+    pc.mods=Object.fromEntries(kit.scores.keys.map(k=>{
+      const score=Number(pc.sheet[k])+statBonus(g,k)
+      return [k,pc.sheet[k]?kit.modifier(String(score))??null:null]
+    }))
+    if(g)pc.growth={level:g.level,advances:g.advances.map(({level,stat,move})=>({level,stat,move}))}
   }
+  const parts=c.scenario?.parts||[]
+  s.status='live'
+  s.started={at:Date.now(),version:c.version,build:structuredClone(c.build),rule:kit.rule.name,
+    pcs,opening:s.opening||c.plan?.opening||'',firstQuestion:s.firstQuestion,
+    materials:s.links.map(id=>parts.find(p=>p.id===id&&p.audience==='public')).filter(Boolean)
+      .map(({id,kind,text})=>({id,kind,text})),
+    gm:{adventure:privateText(c,'adventure'),session:privateText(c,s.id)}}
+  s.play={seq:0,feed:[],facts:[],actions:[],effects:[],corrections:[],xp:{},wait:'gm',pending:{kind:'opening'},action:null}
+  return s
+}
+
+const nextId=(play,prefix)=>prefix+String(++play.seq).padStart(3,'0')
+function addFeed(play,entry){
+  const item={id:nextId(play,'m'),at:Date.now(),...entry}
+  play.feed.push(item)
+  if(play.feed.length>playKeep.feed)play.feed.splice(0,play.feed.length-playKeep.feed)
+  return item
+}
+const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+' = '+a.total
+const actionOpen=a=>a&&['roll','choose','answer','result','miss'].includes(a.stage)
+const forwardFor=(play,seat)=>(play.effects||[]).find(e=>e.seat===seat&&!e.used)
+
+// The user's line. Table talk is out of character: it never spends a roll
+// or a question, and the GM answers it without moving the scene.
+export function playSay(c,p){
+  const s=playSession(c,p.session),{play}=s
+  playCheck(play.wait==='me','GM의 응답을 기다리는 중이에요.')
+  const table=p.table===true
+  playCheck(table||!['roll','choose'].includes(play.action?.stage),'판정을 먼저 마무리해 주세요. 테이블 이야기는 할 수 있어요.')
+  addFeed(play,{role:'me',text:playText(p.text,1000,'발언'),...(table?{table:true}:{})})
+  play.wait='gm'
+  play.pending={kind:table?'table':'reply'}
+}
+
+// The roll is saved with its tier. A +1 forward is spent only when used.
+export function playRoll(c,p,random=Math.random){
+  const s=playSession(c,p.session),{play}=s,a=play.action
+  playCheck(play.wait==='me'&&a?.stage==='roll','굴릴 판정이 없어요.')
+  play.effects??=[]
+  const forward=p.forward===true?forwardFor(play,a.who):null
+  playCheck(p.forward!==true||forward,'쓸 수 있는 +1 보너스가 없어요.')
+  if(forward){forward.used=a.id;a.bonus=1}
+  const die=()=>1+Math.floor(random()*6)
+  a.dice=[die(),die()]
+  settleRoll(s,a)
+  const sign=a.mod<0?String(a.mod):'+'+a.mod
+  addFeed(play,{role:'table',action:a.id,text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)})
+  nextAfterRoll(s,a)
+}
+const tierText=a=>a.tier==='miss'?'실패 · 경험치 1':a.asks?'질문 '+a.asks+'개':a.tier==='strong'?'완전한 성공':'부분 성공'
+function settleRoll(s,a){
+  a.total=a.dice[0]+a.dice[1]+a.mod+(a.bonus||0)
+  a.tier=tierOf(a.total)
+  const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
+  a.asks=move.asks?.[a.tier]||0
+  a.asked??=[]
+}
+function nextAfterRoll(s,a){
+  const {play}=s
+  if(a.tier==='miss')play.xp[a.who]=(play.xp[a.who]||0)+1
+  if(a.asks){a.stage='choose';play.wait='me';play.pending=null}
+  else{a.stage='result';play.wait='gm';play.pending={kind:'result',tier:a.tier}}
+}
+
+// A chosen question is spent before its answer is asked for. Stopping early
+// gives up the rest.
+export function playChoose(c,p){
+  const s=playSession(c,p.session),{play}=s,a=play.action
+  playCheck(play.wait==='me'&&a?.stage==='choose','고를 질문이 없어요.')
+  const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
+  if(p.question===null){
+    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+(a.asks-a.asked.length)+'개를 쓰지 않았어요.'})
+    finishAction(play,move)
+    return
+  }
+  playCheck(Number.isInteger(p.question)&&move.questions[p.question]&&!a.asked.includes(p.question),'질문을 다시 골라 주세요.')
+  a.asked.push(p.question)
+  addFeed(play,{role:'me',action:a.id,text:'질문 · '+move.questions[p.question]})
+  a.stage='answer'
+  play.wait='gm'
+  play.pending={kind:'answer',question:move.questions[p.question]}
+}
+function finishAction(play,move){
+  const a=play.action
+  if(move?.after&&a.asked?.length)(play.effects??=[]).push({id:nextId(play,'e'),seat:a.who,text:move.after,from:a.id})
+  a.stage='done'
+  play.actions.push(a)
+  play.action=null
+  play.wait='me'
+  play.pending=null
+}
+
+// What the GM model reads. GM notes are its own; the friend never gets them.
+export function gmInput(c,s){
+  const {play,started}=s
+  const defs=movesFor({build:started.build})
+  const moves=defs.map(({id,label,when,stats,strong,weak})=>({id,label,when,strong,weak,...(stats?{stats}:{})}))
+  const a=play.action
+  return {session:focusLabel(c,s.id),rule:started.rule,pcs:started.pcs,opening:started.opening,firstQuestion:started.firstQuestion,
+    materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
+    facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
+    task:play.pending,moves:play.pending.kind==='reply'?moves:[],
+    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,total:a.total,tier:a.tier,
+      outcome:a.tier&&a.tier!=='miss'?defs.find(m=>m.id===a.move)?.[a.tier]:undefined,
+      questionsLeft:(a.asks||0)-(a.asked?.length||0)}}:{}),
+    ...(play.corrections?.length?{corrections:play.corrections.slice(-5).map(({label,reason,text})=>({label,reason,text}))}:{})}
+}
+
+export function parseGm(c,s,data){
+  const {kind}=s.play.pending
+  const keys=Object.keys(data||{})
+  playCheck(keys.every(k=>['say','facts','move'].includes(k)),'GM 응답 형식 오류')
+  const say=playText(data.say,1500,'GM 발언')
+  const facts=data.facts??[]
+  playCheck(Array.isArray(facts)&&facts.length<=5&&(kind!=='table'||!facts.length),'사실 목록 오류')
+  for(const f of facts)playText(f,300,'사실')
+  let move=null
+  if(data.move!=null){
+    // A move answers what a player just did, never the opening or table talk.
+    playCheck(kind==='reply','지금은 판정을 요청할 수 없어요.')
+    const found=movesFor({build:s.started.build}).find(m=>m.id===data.move?.id)
+    playCheck(found,'지원하지 않는 판정이에요.')
+    playCheck(Object.keys(data.move).every(k=>['id','reason','stat'].includes(k)),'판정 형식 오류')
+    const stat=found.stats?data.move.stat:found.stat
+    playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
+    move={found,stat,reason:playText(data.move.reason,300,'판정 이유')}
+  }
+  return {say,facts:facts.map(f=>f.trim()),move}
+}
+
+// Apply one GM reply. The state before it is kept so 다시 받기 can replace
+// the words without touching dice or spent questions.
+export function applyGm(c,s,reply){
+  const {play}=s
+  const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
+    effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
+  const kind=play.pending.kind
+  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{})})
+  play.undo={...before,line:line.id}
+  for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
+  play.wait='me'
+  play.pending=null
+  if(reply.move){
+    const pc=s.started.pcs.find(p=>p.seat==='me')
+    const {found}=reply.move
+    const {stat}=reply.move
+    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who:'me',stat,
+      statLabel:sheetKit(s.started.build).labels[stat],mod:pc.mods[stat]??0,reason:reply.move.reason,stage:'roll'}
+    line.action=play.action.id
+  }else if(kind==='answer'){
+    const a=play.action
+    a.stage='choose'
+    if(a.asked.length>=a.asks)finishAction(play,movesFor({build:s.started.build}).find(m=>m.id===a.move))
+  }else if(kind==='result'||kind==='miss')finishAction(play)
+}
+
+// 다시 받기 for the last GM reply only, before anyone answered it.
+export function undoGm(s){
+  const {play}=s,u=play.undo
+  playCheck(u&&play.feed.at(-1)?.id===u.line&&play.wait==='me','다시 받을 수 있는 건 아직 아무도 답하지 않은 마지막 GM 발언이에요.')
+  play.feed.pop()
+  play.facts.length=u.facts
+  play.wait=u.wait;play.pending=u.pending;play.action=u.action
+  // A forward granted by the undone answer goes with it.
+  if(u.effects!==undefined)play.effects.length=u.effects
+  if(u.actions!==undefined)play.actions.length=u.actions
+  delete play.undo
+}
+
+// The friend speaks for their own PC only, from what was said in the open.
+export function friendInput(c,s){
+  const {play,started}=s
+  return {session:focusLabel(c,s.id),rule:started.rule,me:started.pcs.find(p=>p.seat==='friend'),
+    party:started.pcs.filter(p=>p.seat!=='friend'),opening:started.opening,previous:previousSessions(c,s.id,false),
+    facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})}))}
+}
+export function friendTurn(c,s,text){
+  const {play}=s
+  playCheck(play.wait==='me'&&!actionOpen(play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
+  playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
+  addFeed(play,{role:'friend',text:playText(text,1000,'친구 발언')})
+  play.wait='gm'
+  play.pending={kind:'reply'}
+}
+export function friendCheck(s){
+  playCheck(s.play.wait==='me'&&!actionOpen(s.play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
+  playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
+}
+
+// Closing keeps the facts and settlement whether or not a recap follows.
+// End-of-session XP goes to the user's PC once, here; friends keep theirs
+// in the session record only.
+export function closeSession(c,p){
+  const s=playSession(c,p.session,true),{play}=s
+  playCheck(play.wait==='me'&&!actionOpen(play.action),'GM의 응답이나 판정을 먼저 마무리해 주세요.')
+  const family=familyOf(s.started.build)
+  const questions=sessionEndQuestions[family]||[]
+  const answers=p.endQuestions??[]
+  playCheck(Array.isArray(answers)&&answers.length<=questions.length&&answers.every(x=>typeof x==='boolean'),'마무리 질문을 다시 확인해 주세요.')
+  const end=answers.filter(Boolean).length
+  if(end)play.xp.me=(play.xp.me||0)+end
+  s.status='closed'
+  delete play.paused
+  s.close={at:Date.now(),settle:Object.entries(play.xp).map(([seat,xp])=>({seat,xp})),
+    ...(questions.length?{endQuestions:questions.map((q,i)=>({q,yes:!!answers[i]}))}:{})}
+  if(questions.length&&play.xp.me){
+    const me=s.started.pcs.find(x=>x.seat==='me').sheet
+    if(!c.progress||c.progress.pc!==pcKey(me))c.progress={pc:pcKey(me),level:1,xp:0,advances:[]}
+    c.progress.xp+=play.xp.me
+    s.close.applied=true
+  }
+  delete play.undo
+  return s
+}
+
+// Level up keeps the level-1 sheet as written and records each step.
+export function levelUp(c,p){
+  playCheck(c.approved&&familyOf(c.build)==='dw','레벨 업은 던전월드 승인 시트에서만 할 수 있어요.')
+  const g=growthOf(c)
+  playCheck(g&&g.xp>=levelNeed(g.level),'경험치가 '+(g?levelNeed(g.level):8)+' 이상이어야 레벨을 올릴 수 있어요.')
+  playCheck(!liveSession(c),'진행 중인 회차를 마친 뒤 레벨을 올릴 수 있어요.')
+  playCheck(dwStats.includes(p.stat),'올릴 능력치를 골라 주세요.')
+  playCheck(Number(c.approved[p.stat])+statBonus(g,p.stat)<18,'능력치는 18을 넘을 수 없어요.')
+  const move=playText(p.move,300,'새 고급 액션')
+  g.xp-=levelNeed(g.level)
+  g.level++
+  g.advances.push({level:g.level,stat:p.stat,move,at:Date.now()})
+  return g
+}
+
+// Corrections never reroll. They change a modifier or void a move and keep
+// the reason next to the original roll.
+export function playCorrect(c,p){
+  const s=playSession(c,p.session),{play}=s
+  playCheck(play.wait==='me','GM의 응답이 끝난 뒤 정정할 수 있어요.')
+  const reason=playText(p.reason,300,'정정 이유')
+  const current=play.action?.id===p.action
+  const a=current?play.action:play.actions.find(x=>x.id===p.action&&!x.void)
+  playCheck(a,'정정할 판정을 찾지 못했어요.')
+  const wasMiss=a.tier==='miss'
+  play.corrections??=[]
+  let text
+  if(p.kind==='void'){
+    if(wasMiss&&play.xp[a.who])play.xp[a.who]--
+    for(const e of play.effects||[]){if(e.used===a.id)delete e.used}
+    if(play.effects)play.effects=play.effects.filter(e=>e.from!==a.id||e.used)
+    a.void=true
+    if(current){a.stage='void';play.actions.push(a);play.action=null}
+    text=a.label+' 판정을 없던 일로 했어요.'
+  }else{
+    playCheck(p.kind==='mod'&&Number.isInteger(p.mod)&&p.mod>=-3&&p.mod<=4&&a.dice,'고칠 수정치를 확인해 주세요.')
+    playCheck(!current||a.stage==='choose','진행 중인 판정은 질문을 고를 때만 수정치를 고칠 수 있어요.')
+    const before={mod:a.mod,total:a.total,tier:a.tier}
+    a.mod=p.mod
+    settleRoll(s,a)
+    if(current&&a.asks<a.asked.length){a.mod=before.mod;settleRoll(s,a);playCheck(false,'이미 고른 질문보다 줄일 수 없어요.')}
+    if(wasMiss!==(a.tier==='miss'))play.xp[a.who]=Math.max(0,(play.xp[a.who]||0)+(a.tier==='miss'?1:-1))
+    // A current roll that drops to a miss now waits for the GM's move.
+    if(current&&a.tier==='miss'){a.stage='result';play.wait='gm';play.pending={kind:'result',tier:'miss'}}
+    text=a.label+' · 수정치 '+before.mod+' → '+a.mod+' · '+before.total+' → '+a.total+(before.tier!==a.tier?' ('+tierText(a)+')':'')
+  }
+  play.corrections.push({id:nextId(play,'c'),action:a.id,label:a.label,kind:p.kind,reason,text,at:Date.now()})
+  addFeed(play,{role:'table',action:a.id,text:'정정 · '+text+' — '+reason})
+  delete play.undo
+}
+
+export function pauseSession(c,p,paused){
+  const s=playSession(c,p.session,true),{play}=s
+  playCheck(play.wait==='me'||!paused,'GM의 응답을 받은 뒤 잠시 중단할 수 있어요.')
+  playCheck(!!play.paused!==paused,paused?'이미 잠시 중단했어요.':'중단한 회차가 아니에요.')
+  if(paused)play.paused=Date.now()
+  else delete play.paused
+  addFeed(play,{role:'table',text:paused?'잠시 중단 · 차례와 남은 선택을 그대로 저장했어요.':'다시 시작'})
+  delete play.undo
+}
+
+// The recap reads the session as played and the drafts that follow it.
+export function recapInput(c,s){
+  const drafts=sessionsOf(c).filter(x=>x.status==='draft')
+  return {session:focusLabel(c,s.id),pcs:s.started.pcs,opening:s.started.opening,materials:s.started.materials,
+    gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
+    next:drafts.map(x=>({id:x.id,title:focusLabel(c,x.id),opening:x.opening,firstQuestion:x.firstQuestion,
+      materials:x.links.map(id=>c.scenario?.parts.find(p=>p.id===id)).filter(Boolean).map(({id,text})=>({id,text}))})),
+    targets:recapTargets(c)}
+}
+function recapTargets(c){
+  const list=[]
+  for(const x of sessionsOf(c).filter(x=>x.status==='draft'))list.push('session.'+x.id+'.opening','session.'+x.id+'.firstQuestion')
+  for(const p of c.scenario?.parts||[])if(p.audience==='public')list.push('scenario.'+p.id)
+  return list
+}
+export function parseRecap(c,data){
+  playCheck(Object.keys(data||{}).every(k=>['recap','gmNext','checks'].includes(k)),'회고 형식 오류')
+  const recap=playText(data.recap,1500,'회고'),gmNext=playText(data.gmNext,1500,'다음 준비')
+  const checks=data.checks??[]
+  const targets=recapTargets(c)
+  playCheck(Array.isArray(checks)&&checks.length<=10,'확인 목록 오류')
+  for(const x of checks){
+    playCheck(targets.includes(x?.target),'확인할 대상이 없어요.')
+    playText(x.why,300,'확인 이유')
+  }
+  return {recap,gmNext,checks:checks.map(x=>({target:x.target,why:x.why.trim()}))}
+}
+// Flags go on the drafts as 'check again', never as edits.
+export function applyRecap(c,s,r){
+  s.close.recap=r.recap
+  s.close.gmNext=r.gmNext
+  for(const x of r.checks){
+    const holder=x.target.startsWith('session.')?sessionsOf(c).find(d=>d.id===x.target.split('.')[1]):c.scenario
+    holder.checks=[...(holder.checks||[]).filter(k=>k.target!==x.target),{target:x.target,why:x.why,from:s.id}]
+  }
+}
+// Saving a flagged field counts as checking it.
+export function clearChecks(c,targets){
+  for(const holder of [c.scenario,...sessionsOf(c)])if(holder?.checks){
+    holder.checks=holder.checks.filter(k=>!targets.includes(k.target))
+    if(!holder.checks.length)delete holder.checks
+  }
+}
+
+// Closed sessions as the next preparation reads them. gmNext only for the GM.
+export function previousSessions(c,before,gm){
+  const list=sessionsOf(c)
+  const end=before?list.findIndex(s=>s.id===before):list.length
+  return list.slice(0,end<0?list.length:end).filter(s=>s.status==='closed').slice(-2).map(s=>({
+    session:focusLabel(c,s.id),facts:s.play.facts.map(f=>f.text).slice(-20),...(s.close.recap?{recap:s.close.recap}:{}),
+    ...(gm&&s.close.gmNext?{gmNext:s.close.gmNext}:{})}))
+}
+
+export function playStoryView(c){
+  const v=storyView(c),stored=sessionsOf(c)
+  v.sessions=v.sessions.map(x=>({...x,...playView(stored.find(s=>s.id===x.id))}))
+  return v
+}
+
+// Public projection of a started session. started.gm and close.gmNext stay
+// on the server.
+export function playView(s){
+  if(!s.play)return {}
+  const {started,play}=s
+  const a=play.action
+  return {play:{rule:started.rule,pcs:started.pcs,opening:started.opening,materials:started.materials,
+    feed:play.feed,facts:play.facts,xp:play.xp,wait:play.wait,pending:play.pending?{kind:play.pending.kind}:null,
+    paused:!!play.paused,effects:(play.effects||[]).filter(e=>!e.used).map(({id,seat,text})=>({id,seat,text})),
+    actions:play.actions.filter(x=>x.dice&&!x.void).slice(-8).map(({id,label,statLabel,mod,dice,total,tier})=>({id,label,statLabel,mod,dice,total,tier})),
+    endQuestions:sessionEndQuestions[familyOf(started.build)]||[],
+    moves:movesFor({build:started.build}).map(({id,label})=>({id,label})),
+    canRedo:!!play.undo&&play.feed.at(-1)?.id===play.undo.line&&play.wait==='me',
+    action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,
+      asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
+    ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
+      ...(s.close.recap?{recap:s.close.recap}:{})}}:{})}
 }
 
 // rooms.js
@@ -1661,11 +2126,20 @@ export async function roomAction(c,p,model,tools){
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
   const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
-  const focus=again?r.proposal?.focus:p.type==='regenerate'?r.messages.at(-1)?.focus:p.focus
+  // A reflection covers the scenario its messages were about, whichever
+  // document is open now: the latest still-open focus tagged in the batch,
+  // else the scenario shown. A deleted session is no longer a focus.
+  const open=f=>f&&openFocus(c,f)?f:undefined
+  const batchFocus=()=>r.messages.slice(r.cursor,r.cursor+roomBatch).map(m=>m.focus).reverse().find(open)
+  const focus=again?open(r.proposal?.focus):p.type==='regenerate'?open(r.messages.at(-1)?.focus):
+    p.type==='reflect'?batchFocus()||open(p.focus):p.focus
   if(focus){
     const info=storyScope(c,focus)
     context.preparing=info.title
     if(p.type!=='reflect')context.story=info.story
+    // What earlier sessions established, in public. Drafts must not contradict it.
+    const previous=previousSessions(c,focus==='adventure'?undefined:focus,false)
+    if(previous.length)context.previous=previous
   }
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
@@ -1769,6 +2243,7 @@ async function roomApply(c,p,r,option,tools){
   if(chosen.length){
     const {state}=view.result
     const added=view.result.updates?saveStory(c,candidate.focus,view.result.updates):null
+    if(added)clearChecks(c,chosen.map(x=>x.target))
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
     // The sheet is saved only when a sheet or pick change was chosen. A
@@ -2791,7 +3266,9 @@ export const scenarioCss=`
 // separate GM editor is never collected by a public save or reflection.
 export function storyDocument(c,state,side,{el,field,button,send,render,confirm}){
   const {sessions,scenario}=c.sessions?c:storyView(c)
-  const focus=state.focus??='s01'
+  // A deleted or started session falls back to the first draft.
+  if(state.focus!=='adventure'&&!sessions.some(s=>s.id===state.focus&&s.status==='draft'))state.focus=firstFocus(c)
+  const focus=state.focus
   const session=sessions.find(s=>s.id===focus)
   const fields=storyFields(c,focus)
   const box=el('section',null,'tt-story')
@@ -2808,10 +3285,22 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     lead.append(el('small','캠페인 · 모임 전체 공개'),el('p',c.plan.premise||c.plan.opening))
     box.append(lead)
   }else box.append(el('small','모임 전체에 공개돼요. 첫 장면이나 질문부터 적어 보세요.'))
+  // What the last finished session left: its public recap and facts.
+  const played=sessions.filter(s=>s.status==='closed')
+  const last=played.at(-1)
+  if(last){
+    const past=el('details',null,'tt-lead')
+    past.open=focus!=='adventure'&&!!session
+    past.append(el('summary','지난 회차 · '+last.number+'회차'))
+    if(last.close?.recap)past.append(el('p',last.close.recap))
+    else button(past,'회고 다시 받기',()=>send('recap',{session:last.id})).title='확정한 사실은 이미 남아 있어요. 회고만 다시 정리해요.'
+    if(last.play?.facts.length)past.append(el('small','확정된 사실'),el('p',last.play.facts.map(f=>'· '+f.text).join('\n')))
+    box.append(past)
+  }
   const edits=new Map((state.storyDraft?.changes||[]).map(x=>[x.target,x]))
-  let friendSeat=state.storyDraft?.friendSeat
   const blank=Object.keys(fields).find(t=>t.startsWith('scenario.new.')&&edits.has(t))
-  const local={}
+  const local={},removers=[]
+  let generate,regenerate,starter
   function update(target,value,locked,force=false){
     const f=fields[target],old=edits.get(target)
     const base=old?.base??f.value,wasLocked=old?.wasLocked??f.locked
@@ -2820,7 +3309,7 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     track()
   }
   function track(){
-    if(edits.size||friendSeat!==undefined)state.storyDraft={focus,changes:[...edits.values()],friendSeat}
+    if(edits.size)state.storyDraft={focus,changes:[...edits.values()]}
     else delete state.storyDraft
     sync()
   }
@@ -2831,7 +3320,7 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     parent.append(row)
     return check
   }
-  function input(parent,target,label,hint){
+  function input(parent,target,label,hint,remove){
     const f=fields[target],edit=edits.get(target)
     const line=el('div',null,'tt-line'),bar=el('div',null,'tt-caption')
     bar.append(el('strong',label))
@@ -2847,6 +3336,8 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     n.oninput=change;locked.onchange=change
     line.append(bar,n)
     if(f.locked)line.append(el('small','먼저 고정을 풀고 저장하면 수정할 수 있어요.'))
+    if(f.check)line.append(el('small','다시 확인 · '+f.check+' 고쳐 저장하면 표시가 사라져요.','tt-warning'))
+    if(remove)removers.push(confirm(line,'지우기','연결한 회차에서도 빠져요. 되돌릴 수 없어요.',remove))
     parent.append(line)
   }
 
@@ -2860,31 +3351,38 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     if(!scenario.parts.length){
       material.append(el('small','모험 전체에서 인물이나 단서를 적어 두면 여기서 골라 쓸 수 있어요.'))
     }else{
+      // Linked material is read as it is now; play start (stage 2) keeps the
+      // text a session actually used.
       const t=prefix+'materials',f=fields[t],edit=edits.get(t)
       const list=edit?.value??f.value
-      const checks=[],stale=session.links.filter(l=>scenario.parts.some(p=>p.id===l.id&&p.rev!==l.rev))
-      let renew=!!edit
+      const checks=[]
       for(const part of scenario.parts){
         const n=checkRow(material,partKinds[part.kind]+' · '+part.text,list.includes(part.id))
         n.value=part.id;n.disabled=f.locked
         checks.push(n)
-        if(stale.some(l=>l.id===part.id))material.append(el('small','연결한 뒤 바뀐 원고예요. 이번 회차에도 쓸지 확인해 주세요.','tt-warning'))
       }
-      const lock=checkRow(material,'재료 목록 고정',edit?.locked??f.locked)
-      const change=()=>update(t,checks.filter(n=>n.checked).map(n=>n.value),lock.checked,renew&&!!stale.length)
-      for(const n of [...checks,lock])n.onchange=change
-      if(stale.length&&!f.locked)button(material,'바뀐 재료 확인',()=>{renew=true;change()})
+      const change=()=>update(t,checks.filter(n=>n.checked).map(n=>n.value),f.locked)
+      for(const n of checks)n.onchange=change
     }
     box.append(el('small',c.approved?'내 PC · '+c.approved.name:'시트 승인 전에도 회차를 준비할 수 있어요.'))
-    if(c.player){
-      const invited=session.seats.includes('friend')
-      const join=checkRow(box,c.player.name+'의 PC도 참여'+(c.friend?' · '+c.friend.name:''),friendSeat??invited)
-      join.dataset.seat='friend'
-      join.onchange=()=>{friendSeat=join.checked===invited?undefined:join.checked;track()}
+    // Starting freezes today's sheets, rule and manuscript for this session.
+    const live=sessions.find(s=>s.status==='live')
+    // Who joins is decided now, at the start, for this session only.
+    let join
+    if(c.player&&c.friend){
+      const row=el('label',null,'tt-check');join=el('input');join.type='checkbox';join.checked=true;join.dataset.seat='friend'
+      row.append(join,el('span',c.player.name+'의 PC '+c.friend.name+'도 이번 회차에 참여'));box.append(row)
     }
+    starter=confirm(box,session.number+'회차 시작','지금의 승인 시트·룰·원고로 이 회차를 고정하고 플레이를 시작해요.',()=>send('startSession',{focus,friend:join?join.checked:false}))
+    starter.classList.add('on')
+    const recheck=Object.values(fields).filter(f=>f.check).length
+    if(recheck)box.append(el('small','다시 확인할 곳이 '+recheck+'개 남아 있어요. 그대로 시작할 수도 있어요.','tt-warning'))
+    if(!c.approved||live)box.append(el('small',live?focusLabel(c,live.id)+'이 진행 중이에요. 마친 뒤 시작할 수 있어요.':'GM 승인을 받은 내 시트가 있어야 시작할 수 있어요.'))
+    if(sessions.indexOf(session)>0)removers.push(confirm(box,'이 회차 지우기','첫 장면·첫 질문·GM 원고가 함께 지워져요. 되돌릴 수 없어요.',()=>send('deleteSession',{focus})))
   }else{
     box.append(el('small','공개 원고를 부분별로 작성해요. 열린 질문은 답을 정하지 않고 남겨 두세요.'))
-    for(const p of scenario.parts)input(box,'scenario.'+p.id,fields['scenario.'+p.id].label+' · '+p.rev+'판','모험에 쓸 공개 재료')
+    for(const p of scenario.parts)input(box,'scenario.'+p.id,fields['scenario.'+p.id].label,'모험에 쓸 공개 재료',
+      p.locked?null:()=>send('deletePart',{part:p.id}))
     const entry=el('div',null,'tt-line')
     box.append(entry)
     const kind=field(entry,'새 재료',blank?.slice('scenario.new.'.length)||'intro',Object.entries(partKinds))
@@ -2893,13 +3391,12 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     const text=field(entry,'내용',edits.get(target())?.value||'',null,true)
     text.placeholder='같은 막배가 두 번 나루에 닿았다.'
     text.maxLength=1200;text.dataset.part='new'
-    const lock=checkRow(entry,'새 재료 고정',edits.get(target())?.locked||false)
     let key=target()
     const change=()=>{
       edits.delete(key);key=target()
-      update(key,text.value,!!text.value.trim()&&lock.checked)
+      update(key,text.value,false)
     }
-    kind.onchange=text.oninput=lock.onchange=change
+    kind.onchange=text.oninput=change
   }
   const status=el('small',null,'tt-review-note')
   const actions=el('div',null,'tt-actions')
@@ -2913,7 +3410,6 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
   box.append(drawer)
   const notes=state.notes??=new Map()
   const note=notes.get(focus)
-  let generate
   if(note){
     const n=field(drawer,title+' · 편집자만 열람',note.text,null,true)
     n.maxLength=3000;n.dataset.gm='note'
@@ -2925,8 +3421,10 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     confirm(drawer,'원고 닫기','저장하지 않은 비공개 편집은 사라져요.',close)
   }else{
     drawer.append(el('small','내용을 열면 반전을 알 수 있어요. PC와 준비방 대화에는 공개되지 않아요.'))
-    if(ready)button(drawer,'내용 보기',()=>send('readGmNote',{focus}))
-    else{
+    if(ready){
+      button(drawer,'내용 보기',()=>send('readGmNote',{focus}))
+      regenerate=confirm(drawer,'다시 맡기기','지금 GM 원고를 보지 않고 새 원고로 바꿔요. 이전 원고는 남지 않아요.',()=>send('gmPrep',{focus,again:true}))
+    }else{
       generate=button(drawer,'GM에게 빈칸 맡기기',()=>send('gmPrep',{focus}))
       button(drawer,'직접 쓰기',()=>{notes.set(focus,{rev:0,text:''});render()})
       drawer.append(el('small','저장한 자료와 모험 전체의 GM 원고를 참고해요. 최대 2회 호출.'))
@@ -2937,11 +3435,196 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     select.disabled=add.disabled=dirty
     save.disabled=!dirty;discard.hidden=!dirty
     status.textContent=dirty?'다른 회차로 가거나 대화를 반영하기 전에 원고를 저장하거나 취소해 주세요.':''
-    if(generate)generate.disabled=dirty||!!state.planDraft
+    for(const n of [generate,regenerate,...removers])if(n)n.disabled=dirty||!!state.planDraft
+    if(starter)starter.disabled=dirty||!c.approved||sessions.some(s=>s.status==='live')
     local.update?.()
   }
   sync()
   return local
+}
+
+// play-ui.js
+export const playCss=`
+.tt-table .tt-play-table p{background:transparent;border:1px dashed #6f8f80;color:#cfe0d4;font-size:14px}
+.tt-table .tt-play-roll p{background:#3a3424;border-left:3px solid #efce8e;color:#f7e6bf;font-variant-numeric:tabular-nums}
+.tt-table .tt-play-state{display:flex;flex-direction:column;gap:6px}
+.tt-table .tt-play-state .tt-play-wait{color:#f4ce89;font-weight:600}
+.tt-table .tt-questions{display:flex;flex-direction:column;gap:4px}
+.tt-table .tt-questions button{text-align:left;margin:0}
+.tt-table .tt-facts li{margin:2px 0}
+`
+
+// The session table: the same room layout, with the play record in the
+// middle and what the table waits for on the right.
+export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,render,confirm}){
+  const {play}=s
+  const title=focusLabel(c,s.id)
+  const pcs=Object.fromEntries(play.pcs.map(p=>[p.seat,p]))
+  const names={gm:c.gm.name,me:(pcs.me?.sheet.name||c.me.name),friend:pcs.friend?.sheet.name||c.player?.name,table:'테이블'}
+  const rail=el('div',null,'tt-rail'),tabs=el('div',null,'tt-mobile-tabs')
+  cols.classList.add('tt-desk')
+  cols.prepend(rail)
+  function pane(doc){
+    state.playSide=doc
+    cols.classList.toggle('tt-document',!!doc)
+    for(const [i,b] of [...tabs.children].entries())b.classList.toggle('on',!!i===!!doc)
+  }
+  rail.append(el('strong',title+' 진행 중'),el('small',play.rule))
+  button(rail,'준비 대화 보기',()=>{state.prep=true;render()}).title='진행 위치는 그대로예요. 다음 회차 원고를 고칠 수 있어요.'
+  button(tabs,'진행',()=>pane(false))
+  button(tabs,play.action?'판정':'상황·시트',()=>pane(true))
+  pane(state.playSide)
+  rail.append(tabs)
+
+  const chat=el('section',null,'tt-chat'),head=el('div',null,'tt-room-head')
+  head.append(el('span',title,'tt-badge'),el('h3','플레이'),el('small',[names.gm+' · GM',names.me,...(pcs.friend?[names.friend]:[])].join(' · ')))
+  const feed=el('div',null,'tt-feed')
+  feed.setAttribute('role','log')
+  for(const m of play.feed){
+    const roll=m.role==='table'
+    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(m.table?' tt-play-table':'')+(roll?' tt-play-roll':''))
+    line.append(el('small',roll?'테이블 · 판정':names[m.role]+(m.table?' · 테이블 이야기':'')),el('p',m.text))
+    feed.append(line)
+  }
+  if(play.canRedo){
+    const tools=el('div',null,'tt-message-tools')
+    button(tools,'다시 받기',()=>send('playGm',{session:s.id,again:true})).title='마지막 GM 말만 새로 받아요. 굴린 주사위와 고른 질문은 그대로예요.'
+    feed.lastElementChild?.append(tools)
+  }
+  const compose=el('div',null,'tt-compose')
+  const local=state.playText??=''
+  if(play.paused){
+    compose.append(el('small','잠시 중단한 회차예요. 차례와 남은 선택은 그대로 저장돼 있어요.'))
+    button(compose,'이어서 하기',()=>send('resumeSession',{session:s.id}),true)
+  }else if(play.wait==='gm'){
+    compose.append(el('small',names.gm+'의 응답을 기다리고 있어요. 실패했다면 다시 받을 수 있어요.'))
+    button(compose,'GM 응답 받기',()=>send('playGm',{session:s.id}),true)
+  }else{
+    const input=el('textarea',null,'tt-text')
+    input.rows=2;input.maxLength=1000;input.value=local
+    input.setAttribute('aria-label','내 PC의 말과 행동')
+    input.placeholder=names.me+'의 말이나 행동   ·   Shift + Enter로 줄바꿈'
+    const actions=el('div',null,'tt-chat-actions')
+    const blocked=['roll','choose'].includes(play.action?.stage)
+    const say=button(actions,'말하기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value})},true)
+    const table=button(actions,'테이블 이야기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value,table:true})})
+    table.title='플레이 밖의 질문이나 이의예요. 판정이나 질문을 쓰지 않아요.'
+    input.oninput=()=>{state.playText=input.value;say.disabled=blocked||!input.value.trim();table.disabled=!input.value.trim()}
+    input.oninput()
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say.click()}}
+    actions.prepend(input)
+    compose.append(actions)
+    const foot=el('div',null,'tt-reflect')
+    if(blocked)foot.append(el('small','판정을 마무리하면 장면을 이어 갈 수 있어요.'))
+    if(pcs.friend&&!play.action){
+      button(foot,names.friend+'에게 차례 넘기기',()=>send('playFriend',{session:s.id})).title=c.player.name+'가 자기 PC의 행동 하나를 정해요. 최대 2회 호출.'
+    }
+    button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
+    if(!play.action){
+      // End-of-session questions: each yes is 1 XP for my PC.
+      const end=el('details',null,'tt-play-end')
+      end.append(el('summary','회차 마치기'))
+      const checks=play.endQuestions.map(q=>{
+        const row=el('label',null,'tt-check'),box=el('input')
+        box.type='checkbox';row.append(box,el('span',q));end.append(row)
+        return box
+      })
+      if(checks.length)end.append(el('small','‘예’마다 경험치 1. 친구 PC는 이 회차의 기록에만 남아요.'))
+      confirm(end,'이 회차 마치기','확정한 사실과 경험치를 남기고 이 회차를 끝내요. 다시 열 수 없어요.',
+        ()=>send('closeSession',{session:s.id,endQuestions:checks.map(b=>b.checked)}))
+      foot.append(end)
+    }
+    compose.append(foot)
+  }
+  chat.append(head,feed,compose)
+  main.append(chat)
+  feed.scrollTop=feed.scrollHeight
+
+  const box=el('section',null,'tt-play-state')
+  side.append(box)
+  box.append(el('h3','지금 테이블'))
+  const a=play.action
+  const waiting=play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':names.me+' · 말하거나 행동할 차례'
+  box.append(el('p',waiting,'tt-play-wait'))
+  if(a){
+    const sign=a.mod<0?String(a.mod):'+'+a.mod
+    box.append(el('h4',a.label+' · '+a.statLabel+' '+sign),el('small','발동 이유 · '+a.reason))
+    const forward=play.effects.find(e=>e.seat===a.who)
+    if(a.stage==='roll'){
+      let use
+      if(forward){
+        const row=el('label',null,'tt-check');use=el('input');use.type='checkbox'
+        row.append(use,el('span','보너스 +1 쓰기 · '+forward.text));box.append(row)
+      }
+      button(box,'2d6 굴리기',()=>send('playRoll',{session:s.id,forward:!!use?.checked}),true).title='서버에서 한 번만 굴려 저장해요.'
+    }
+    const tier={strong:'완전한 성공',weak:'부분 성공',miss:'실패 · 경험치 1'}[a.tier]
+    if(a.dice)box.append(el('p',a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+(a.bonus?' + 1':'')+' = '+a.total+' · '+
+      (a.asks?'질문 '+(a.asks-a.asked.length)+'개 남음':tier)))
+    if(a.stage==='choose'){
+      const list=el('div',null,'tt-questions')
+      for(const [i,q] of a.questions.entries())if(!a.asked.includes(i))button(list,q,()=>send('playChoose',{session:s.id,question:i}))
+      box.append(list)
+      confirm(box,'질문 그만하기','남은 질문을 쓰지 않고 판정을 끝내요.',()=>send('playChoose',{session:s.id,question:null}))
+    }
+  }
+  if(play.facts.length){
+    box.append(el('h4','확정된 사실'))
+    const ul=el('ul',null,'tt-facts')
+    for(const f of play.facts)ul.append(el('li',f.text))
+    box.append(ul)
+  }
+  if(play.effects.length&&!a)box.append(el('small','남은 보너스 · '+play.effects.map(e=>names[e.seat]+' '+e.text).join(', ')))
+  // Corrections keep the dice: fix a modifier or void a move, with a reason.
+  const fixable=[...play.actions,...(a?.dice?[a]:[])]
+  if(fixable.length&&play.wait==='me'&&!play.paused){
+    const d=el('details',null,'tt-play-fix')
+    d.open=!!state.fixing
+    d.ontoggle=()=>{state.fixing=d.open}
+    d.append(el('summary','판정 정정'))
+    const pick=field(d,'정정할 판정',fixable.at(-1).id,fixable.slice().reverse().map(x=>[x.id,x.label+' · '+x.total+(x.statLabel?' ('+x.statLabel+' '+(x.mod<0?x.mod:'+'+x.mod)+')':'')]))
+    const kind=field(d,'정정 내용','mod',[['mod','수정치 고치기 · 주사위는 그대로'],['void','판정 취소 · 없던 일로']])
+    const mod=field(d,'고친 수정치',String(fixable.at(-1).mod),[-3,-2,-1,0,1,2,3,4].map(v=>[String(v),v<0?String(v):'+'+v]))
+    const why=field(d,'이유',state.fixWhy||'',null,true)
+    why.maxLength=300
+    why.oninput=()=>{state.fixWhy=why.value}
+    kind.onchange=()=>{mod.disabled=kind.value==='void'}
+    button(d,'정정 남기기',()=>send('playCorrect',{session:s.id,action:pick.value,kind:kind.value,mod:Number(mod.value),reason:why.value}))
+    d.append(el('small','결과는 테이블 기록에 이유와 함께 남고 GM에게도 전해져요. 다시 굴리지 않아요.'))
+    box.append(d)
+  }
+  const xp=Object.entries(play.xp||{})
+  if(xp.length)box.append(el('small','경험치 · '+xp.map(([seat,n])=>names[seat]+' '+n).join(', ')))
+  for(const pc of play.pcs){
+    const d=el('details')
+    d.append(el('summary',(pc.sheet.name||'PC')+' · '+pc.player+(pc.growth?' · 레벨 '+pc.growth.level:'')))
+    for(const adv of pc.growth?.advances||[])d.append(el('small','레벨 '+adv.level+' · '+kit.labels[adv.stat]+' +1 · '+adv.move))
+    for(const f of kit.shared)if(pc.sheet[f.key])d.append(el('small',f.label),el('p',pc.sheet[f.key]))
+    const mods=Object.entries(pc.mods||{}).filter(([,v])=>v!=null)
+    if(mods.length)d.append(el('small','수정치'),el('p',mods.map(([k,v])=>kit.labels[k]+' '+(v<0?v:'+'+v)).join(' · ')))
+    box.append(d)
+  }
+  box.append(el('small','시작할 때의 시트예요. 그 뒤 고친 시트는 다음 회차에 쓰여요.'))
+}
+
+// Growth between sessions for my PC: XP from closed sessions and level ups.
+// The level-1 sheet stays as approved; each level adds one step here.
+export function growthPanel(c,kit,parent,{el,button,field,send,confirm}){
+  const g=c.progress&&c.approved&&c.progress.pc===[c.approved.name,c.approved.job].join('|')?c.progress:null
+  if(kit.rule.family!=='dw'||!g)return
+  const box=el('section',null,'tt-growth')
+  parent.append(box)
+  const need=levelNeed(g.level)
+  box.append(el('h3','성장 · 레벨 '+g.level),el('p','경험치 '+g.xp+' / '+need))
+  for(const adv of g.advances)box.append(el('small','레벨 '+adv.level+' · '+kit.labels[adv.stat]+' +1 · '+adv.move))
+  if(g.xp<need){box.append(el('small','회차를 마칠 때 실패한 판정과 마무리 질문으로 경험치를 얻어요.'));return}
+  if(c.sessions?.some(s=>s.status==='live')){box.append(el('small','진행 중인 회차를 마친 뒤 레벨을 올릴 수 있어요.'));return}
+  const stats=kit.scores.keys.filter(k=>Number(c.approved[k])+g.advances.filter(a=>a.stat===k).length<18)
+  const stat=field(box,'올릴 능력치',stats[0],stats.map(k=>[k,kit.labels[k]+' '+(Number(c.approved[k])+g.advances.filter(a=>a.stat===k).length)]))
+  const move=field(box,'새 고급 액션 (룰북의 2~5레벨 목록에서 골라 적기)','',null,true)
+  move.maxLength=300
+  confirm(box,'레벨 '+(g.level+1)+'로 올리기','경험치 '+need+'을 쓰고 능력치 +1과 고급 액션을 기록해요. 다음 회차부터 반영돼요.',
+    ()=>send('levelUp',{stat:stat.value,move:move.value}))
 }
 
 // room-ui.js
@@ -2954,7 +3637,8 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   const id=state.room=room.id
   const r=c.rooms?.[id]||{messages:[],cursor:0}
   const showPlan=state.doc==='plan',showStory=state.doc==='story'
-  const focus=showStory?(state.focus||'s01'):undefined
+  if(showStory&&!openFocus(c,state.focus))state.focus=firstFocus(c)
+  const focus=showStory?state.focus:undefined
   const pending=r.messages.length-r.cursor
   const pick=r.proposal
   const offset=r.trimmed||0
@@ -2981,6 +3665,8 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     for(const [i,b] of [...tabs.children].entries())b.classList.toggle('on',!!i===!!doc)
   }
   rail.append(el('strong','준비 대화'))
+  const live=c.sessions?.find(s=>s.status==='live')
+  if(live)button(rail,focusLabel(c,live.id)+' 진행으로 돌아가기',()=>{delete state.prep;render()},true)
   const choices=el('div',null,'tt-rooms')
   for(const item of rooms){
     const row=c.rooms?.[item.id]
@@ -3430,7 +4116,7 @@ export function generationNotice(c,type,data,note,body,cancel,{el,button}){
   const speaker=type==='regenerate'?previous?.role:data.speaker
   const name=speaker==='gm'?c.gm.name:speaker==='friend'?c.player?.name:'AI 도우미'
   const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트와 캠페인 변경안 정리 중',
-    gmPrep:c.gm.name+' · 비공개 원고 준비 중',review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
+    gmPrep:c.gm.name+' · 비공개 원고 준비 중',playGm:c.gm.name+' · 진행 중',playFriend:c.player?.name+' · 차례',recap:c.gm.name+' · 회고 정리 중',review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
   const box=el('div',null,'tt-progress'),details=el('div'),stage=el('small')
   details.append(el('strong',label),stage)
   box.append(el('span',null,'tt-spin'),details)
@@ -3469,7 +4155,7 @@ export function generationNotice(c,type,data,note,body,cancel,{el,button}){
 }
 
 // frontend.js
-const css=scenarioCss+responseCss+playbookCss+startCss+ruleGuideCss+`
+const css=playCss+scenarioCss+responseCss+playbookCss+startCss+ruleGuideCss+`
 .tt-table{font:15px/1.55 system-ui,sans-serif;color:#f1efe7;background:#12251f;padding:16px;border-radius:14px;overflow-wrap:anywhere;min-height:320px;color-scheme:dark;cursor:default;user-select:text}
 .tt-table *{box-sizing:border-box}
 .tt-table header,.tt-table nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
@@ -3767,7 +4453,7 @@ export function setup(ctx){
   const ui={el,button,field,send,render,confirm,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
-  const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep'])
+  const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])
   let notice
   const requestKey=()=>'tt-'+Date.now()+'-'+Math.random().toString(36).slice(2)
   function clearRequest(){
@@ -3895,7 +4581,11 @@ export function setup(ctx){
       if(pending==='editStory')delete desk.storyDraft
       if(pending==='addSession')desk.focus=c.sessions.at(-1).id
       if(pending==='saveGmNote')desk.notes.delete(currentPacket.focus)
+      if(pending==='deleteSession')desk.notes?.delete(currentPacket.focus)
       if(pending==='chooseBuild')desk.doc='sheet'
+      if(pending==='playSay')delete desk.playText
+      if(pending==='startSession')delete desk.prep
+      if(pending==='playCorrect'){delete desk.fixWhy;delete desk.fixing}
     }
     // Only a chosen sheet or pick change saves the sheet; then the local
     // edits went with it. Otherwise unsaved sheet edits stay on screen.
@@ -3917,6 +4607,8 @@ export function setup(ctx){
       currentPacket.fields.length?'캠페인·룰에 반영했어요. 내 시트는 그대로예요.':'이 방의 기억만 갱신했어요.'
     if(pending==='settings')note.textContent='이 모임의 연결·모델과 지침을 저장했어요.'
     if(pending==='editStory')note.textContent='공개 원고를 저장했어요.'
+    if(pending==='deleteSession')note.textContent='회차 초안을 지웠어요.'
+    if(pending==='deletePart')note.textContent='공개 재료를 지웠어요.'
     if(pending==='saveGmNote'||pending==='gmPrep')note.textContent='비공개 GM 원고를 저장했어요.'
     if(pending==='editPlan')note.textContent='캠페인을 저장했어요.'
     if(pending==='chooseBuild')note.textContent='기준 룰을 바꿨어요.'
@@ -3924,6 +4616,17 @@ export function setup(ctx){
     if(pending==='removeFriend')note.textContent='친구 PC를 지웠어요.'
     if(pending==='deleteTable')note.textContent='모임을 삭제했어요.'
     if(pending==='useVersion')note.textContent=currentPacket.versionId+'번 판을 지금 내용으로 바꿨어요. 이 판만 AI에게 전해요.'
+    if(pending==='playCorrect')note.textContent='정정을 기록했어요. 주사위는 그대로예요.'
+    if(pending==='pauseSession')note.textContent='잠시 중단했어요. 언제든 이어서 할 수 있어요.'
+    if(pending==='levelUp')note.textContent='레벨을 올렸어요. 다음 회차부터 반영돼요.'
+    if(pending==='closeSession')note.textContent='회차를 마쳤어요. 확정한 사실과 경험치를 남겼어요.'
+    if(pending==='recap')note.textContent='회고를 정리했어요. 다시 확인할 원고는 시나리오에 표시돼요.'
+    // Saved steps that hand the turn to the GM ask for the GM's reply next;
+    // a closed session asks for its recap. A failure leaves a retry button.
+    const played=c?.sessions?.find(s=>s.id===currentPacket.session||s.id===currentPacket.focus)
+    if(['startSession','playSay','playRoll','playChoose','playFriend'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm')
+      send('playGm',{session:played.id})
+    if(pending==='closeSession'&&played?.status==='closed')send('recap',{session:played.id})
   })
   function button(parent,title,click,on=false){
     const n=el('button',title,on?'on':'')
@@ -4086,7 +4789,11 @@ export function setup(ctx){
     if(page==='응답 설정')guidePage(c,panel,side)
     const deskState=desks.get(key())
     const localSheet=()=>drafts.get(key())?.values||c.draft
-    if(page==='준비방'&&['plan','story'].includes(deskState?.doc)){
+    const live=c.sessions?.find(s=>s.status==='live')
+    if(page==='준비방'&&live&&!deskState?.prep){
+      if(!desks.has(key()))desks.set(key(),{forms:{}})
+      playDesk(c,kit,live,desks.get(key()),cols,main,side,ui)
+    }else if(page==='준비방'&&['plan','story'].includes(deskState?.doc)){
       roomDesk(c,kit,deskState,cols,main,side,localSheet,ui)
     }else if(page==='내 시트'||page==='준비방'){
       const desk=page==='준비방'
@@ -4147,6 +4854,7 @@ export function setup(ctx){
       }
     }
     if(page==='내 시트'){
+      growthPanel(c,kit,side,ui)
       const s=panel(c.gm.name+'와의 검수 · '+c.status,side)
       const thread=el('div',null,'tt-review')
       const records=c.log.filter(x=>x.private)

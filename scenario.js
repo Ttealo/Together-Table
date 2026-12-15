@@ -5,12 +5,17 @@ export const sessionFields={opening:'첫 장면',firstQuestion:'첫 질문',mate
 export const storyTarget=t=>/^(scenario|session)\./.test(t)
 const storyCheck=(ok,message='시나리오의 대상과 회차를 다시 확인해 주세요.')=>{if(!ok)throw Error(message)}
 const numbered=(prefix,n)=>prefix+String(n).padStart(2,'0')
-// Seats point at the current approved PCs. Only play start will freeze copies.
-const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],
-  seats:c.player?['me','friend']:['me'],rev:1})
+// Who takes part is decided when play starts (stage 2), not while drafting.
+const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],rev:1})
+// A draft links material by ID only and always reads its latest text. 0.9.0
+// stored {id,rev}; the text a session used is frozen when play starts.
+const linkIds=s=>(s.links||[]).map(l=>typeof l==='string'?l:l.id)
 const draftsOf=c=>c.sessions?.length?c.sessions:[newSession(c,'s01',1)]
+export const sessionsOf=draftsOf
 const partsOf=c=>c.scenario?.parts||[]
 const privatePart=(c,focus)=>partsOf(c).find(p=>p.audience==='gm'&&p.scope===focus)
+// For the GM's own inputs only (play start, recap). Never in a view.
+export const privateText=(c,focus)=>privatePart(c,focus)?.text||''
 export const focusLabel=(c,focus)=>focus==='adventure'?'모험 전체':
   (draftsOf(c).find(s=>s.id===focus)?.number??'?')+'회차'
 
@@ -21,12 +26,14 @@ export function storyView(c){
     .map(({id,kind,rev,text,locked})=>({id,kind,rev,text,locked:!!locked,audience:'public'}))
   const sessions=draftsOf(c).map(s=>({
     id:s.id,number:s.number,status:s.status,rev:s.rev,opening:s.opening,firstQuestion:s.firstQuestion,
-    seats:s.seats.filter(role=>role==='me'||role==='friend'),
-    locks:s.locks.filter(k=>Object.hasOwn(sessionFields,k)),
-    links:s.links.filter(l=>parts.some(p=>p.id===l.id)).map(({id,rev})=>({id,rev})),
-    gmReady:!!privatePart(c,s.id)
+    // Only the opening and first question can be fixed; 0.9.0 also locked the
+    // material list, which now stays editable.
+    locks:s.locks.filter(k=>k!=='materials'&&Object.hasOwn(sessionFields,k)),
+    links:linkIds(s).filter(id=>parts.some(p=>p.id===id)),
+    gmReady:!!privatePart(c,s.id),
+    ...(s.checks?{checks:s.checks}:{})
   }))
-  return {scenario:{parts,gmReady:!!privatePart(c,'adventure')},sessions}
+  return {scenario:{parts,gmReady:!!privatePart(c,'adventure'),...(c.scenario?.checks?{checks:c.scenario.checks}:{})},sessions}
 }
 
 function editableSession(c,focus){
@@ -43,6 +50,24 @@ export function addSession(c){
   c.scenario={parts:[],...c.scenario,sessionSeq:seq}
   c.sessions=[...sessions,newSession(c,id,Math.max(...sessions.map(s=>s.number))+1)]
   return id
+}
+
+// Deleting keeps IDs stable and renumbers the remaining drafts for display.
+// The first session stays, so there is always one to prepare.
+export function deleteSession(c,focus){
+  const sessions=draftsOf(c)
+  const s=editableSession({sessions},focus)
+  storyCheck(sessions.indexOf(s)>0,'첫 회차는 지울 수 없어요. 내용을 고쳐 주세요.')
+  c.sessions=sessions.filter(x=>x!==s)
+  c.sessions.forEach((x,i)=>{x.number=i+1})
+  if(c.scenario)c.scenario.parts=partsOf(c).filter(p=>!(p.audience==='gm'&&p.scope===focus))
+}
+export function deletePart(c,id){
+  const part=partsOf(c).find(p=>p.id===id&&p.audience==='public')
+  storyCheck(part,'지울 재료를 찾지 못했어요.')
+  storyCheck(!part.locked,'고정된 재료는 먼저 고정을 풀고 저장해 주세요.')
+  c.scenario.parts=partsOf(c).filter(p=>p!==part)
+  for(const s of c.sessions||[])if(s.status==='draft')s.links=linkIds(s).filter(x=>x!==id)
 }
 
 // The table owner has to explicitly open one note. Never write it to plan,
@@ -67,30 +92,33 @@ export function writeGmNote(c,focus,rev,text){
 // Only exact keys listed here may be edited. The model never supplies an ID
 // for a new part. A temporary new.<kind> reference lasts for one proposal.
 export function storyFields(c,focus){
-  const {scenario:{parts},sessions}=storyView(c)
+  const {scenario,sessions}=storyView(c),{parts}=scenario
   const fields={}
   const s=focus==='adventure'?null:editableSession({sessions},focus)
   const counts={}
   for(const part of parts){
     const n=counts[part.kind]=(counts[part.kind]||0)+1
     fields['scenario.'+part.id]={label:partKinds[part.kind]+' '+n,kind:part.kind,id:part.id,
-      value:part.text,locked:part.locked,rev:part.rev}
+      value:part.text,locked:part.locked,rev:part.rev,check:checkFor(scenario.checks,'scenario.'+part.id)}
   }
   for(const [kind,name] of Object.entries(partKinds)){
     fields['scenario.new.'+kind]={label:'새 '+name,kind,value:'',locked:false}
   }
   if(s)for(const [key,name] of Object.entries(sessionFields)){
     fields['session.'+s.id+'.'+key]={label:s.number+'회차 · '+name,key,
-      value:key==='materials'?s.links.map(l=>l.id):s[key],locked:s.locks.includes(key)}
+      value:key==='materials'?[...s.links]:s[key],locked:s.locks.includes(key),check:checkFor(s.checks,'session.'+s.id+'.'+key)}
   }
   return fields
 }
+
+const checkFor=(list,target)=>list?.find(k=>k.target===target)?.why
 
 export function storyScope(c,focus){
   const fields=storyFields(c,focus)
   const story={},editable={}
   for(const [target,f] of Object.entries(fields)){
-    if(f.id||f.key)story[target]={label:f.label,value:f.value,locked:f.locked}
+    // recheck: a closed session found this may no longer fit what happened.
+    if(f.id||f.key)story[target]={label:f.label,value:f.value,locked:f.locked,...(f.check?{recheck:f.check}:{})}
     if(!f.locked)editable[target]=f.label
   }
   return {title:focusLabel(c,focus),story,editable}
@@ -101,10 +129,10 @@ export function storyContext(c,focus,target,value){
   const f=fields[target]
   storyCheck(f&&!f.locked,'고정됐거나 편집할 수 없는 시나리오 항목이에요.')
   if(!f.key)return {rev:f.rev||0}
+  // The first question follows from the opening scene; other session fields
+  // only need their own value unchanged (checked by the proposal's base).
   const s=editableSession(c,focus)
-  const ids=new Set([...s.links.map(l=>l.id),...(f.key==='materials'?value:[])])
-  const refs=[...ids].map(id=>[id,fields['scenario.'+id]?.rev||0])
-  return {refs,...(f.key==='firstQuestion'?{opening:s.opening||c.plan?.opening||''}:{})}
+  return f.key==='firstQuestion'?{opening:s.opening||c.plan?.opening||''}:{}
 }
 
 export function storyValue(target,value,manual=false){
@@ -176,9 +204,8 @@ export function saveStory(c,focus,updates){
   for(const x of updates.values())if(x.key){
     if(x.key==='materials')s.links=x.value.map(ref=>{
       const id=added.get(ref)||ref
-      const p=parts.find(p=>p.id===id&&p.audience==='public')
-      storyCheck(p)
-      return {id,rev:p.rev}
+      storyCheck(parts.some(p=>p.id===id&&p.audience==='public'))
+      return id
     })
     else s[x.key]=x.value
     s.locks=s.locks.filter(k=>k!==x.key)
@@ -189,11 +216,7 @@ export function saveStory(c,focus,updates){
 }
 
 export function editStory(c,p){
-  storyCheck(Array.isArray(p.changes)&&(p.changes.length||p.friendSeat!==undefined)&&p.changes.length<=40)
-  if(p.friendSeat!==undefined){
-    storyCheck(c.player&&typeof p.friendSeat==='boolean')
-    editableSession(c,p.focus)
-  }
+  storyCheck(Array.isArray(p.changes)&&p.changes.length&&p.changes.length<=40)
   const fields=storyFields(c,p.focus)
   for(const x of p.changes){
     const f=fields[x?.target]
@@ -201,9 +224,8 @@ export function editStory(c,p){
       '편집을 시작한 뒤 원고가 바뀌었어요. 저장된 원고를 다시 확인해 주세요.')
   }
   saveStory(c,p.focus,assembleStory(c,p.focus,p.changes,true))
-  if(p.friendSeat!==undefined){
-    const s=editableSession(c,p.focus)
-    s.seats=p.friendSeat?['me','friend']:['me']
-    if(!p.changes.some(x=>x.target.startsWith('session.')))s.rev++
-  }
 }
+// Whether a focus can still be prepared: the adventure or a draft session.
+// Where the scenario opens: the first session still being prepared.
+export const firstFocus=c=>draftsOf(c).find(s=>s.status==='draft')?.id||'adventure'
+export const openFocus=(c,focus)=>focus==='adventure'||draftsOf(c).some(s=>s.id===focus&&s.status==='draft')

@@ -16,6 +16,22 @@ function allowed(latest,changes){
 }
 function reply(messages){
   const sys=messages[0].content,last=JSON.parse(messages.at(-1).content)
+  // 가짜 진행: 첫 발언 → 살피면 상황 파악 → 질문 답 → 테이블 이야기 → 회고.
+  if(sys.includes('이번 회차를 진행하는 GM이다.')){
+    const k=last.task.kind
+    if(k==='opening')return {say:'두 번째 막배가 나루에 닿는다. '+(last.firstQuestion||'무엇이 보여?'),facts:['막배가 두 번 나루에 닿았다.']}
+    if(k==='table')return {say:'그건 진행자로서 답할게. 판정은 그대로야.',facts:[]}
+    if(k==='answer')return {say:'두 번째 배의 그림자에는 난간이 없어. 검표소 지붕에서 똑똑 소리가 나.',facts:['두 번째 배의 그림자에는 난간이 없다.']}
+    if(k==='result'&&last.action?.tier==='miss')return {say:'물이 발목까지 차오른다. 어떻게 할래?',facts:['나루에 물이 차오른다.']}
+    if(k==='result')return {say:last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome,facts:[]}
+    const text=last.recent.at(-1)?.text||''
+    if(/뛰|건너|피한/.test(text)&&last.moves.length)return {say:'무너지는 다리를 건너는 거지? 재빠르게라면 위험 무릅쓰기, 민첩성이야.',facts:[],move:{id:'defy',stat:'dex',reason:'무너지는 다리를 뛰어 건넌다'}}
+    if(/살|비교|본다|봐/.test(text)&&last.moves.length)return {say:'꼼꼼히 살피는 거지? 상황 파악으로 볼게.',facts:[],move:{id:'discern',reason:'두 배를 비교해 살핀다'}}
+    return {say:'낯선 아이가 표를 꼭 쥐고 너를 본다. 어떻게 할래?',facts:['낯선 아이가 표를 쥐고 있다.']}
+  }
+  if(sys.includes('PC를 연기하는 플레이어다'))return {say:'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
+  if(sys.includes('마친 회차를 정리하는 GM이다.'))return {recap:'리안은 낯선 아이를 만났고 두 번째 배에 난간이 없음을 알았다.',gmNext:'구출안 보류',
+    checks:last.next.filter(x=>/언니|구하/.test(x.opening)).map(x=>({target:'session.'+x.id+'.opening',why:'1회차에서 언니 대신 낯선 아이를 만났어요.'}))}
   if(sys.includes('이번 모임의 GM이다.'))return {text:'잠긴 서고의 안쪽에서 종이 울린다. 종을 조사할 때만 관리인이 숨긴 편지를 꺼낸다.'}
   if(last.editable?.story){
     const fields=last.editable.story

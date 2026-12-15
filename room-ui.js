@@ -1,4 +1,4 @@
-import {storyTarget,focusLabel} from './scenario.js'
+import {storyTarget,focusLabel,openFocus,firstFocus} from './scenario.js'
 import {storyDocument} from './scenario-ui.js'
 import {buildPicker} from './sheet-ui.js'
 import {versionPanel} from './version-ui.js'
@@ -14,7 +14,8 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   const id=state.room=room.id
   const r=c.rooms?.[id]||{messages:[],cursor:0}
   const showPlan=state.doc==='plan',showStory=state.doc==='story'
-  const focus=showStory?(state.focus||'s01'):undefined
+  if(showStory&&!openFocus(c,state.focus))state.focus=firstFocus(c)
+  const focus=showStory?state.focus:undefined
   const pending=r.messages.length-r.cursor
   const pick=r.proposal
   const offset=r.trimmed||0
@@ -41,6 +42,8 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     for(const [i,b] of [...tabs.children].entries())b.classList.toggle('on',!!i===!!doc)
   }
   rail.append(el('strong','준비 대화'))
+  const live=c.sessions?.find(s=>s.status==='live')
+  if(live)button(rail,focusLabel(c,live.id)+' 진행으로 돌아가기',()=>{delete state.prep;render()},true)
   const choices=el('div',null,'tt-rooms')
   for(const item of rooms){
     const row=c.rooms?.[item.id]
