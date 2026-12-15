@@ -97,9 +97,17 @@ function providerFailure(error){
   return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
 }
 
-// A short, safe reason for a rejected reply: our own check messages are
-// Korean sentences; anything else is reported as broken JSON.
-const problemOf=error=>error instanceof SyntaxError||!/[가-힣]/.test(error?.message||'')?'JSON 형식 오류':String(error.message).slice(0,120)
+// A short, safe reason for a rejected reply. Our own check messages are
+// Korean sentences. Broken JSON that never reaches its closing brace was
+// most likely cut by the output cap, which 응답 설정 can raise.
+export function problemOf(error,raw,cap){
+  if(typeof raw!=='string'||!raw.trim())return '빈 응답'
+  if(error instanceof SyntaxError){
+    const text=raw.trim().replace(/\s*```\s*$/,'')
+    return text.endsWith('}')?'JSON 형식 오류':'응답이 중간에 끊김 · 출력 한도 '+cap+' 토큰'
+  }
+  return /[가-힣]/.test(error?.message||'')?String(error.message).slice(0,120):'JSON 형식 오류'
+}
 
 // Play tasks share the settings of the preparation task closest to them.
 export const settingTask=task=>({play:'gmPrep',recap:'gmPrep',playFriend:'talk'})[task]||task
@@ -125,13 +133,13 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
     }
     signal.throwIfAborted()
     job.report('check',attempt,options.parameters.model)
+    const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
     try{
-      const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
       return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
     }catch(error){
       // What was wrong goes back to the model, and to the table if both fail.
-      lastProblem=problemOf(error)
-      messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다('+lastProblem+'). 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
+      lastProblem=problemOf(error,raw,options.parameters.max_tokens)
+      messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다('+lastProblem+'). '+(/끊김/.test(lastProblem)?'긴 글을 줄여서 JSON을 끝까지 닫아 줘.':'이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.')})
     }
   }
   throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요('+lastProblem+'). 출력 한도와 지침을 확인해 주세요.')

@@ -41,10 +41,10 @@ test('연결과 모델은 표시용 필드만 전달하고 저장·생성 중에
 
 test('기존 모임과 연결 미지정 시 호스트 연결 API 없이 기존 기본값 사용',async()=>{
   const c={}
-  const normal={parameters:{max_tokens:1600,temperature:0.7}}
+  const normal={parameters:{max_tokens:4096,temperature:0.7}}
   assert.deepEqual(await responseOptions({},'u',c,'talk'),normal)
   await configureResponses({},'u',c,{responses:{default:{},tasks:{reflect:{maxTokens:0,temperature:null}}}})
-  assert.deepEqual(await responseOptions({},'u',c,'reflect'),{parameters:{max_tokens:2600,temperature:0.3}})
+  assert.deepEqual(await responseOptions({},'u',c,'reflect'),{parameters:{max_tokens:6144,temperature:0.3}})
   for(const task of ['friend','review'])assert.deepEqual(await responseOptions({},'u',c,task),normal)
   for(const task of ['assist','partner','plan','gmTalk'])await assert.rejects(responseOptions({},'u',c,task))
 })
@@ -66,7 +66,7 @@ test('0.6.0 모임에 남은 화자별·삭제된 작업 설정은 읽을 때 �
   const {api}=host()
   const c={responses:{default:{connectionId:'a',model:'first',maxTokens:0,temperature:null},
     tasks:{gmTalk:{connectionId:'b',model:'old',maxTokens:0,temperature:null},plan:{connectionId:'b',model:'',maxTokens:0,temperature:null}}}}
-  assert.deepEqual(await responseOptions(api,'u',c,'talk'),{connection_id:'a',parameters:{model:'first',max_tokens:1600,temperature:0.7}})
+  assert.deepEqual(await responseOptions(api,'u',c,'talk'),{connection_id:'a',parameters:{model:'first',max_tokens:4096,temperature:0.7}})
   await assert.rejects(configureResponses(api,'u',c,{responses:c.responses}))
 })
 

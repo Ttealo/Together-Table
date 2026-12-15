@@ -14,7 +14,7 @@ const playText=(v,limit,label)=>{
 }
 // Model text is shown as plain lines: bold marks and heading marks go.
 const plainText=v=>typeof v==='string'?v.replace(/\*\*([^*]+?)\*\*/g,'$1').replace(/__([^_]+?)__/g,'$1').replace(/^#{1,6}\s+/gm,''):v
-export const playKeep={feed:400,context:40}
+export const playKeep={feed:400,context:60}
 
 // Moves the table resolves itself, per rule family. A rule without entries
 // is played by conversation only: the GM never asks it for a roll.

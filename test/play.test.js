@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {start} from '../dist/backend.js'
+import {start,changeState} from '../dist/backend.js'
 import {buildSheet,sheetKit,previewReflection,previewKey,storyFields} from '../dist/frontend.js'
 
 const ruleId='dw.kr@1',formId='dw.playbook@2'
@@ -485,6 +485,9 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   assert.deepEqual(st.me.debilities,['weak'])
   const lines=saved().play.feed.filter(m=>m.change)
   assert.match(lines[0].text,new RegExp('리안 · 피해 d6 → 6'+(armor?' − 장갑 '+armor:'')+' = '+(6-armor)+' · HP 19 → '+(19-6+armor)))
+  // 장갑이 피해를 다 막으면 그렇게 적는다.
+  const guard={hp:10,armor:2}
+  assert.equal(changeState(guard,{kind:'harm',die:'d6',roll:2}).text,'피해 d6 → 2 − 장갑 2 = 0 · 장갑이 막음 · HP 10 그대로')
   assert.match(lines[1].text,/소지금 -2/)
 
   // 다시 받기는 엔진 줄과 수치도 되돌린다.

@@ -108,6 +108,19 @@ test('잘못된 첫 출력 뒤 재시도 진행을 해당 세션에 알리고 �
   assert.deepEqual(f.c.rooms.gm.messages.map(x=>x.text),[gm.text,'응답 완료'])
 })
 
+test('닫는 괄호 전에 끊긴 응답은 출력 한도에서 끊겼다고 알리고 줄여 달라고 다시 요청한다',async()=>{
+  const f=await fixture()
+  const cut=()=>'{"text":"긴 답이 여기서 끊'
+  f.answers.push(cut,()=>'```json\n{"text":"끊')
+  const failed=await f.send('talk',{...gm,requestId:'cut'})
+  assert.match(f.calls[1].messages.at(-1).content,/끊김 · 출력 한도 \d+ 토큰\)\. 긴 글을 줄여서 JSON을 끝까지 닫아 줘/)
+  assert.match(failed.error,/응답이 중간에 끊김 · 출력 한도 \d+ 토큰/)
+  f.answers.push(()=>'{"text":"닫혔지만 틀림",}',()=>'')
+  const broken=await f.send('talk',{...gm,requestId:'bad'})
+  assert.match(f.calls[3].messages.at(-1).content,/잘못됐다\(JSON 형식 오류\)/)
+  assert.match(broken.error,/\(빈 응답\)/)
+})
+
 test('다시 받기는 실패한 답변을 보존하고 성공하면 같은 화자의 마지막 답만 교체한다',async()=>{
   const f=await fixture()
   f.answers.push({text:'첫 답변'},{text:'기존 답변'})

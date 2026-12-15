@@ -1,4 +1,4 @@
-import {responseResolve} from './response.js'
+import {responseResolve,responseCap} from './response.js'
 
 export const responseCss=`
 .tt-table .tt-progress,.tt-table .tt-failure{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#294c3b;border:1px solid #6f977b;border-radius:9px;margin:3px 0}
@@ -141,9 +141,9 @@ export function responsePanel(c,form,panel,side,{el,field,button,send,render}){
   function refresh(){
     const value=resolved(scope)
     const temperature=value.temperature??(scope==='reflect'?0.3:0.7)
-    const cap=value.maxTokens||(scope==='reflect'?2600:1600)
+    const cap=value.maxTokens||responseCap(scope)
     info.replaceChildren(el('strong',(connectionFor(scope)?.name||value.connectionId||'기본 연결')+' · '+(value.model||'연결 설정 사용')),
-      el('small',global?'모임 기본 · 최대 '+cap+' 토큰 · 온도 '+temperature+' / 시트 반영 · 최대 '+(value.maxTokens||2600)+' 토큰 · 온도 '+(value.temperature??0.3):
+      el('small',global?'모임 기본 · 최대 '+cap+' 토큰 · 온도 '+temperature+' / 시트 반영 · 최대 '+(value.maxTokens||responseCap('reflect'))+' 토큰 · 온도 '+(value.temperature??0.3):
         '적용 예정 · 최대 '+cap+' 토큰 · 온도 '+temperature))
     for(const [key,small] of summaries){
       const r=resolved(key)

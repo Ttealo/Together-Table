@@ -68,7 +68,7 @@ export function changeState(state,change){
     const from=state.hp
     state.hp=Math.max(0,from-taken)
     return {from,to:state.hp,armor,taken,text:'피해 '+change.die+' → '+change.roll+(change.bonus?(change.bonus<0?' − '+(-change.bonus):' + '+change.bonus):'')+
-      (armor?' − 장갑 '+armor:'')+' = '+taken+' · HP '+from+' → '+state.hp}
+      (armor?' − 장갑 '+armor:'')+' = '+taken+(taken?' · HP '+from+' → '+state.hp:' · 장갑이 막음 · HP '+from+' 그대로')}
   }
   if(kind==='hp'){
     stateCheck(Number.isInteger(change.amount)&&change.amount!==0,'HP 변화량을 확인해 주세요.')

@@ -1339,7 +1339,7 @@ export function changeState(state,change){
     const from=state.hp
     state.hp=Math.max(0,from-taken)
     return {from,to:state.hp,armor,taken,text:'피해 '+change.die+' → '+change.roll+(change.bonus?(change.bonus<0?' − '+(-change.bonus):' + '+change.bonus):'')+
-      (armor?' − 장갑 '+armor:'')+' = '+taken+' · HP '+from+' → '+state.hp}
+      (armor?' − 장갑 '+armor:'')+' = '+taken+(taken?' · HP '+from+' → '+state.hp:' · 장갑이 막음 · HP '+from+' 그대로')}
   }
   if(kind==='hp'){
     stateCheck(Number.isInteger(change.amount)&&change.amount!==0,'HP 변화량을 확인해 주세요.')
@@ -1392,7 +1392,7 @@ const playText=(v,limit,label)=>{
 }
 // Model text is shown as plain lines: bold marks and heading marks go.
 const plainText=v=>typeof v==='string'?v.replace(/\*\*([^*]+?)\*\*/g,'$1').replace(/__([^_]+?)__/g,'$1').replace(/^#{1,6}\s+/gm,''):v
-export const playKeep={feed:400,context:40}
+export const playKeep={feed:400,context:60}
 
 // Moves the table resolves itself, per rule family. A rule without entries
 // is played by conversation only: the GM never asks it for a roll.
@@ -2833,6 +2833,10 @@ export async function configureResponses(api,user,c,p){
   else c.responses=next
 }
 
+// Default output caps. A GM turn is long Korean prose plus JSON and engine
+// requests, and some models spend output tokens on thinking first, so a
+// tight cap cuts the reply before its closing brace.
+export const responseCap=task=>task==='reflect'?6144:4096
 export async function responseOptions(api,user,c,task){
   const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{},true),task)
   if(connectionId)responseValidateModel(await responseConnection(api,user,connectionId),model)
@@ -2840,7 +2844,7 @@ export async function responseOptions(api,user,c,task){
     ...(connectionId?{connection_id:connectionId}:{}),
     parameters:{
       ...(model?{model}:{}),
-      max_tokens:maxTokens||(task==='reflect'?2600:1600),
+      max_tokens:maxTokens||responseCap(task),
       temperature:temperature??(task==='reflect'?0.3:0.7)
     }
   }
@@ -4594,9 +4598,9 @@ export function responsePanel(c,form,panel,side,{el,field,button,send,render}){
   function refresh(){
     const value=resolved(scope)
     const temperature=value.temperature??(scope==='reflect'?0.3:0.7)
-    const cap=value.maxTokens||(scope==='reflect'?2600:1600)
+    const cap=value.maxTokens||responseCap(scope)
     info.replaceChildren(el('strong',(connectionFor(scope)?.name||value.connectionId||'기본 연결')+' · '+(value.model||'연결 설정 사용')),
-      el('small',global?'모임 기본 · 최대 '+cap+' 토큰 · 온도 '+temperature+' / 시트 반영 · 최대 '+(value.maxTokens||2600)+' 토큰 · 온도 '+(value.temperature??0.3):
+      el('small',global?'모임 기본 · 최대 '+cap+' 토큰 · 온도 '+temperature+' / 시트 반영 · 최대 '+(value.maxTokens||responseCap('reflect'))+' 토큰 · 온도 '+(value.temperature??0.3):
         '적용 예정 · 최대 '+cap+' 토큰 · 온도 '+temperature))
     for(const [key,small] of summaries){
       const r=resolved(key)

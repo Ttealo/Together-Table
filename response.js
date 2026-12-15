@@ -130,6 +130,10 @@ export async function configureResponses(api,user,c,p){
   else c.responses=next
 }
 
+// Default output caps. A GM turn is long Korean prose plus JSON and engine
+// requests, and some models spend output tokens on thinking first, so a
+// tight cap cuts the reply before its closing brace.
+export const responseCap=task=>task==='reflect'?6144:4096
 export async function responseOptions(api,user,c,task){
   const {connectionId,model,maxTokens,temperature}=responseResolve(responseSettings(c.responses??{},true),task)
   if(connectionId)responseValidateModel(await responseConnection(api,user,connectionId),model)
@@ -137,7 +141,7 @@ export async function responseOptions(api,user,c,task){
     ...(connectionId?{connection_id:connectionId}:{}),
     parameters:{
       ...(model?{model}:{}),
-      max_tokens:maxTokens||(task==='reflect'?2600:1600),
+      max_tokens:maxTokens||responseCap(task),
       temperature:temperature??(task==='reflect'?0.3:0.7)
     }
   }
