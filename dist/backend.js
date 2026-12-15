@@ -1416,7 +1416,9 @@ export function playRoll(c,p,random=Math.random){
     a.damage={die:die2,roll:1+Math.floor(random()*sides)}
   }
   const sign=a.mod<0?String(a.mod):'+'+a.mod
-  addFeed(play,{role:'table',action:a.id,roll:rollView(a),text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
+  // A friend's roll carries its PC's name so the table sees whose it was.
+  const pc=a.who==='friend'?s.started.pcs.find(p=>p.seat==='friend')?.sheet?.name:''
+  addFeed(play,{role:'table',action:a.id,roll:{...rollView(a),...(pc?{pc}:{})},text:(pc?pc+' · ':'')+a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
     (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
   nextAfterRoll(s,a)
 }
@@ -1449,7 +1451,7 @@ export function playChoose(c,p){
   }
   playCheck(Number.isInteger(p.question)&&move.questions[p.question]&&!a.asked.includes(p.question),'질문을 다시 골라 주세요.')
   a.asked.push(p.question)
-  addFeed(play,{role:'me',action:a.id,text:'질문 · '+move.questions[p.question]})
+  addFeed(play,{role:a.who==='friend'?'friend':'me',action:a.id,text:'질문 · '+move.questions[p.question]})
   a.stage='answer'
   play.wait='gm'
   play.pending={kind:'answer',question:move.questions[p.question]}
@@ -1523,16 +1525,17 @@ export function applyGm(c,s,reply){
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
   const kind=play.pending.kind
+  const who=play.pending.from==='friend'?'friend':'me'
   const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
   play.pending=null
   if(reply.move){
-    const pc=s.started.pcs.find(p=>p.seat==='me')
+    const pc=s.started.pcs.find(p=>p.seat===who)
     const {found}=reply.move
     const {stat}=reply.move
-    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who:'me',stat,
+    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who,stat,
       statLabel:sheetKit(s.started.build).labels[stat],mod:pc.mods[stat]??0,reason:reply.move.reason,stage:'roll'}
     line.action=play.action.id
   }else if(kind==='answer'){
@@ -1568,7 +1571,8 @@ export function friendTurn(c,s,text){
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
   addFeed(play,{role:'friend',text:playText(text,1000,'친구 발언')})
   play.wait='gm'
-  play.pending={kind:'reply'}
+  // A judgment asked for in reply to this line is the friend's PC's own.
+  play.pending={kind:'reply',from:'friend'}
 }
 export function friendCheck(s){
   playCheck(s.play.wait==='me'&&!actionOpen(s.play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
@@ -2664,6 +2668,7 @@ GM=NPC + 세계 + 환경 + 사건 + 정보 + 행동의 바깥 결과
 플레이어=자기 PC의 대사 + 생각 + 감정 + 판단 + 의도 + 결정 + 자발적 행동
 엔진=판정의 수치 전부: 주사위 + 합계 + 성공 등급 + 피해 + 경험치 + 보너스
 - 어떤 PC의 대사·생각·결정·자발적 행동도 절대 쓰지 않는다. 친구 PC도 마찬가지다. 그 PC의 플레이어가 정한다.
+- pcs에서 seat가 friend인 PC는 다른 플레이어의 PC다. recent의 friend 줄에 그 플레이어가 쓴 시도만 이야기에 올린다. 그 PC를 움직이거나 돕게 하거나 무언가를 해냈다고 쓰지 않는다. 그 PC가 할 만한 일이 생기면 상황만 보여 주고 그 플레이어의 차례로 남긴다.
 - PC에 대해서는 행동의 물리적 결과와 의지와 무관한 반사(움찔함, 숨을 들이켬)만 쓴다. 느낌·감정·다음 행동은 쓰지 않는다.
 - 주사위 눈, 합계, 성공 등급, 피해, 경험치, 보상을 절대 지어내지 않는다. 엔진만 만든다.
 - gmNotes는 너만 안다. PC가 보거나 듣거나 겪은 것만 say와 facts에 쓴다. 장면 밖 재료는 PC가 그곳에 갔을 때만 쓴다.
@@ -2682,7 +2687,7 @@ table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행
 
 <judgment>
 룰은 룰로 판정한다. GM은 판정을 요청하고, 엔진이 굴린 결과를 그대로 이야기로 옮긴다.
-- reply에서 PC의 행동이 moves의 when에 맞을 때만 move로 판정을 요청한다. 위험이나 불확실성이 없으면 판정 없이 결과를 묘사한다.
+- reply에서 PC의 행동이 moves의 when에 맞을 때만 move로 판정을 요청한다. 방금 발언이 friend 줄이어도 같다. 엔진이 그 PC의 능력치로 굴리고, 결과가 나오기 전에는 그 시도가 성공했다고 쓰지 않는다. 위험이나 불확실성이 없으면 판정 없이 결과를 묘사한다.
 - 판정을 요청한 응답은 행동이 시작되는 순간에서 멈추고 결과를 미리 쓰지 않는다. say 끝에 왜 그 판정인지 짧게 말한다.
 - stats가 있는 액션은 PC가 위험을 마주하는 방식에 맞는 능력치 키를 move.stat에 쓴다.
 - result에서 action.tier가 결과다. 바꾸거나 다시 판정하지 않는다.

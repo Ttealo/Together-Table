@@ -394,3 +394,36 @@ test('J 엔진 판정 · 피해 주사위·보너스 표시·끝난 판정 전�
   assert.match(f.latest().action.engine,/엔진/)
   assert.equal(f.latest().action.roll,'2 + 2 + 1 + 1 = 6')
 })
+
+test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사위로 엔진이 굴리고, GM 지침은 친구 PC를 대신 움직이지 않게 한다',async()=>{
+  const f=await preparedTable()
+  await f.send('startSession',{focus:'s01'})
+  f.answers.push({say:'다리가 보인다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  f.answers.push({say:'칼을 들고 경비에게 달려들려 한다.'})
+  await f.send('playFriend',{session:'s01'})
+  // GM은 친구 줄에 답할 때 그 줄이 친구 것임을 안다.
+  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'경비에게 달려든다'}})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.latest().task.from,'friend')
+  assert.match(f.prompts.at(-1)[0].content,/seat가 friend인 PC는 다른 플레이어의 PC다/)
+  const saved=()=>f.stored().sessions.find(s=>s.id==='s01')
+  let play=saved().play
+  const friend=saved().started.pcs.find(p=>p.seat==='friend')
+  assert.ok(friend.damage)
+  assert.deepEqual([play.action.who,play.action.mod],['friend',friend.mods.str])
+  f.dice.push(0.99,0.99,0.5)
+  await f.send('playRoll',{session:'s01'})
+  play=f.session('s01').play
+  assert.equal(play.feed.at(-1).roll.damage.die,friend.damage)
+  assert.equal(play.feed.at(-1).roll.pc,friend.sheet.name)
+  assert.ok(play.feed.at(-1).text.startsWith(friend.sheet.name+' · 대결'))
+  f.answers.push({say:'경비가 쓰러진다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.latest().action.who,'friend')
+  // 내 발언에 붙은 판정은 그대로 내 것이다.
+  await f.send('playSay',{session:'s01',text:'주변을 살핀다'})
+  f.answers.push({say:'상황 파악.',facts:[],move:{id:'discern',reason:'살핀다'}})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.session('s01').play.action.who,'me')
+})

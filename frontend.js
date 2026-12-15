@@ -303,7 +303,7 @@ export function setup(ctx){
     })
     return n
   }
-  const ui={el,button,field,send,render,confirm,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
+  const ui={el,button,field,send,render,confirm,busy:()=>!!waiting,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
   const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])
@@ -318,6 +318,8 @@ export function setup(ctx){
     body.removeAttribute('aria-busy')
   }
   function displayFailure(message,packet){
+    // The play table was drawn as 'GM at work'; redraw it with its retry.
+    if(['playGm','playFriend'].includes(packet?.type))render()
     const box=el('div',null,'tt-failure'),info=el('div')
     info.append(el('strong',message))
     box.append(info)
@@ -479,8 +481,11 @@ export function setup(ctx){
     // Saved steps that hand the turn to the GM ask for the GM's reply next;
     // a closed session asks for its recap. A failure leaves a retry button.
     const played=c?.sessions?.find(s=>s.id===currentPacket.session||s.id===currentPacket.focus)
-    if(['startSession','playSay','playRoll','playChoose','playFriend'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm')
+    if(['startSession','playSay','playRoll','playChoose','playFriend'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm'){
       send('playGm',{session:played.id})
+      // Redraw once so the table shows the GM at work, not a retry button.
+      if(waiting)render()
+    }
     if(pending==='closeSession'&&played?.status==='closed')send('recap',{session:played.id})
   })
   function button(parent,title,click,on=false){
@@ -563,7 +568,9 @@ export function setup(ctx){
     parent.append(group)
   }
   function render(){
-    note.replaceChildren()
+    // A request in flight keeps its progress notice (the roll show
+    // re-renders while the GM is still answering).
+    if(!waiting)note.replaceChildren()
     body.replaceChildren()
     if(!widget){
       const header=el('header')

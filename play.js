@@ -145,7 +145,9 @@ export function playRoll(c,p,random=Math.random){
     a.damage={die:die2,roll:1+Math.floor(random()*sides)}
   }
   const sign=a.mod<0?String(a.mod):'+'+a.mod
-  addFeed(play,{role:'table',action:a.id,roll:rollView(a),text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
+  // A friend's roll carries its PC's name so the table sees whose it was.
+  const pc=a.who==='friend'?s.started.pcs.find(p=>p.seat==='friend')?.sheet?.name:''
+  addFeed(play,{role:'table',action:a.id,roll:{...rollView(a),...(pc?{pc}:{})},text:(pc?pc+' · ':'')+a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
     (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
   nextAfterRoll(s,a)
 }
@@ -178,7 +180,7 @@ export function playChoose(c,p){
   }
   playCheck(Number.isInteger(p.question)&&move.questions[p.question]&&!a.asked.includes(p.question),'질문을 다시 골라 주세요.')
   a.asked.push(p.question)
-  addFeed(play,{role:'me',action:a.id,text:'질문 · '+move.questions[p.question]})
+  addFeed(play,{role:a.who==='friend'?'friend':'me',action:a.id,text:'질문 · '+move.questions[p.question]})
   a.stage='answer'
   play.wait='gm'
   play.pending={kind:'answer',question:move.questions[p.question]}
@@ -252,16 +254,17 @@ export function applyGm(c,s,reply){
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
   const kind=play.pending.kind
+  const who=play.pending.from==='friend'?'friend':'me'
   const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
   play.pending=null
   if(reply.move){
-    const pc=s.started.pcs.find(p=>p.seat==='me')
+    const pc=s.started.pcs.find(p=>p.seat===who)
     const {found}=reply.move
     const {stat}=reply.move
-    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who:'me',stat,
+    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who,stat,
       statLabel:sheetKit(s.started.build).labels[stat],mod:pc.mods[stat]??0,reason:reply.move.reason,stage:'roll'}
     line.action=play.action.id
   }else if(kind==='answer'){
@@ -297,7 +300,8 @@ export function friendTurn(c,s,text){
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
   addFeed(play,{role:'friend',text:playText(text,1000,'친구 발언')})
   play.wait='gm'
-  play.pending={kind:'reply'}
+  // A judgment asked for in reply to this line is the friend's PC's own.
+  play.pending={kind:'reply',from:'friend'}
 }
 export function friendCheck(s){
   playCheck(s.play.wait==='me'&&!actionOpen(s.play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')

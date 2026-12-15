@@ -34,7 +34,7 @@ function reply(messages){
     if(/살|비교|본다|봐/.test(text)&&last.moves.length)return {say:'꼼꼼히 살피는 거지? 상황 파악으로 볼게.',facts:[],move:{id:'discern',reason:'두 배를 비교해 살핀다'}}
     return {say:'낯선 아이가 표를 꼭 쥐고 너를 본다. 어떻게 할래?',facts:['낯선 아이가 표를 쥐고 있다.']}
   }
-  if(sys.includes('PC를 연기하는 플레이어다'))return {say:'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
+  if(sys.includes('PC를 연기하는 플레이어다'))return {say:last.recent.some(x=>x.role==='me'&&/칼|검표원/.test(x.text))?'서리PC도 검표원에게 칼을 휘두르려 한다.':'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
   if(sys.includes('마친 회차를 정리하는 GM이다.'))return {recap:'리안은 낯선 아이를 만났고 두 번째 배에 난간이 없음을 알았다.',gmNext:'구출안 보류',
     checks:last.next.filter(x=>/언니|구하/.test(x.opening)).map(x=>({target:'session.'+x.id+'.opening',why:'1회차에서 언니 대신 낯선 아이를 만났어요.'}))}
   if(sys.includes('이번 모임의 GM이다.'))return {text:'잠긴 서고의 안쪽에서 종이 울린다. 종을 조사할 때만 관리인이 숨긴 편지를 꺼낸다.'}

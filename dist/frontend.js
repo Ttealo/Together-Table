@@ -1416,7 +1416,9 @@ export function playRoll(c,p,random=Math.random){
     a.damage={die:die2,roll:1+Math.floor(random()*sides)}
   }
   const sign=a.mod<0?String(a.mod):'+'+a.mod
-  addFeed(play,{role:'table',action:a.id,roll:rollView(a),text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
+  // A friend's roll carries its PC's name so the table sees whose it was.
+  const pc=a.who==='friend'?s.started.pcs.find(p=>p.seat==='friend')?.sheet?.name:''
+  addFeed(play,{role:'table',action:a.id,roll:{...rollView(a),...(pc?{pc}:{})},text:(pc?pc+' · ':'')+a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
     (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
   nextAfterRoll(s,a)
 }
@@ -1449,7 +1451,7 @@ export function playChoose(c,p){
   }
   playCheck(Number.isInteger(p.question)&&move.questions[p.question]&&!a.asked.includes(p.question),'질문을 다시 골라 주세요.')
   a.asked.push(p.question)
-  addFeed(play,{role:'me',action:a.id,text:'질문 · '+move.questions[p.question]})
+  addFeed(play,{role:a.who==='friend'?'friend':'me',action:a.id,text:'질문 · '+move.questions[p.question]})
   a.stage='answer'
   play.wait='gm'
   play.pending={kind:'answer',question:move.questions[p.question]}
@@ -1523,16 +1525,17 @@ export function applyGm(c,s,reply){
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
   const kind=play.pending.kind
+  const who=play.pending.from==='friend'?'friend':'me'
   const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
   play.pending=null
   if(reply.move){
-    const pc=s.started.pcs.find(p=>p.seat==='me')
+    const pc=s.started.pcs.find(p=>p.seat===who)
     const {found}=reply.move
     const {stat}=reply.move
-    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who:'me',stat,
+    play.action={id:nextId(play,'a'),move:found.id,label:found.label,who,stat,
       statLabel:sheetKit(s.started.build).labels[stat],mod:pc.mods[stat]??0,reason:reply.move.reason,stage:'roll'}
     line.action=play.action.id
   }else if(kind==='answer'){
@@ -1568,7 +1571,8 @@ export function friendTurn(c,s,text){
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
   addFeed(play,{role:'friend',text:playText(text,1000,'친구 발언')})
   play.wait='gm'
-  play.pending={kind:'reply'}
+  // A judgment asked for in reply to this line is the friend's PC's own.
+  play.pending={kind:'reply',from:'friend'}
 }
 export function friendCheck(s){
   playCheck(s.play.wait==='me'&&!actionOpen(s.play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
@@ -3544,7 +3548,7 @@ function rollShow(s,state,render){
 const rollSigned=n=>n<0?' − '+(-n):' + '+n
 function rollCard(el,r,step,compact){
   const box=el('div',null,'tt-roll '+(step>=3||compact?r.tier:'')+(compact?' compact':''))
-  box.append(el('small',(compact?'':'엔진 판정 · ')+r.label+' · '+r.statLabel+(r.mod<0?' '+r.mod:' +'+r.mod)+(r.bonus?' · 보너스 +'+r.bonus:'')))
+  box.append(el('small',(compact?'':'엔진 판정 · ')+(r.pc?r.pc+' · ':'')+r.label+' · '+r.statLabel+(r.mod<0?' '+r.mod:' +'+r.mod)+(r.bonus?' · 보너스 +'+r.bonus:'')))
   const dice=el('div',null,'tt-dice')
   for(const d of r.dice)dice.append(el('span',step>=1||compact?String(d):'?','tt-die'+(compact?' small':step<1?' rolling':'')))
   box.append(dice)
@@ -3561,7 +3565,7 @@ function rollCard(el,r,step,compact){
 
 // The session table: the same room layout, with the play record in the
 // middle and what the table waits for on the right.
-export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,render,confirm}){
+export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,render,confirm,busy=()=>false}){
   const {play}=s
   const title=focusLabel(c,s.id)
   const pcs=Object.fromEntries(play.pcs.map(p=>[p.seat,p]))
@@ -3597,6 +3601,12 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     // Nothing after a roll shows until its result is on the table.
     if(show?.id===m.id)break
   }
+  // While the GM's answer is on its way, say so in the record.
+  if(!show&&busy()&&play.wait==='gm'){
+    const line=el('div',null,'tt-pending')
+    line.append(el('span',null,'tt-spin'),el('span',names.gm+' · 진행 중'))
+    feed.append(line)
+  }
   if(play.canRedo&&!show){
     const tools=el('div',null,'tt-message-tools')
     button(tools,'다시 받기',()=>send('playGm',{session:s.id,again:true})).title='마지막 GM 말만 새로 받아요. 굴린 주사위와 고른 질문은 그대로예요.'
@@ -3610,6 +3620,8 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }else if(play.paused){
     compose.append(el('small','잠시 중단한 회차예요. 차례와 남은 선택은 그대로 저장돼 있어요.'))
     button(compose,'이어서 하기',()=>send('resumeSession',{session:s.id}),true)
+  }else if(play.wait==='gm'&&busy()){
+    compose.append(el('small',names.gm+'가 이어서 답하는 중이에요.'))
   }else if(play.wait==='gm'){
     compose.append(el('small',names.gm+'의 응답을 기다리고 있어요. 실패했다면 다시 받을 수 있어요.'))
     button(compose,'GM 응답 받기',()=>send('playGm',{session:s.id}),true)
@@ -3617,7 +3629,10 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     // The judgment card: what the GM asked for and what each band means.
     const card=el('div',null,'tt-judge')
     const sign=a.mod<0?String(a.mod):'+'+a.mod
-    card.append(el('h4','판정 요청 · '+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
+    const forFriend=a.who==='friend'
+    card.append(el('h4','판정 요청 · '+(forFriend?names.friend+' · ':'')+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
+    // The friend's PC rolls with its own sheet; the table presses the button and picks with them.
+    if(forFriend)card.append(el('p',names.friend+'의 판정이에요. '+(a.stage==='roll'?names.friend+'의 능력치로 테이블이 굴려요.':'남은 질문은 '+names.friend+'와 함께 골라요.')))
     if(a.stage==='roll'){
       const bands=el('ul')
       bands.append(el('li','10+ · '+(a.bands?.strong||'완전한 성공')),el('li','7~9 · '+(a.bands?.weak||'부분 성공')),
@@ -4583,7 +4598,7 @@ export function setup(ctx){
     })
     return n
   }
-  const ui={el,button,field,send,render,confirm,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
+  const ui={el,button,field,send,render,confirm,busy:()=>!!waiting,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
   const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])
@@ -4598,6 +4613,8 @@ export function setup(ctx){
     body.removeAttribute('aria-busy')
   }
   function displayFailure(message,packet){
+    // The play table was drawn as 'GM at work'; redraw it with its retry.
+    if(['playGm','playFriend'].includes(packet?.type))render()
     const box=el('div',null,'tt-failure'),info=el('div')
     info.append(el('strong',message))
     box.append(info)
@@ -4759,8 +4776,11 @@ export function setup(ctx){
     // Saved steps that hand the turn to the GM ask for the GM's reply next;
     // a closed session asks for its recap. A failure leaves a retry button.
     const played=c?.sessions?.find(s=>s.id===currentPacket.session||s.id===currentPacket.focus)
-    if(['startSession','playSay','playRoll','playChoose','playFriend'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm')
+    if(['startSession','playSay','playRoll','playChoose','playFriend'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm'){
       send('playGm',{session:played.id})
+      // Redraw once so the table shows the GM at work, not a retry button.
+      if(waiting)render()
+    }
     if(pending==='closeSession'&&played?.status==='closed')send('recap',{session:played.id})
   })
   function button(parent,title,click,on=false){
@@ -4843,7 +4863,9 @@ export function setup(ctx){
     parent.append(group)
   }
   function render(){
-    note.replaceChildren()
+    // A request in flight keeps its progress notice (the roll show
+    // re-renders while the GM is still answering).
+    if(!waiting)note.replaceChildren()
     body.replaceChildren()
     if(!widget){
       const header=el('header')

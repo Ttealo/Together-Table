@@ -65,7 +65,7 @@ function rollShow(s,state,render){
 const rollSigned=n=>n<0?' − '+(-n):' + '+n
 function rollCard(el,r,step,compact){
   const box=el('div',null,'tt-roll '+(step>=3||compact?r.tier:'')+(compact?' compact':''))
-  box.append(el('small',(compact?'':'엔진 판정 · ')+r.label+' · '+r.statLabel+(r.mod<0?' '+r.mod:' +'+r.mod)+(r.bonus?' · 보너스 +'+r.bonus:'')))
+  box.append(el('small',(compact?'':'엔진 판정 · ')+(r.pc?r.pc+' · ':'')+r.label+' · '+r.statLabel+(r.mod<0?' '+r.mod:' +'+r.mod)+(r.bonus?' · 보너스 +'+r.bonus:'')))
   const dice=el('div',null,'tt-dice')
   for(const d of r.dice)dice.append(el('span',step>=1||compact?String(d):'?','tt-die'+(compact?' small':step<1?' rolling':'')))
   box.append(dice)
@@ -82,7 +82,7 @@ function rollCard(el,r,step,compact){
 
 // The session table: the same room layout, with the play record in the
 // middle and what the table waits for on the right.
-export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,render,confirm}){
+export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,render,confirm,busy=()=>false}){
   const {play}=s
   const title=focusLabel(c,s.id)
   const pcs=Object.fromEntries(play.pcs.map(p=>[p.seat,p]))
@@ -118,6 +118,12 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     // Nothing after a roll shows until its result is on the table.
     if(show?.id===m.id)break
   }
+  // While the GM's answer is on its way, say so in the record.
+  if(!show&&busy()&&play.wait==='gm'){
+    const line=el('div',null,'tt-pending')
+    line.append(el('span',null,'tt-spin'),el('span',names.gm+' · 진행 중'))
+    feed.append(line)
+  }
   if(play.canRedo&&!show){
     const tools=el('div',null,'tt-message-tools')
     button(tools,'다시 받기',()=>send('playGm',{session:s.id,again:true})).title='마지막 GM 말만 새로 받아요. 굴린 주사위와 고른 질문은 그대로예요.'
@@ -131,6 +137,8 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }else if(play.paused){
     compose.append(el('small','잠시 중단한 회차예요. 차례와 남은 선택은 그대로 저장돼 있어요.'))
     button(compose,'이어서 하기',()=>send('resumeSession',{session:s.id}),true)
+  }else if(play.wait==='gm'&&busy()){
+    compose.append(el('small',names.gm+'가 이어서 답하는 중이에요.'))
   }else if(play.wait==='gm'){
     compose.append(el('small',names.gm+'의 응답을 기다리고 있어요. 실패했다면 다시 받을 수 있어요.'))
     button(compose,'GM 응답 받기',()=>send('playGm',{session:s.id}),true)
@@ -138,7 +146,10 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     // The judgment card: what the GM asked for and what each band means.
     const card=el('div',null,'tt-judge')
     const sign=a.mod<0?String(a.mod):'+'+a.mod
-    card.append(el('h4','판정 요청 · '+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
+    const forFriend=a.who==='friend'
+    card.append(el('h4','판정 요청 · '+(forFriend?names.friend+' · ':'')+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
+    // The friend's PC rolls with its own sheet; the table presses the button and picks with them.
+    if(forFriend)card.append(el('p',names.friend+'의 판정이에요. '+(a.stage==='roll'?names.friend+'의 능력치로 테이블이 굴려요.':'남은 질문은 '+names.friend+'와 함께 골라요.')))
     if(a.stage==='roll'){
       const bands=el('ul')
       bands.append(el('li','10+ · '+(a.bands?.strong||'완전한 성공')),el('li','7~9 · '+(a.bands?.weak||'부분 성공')),
