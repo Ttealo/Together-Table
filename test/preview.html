@@ -27,6 +27,7 @@ function reply(messages){
     if(k==='answer')return {say:'두 번째 배의 그림자에는 난간이 없어. 검표소 지붕에서 똑똑 소리가 나.',facts:['두 번째 배의 그림자에는 난간이 없다.']}
     if(k==='result'&&last.action?.tier==='miss')return {say:'물이 발목까지 차오른다. 어떻게 할래?',facts:['나루에 물이 차오른다.']}
     if(k==='result')return {say:(last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome)+(last.action.damage?' 피해 '+last.action.damage+'.':''),facts:[],
+      ...(last.action.tier==='weak'?{harm:[{to:last.task.from||last.pcs[0].pc,die:'d6',reason:'검표원의 반격'}],changes:[{to:last.pcs[0].pc,kind:'coin',amount:-3,reason:'떨어뜨린 동전'}]}:{}),
       ...(last.action.damage?{note:'엔진이 굴린 피해 '+last.action.damage+'를 반영했어요.'}:{})}
     const text=last.recent.at(-1)?.text||''
     if(/칼|공격|휘두/.test(text)&&last.moves.length)return {say:'검표원에게 칼을 휘두르는 거지? 대결이야.',facts:[],move:{id:'hack',reason:'검표원을 공격한다'}}

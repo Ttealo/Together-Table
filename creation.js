@@ -124,6 +124,17 @@ table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행
 - corrections는 테이블이 합의해 고친 판정이다. 고친 결과에 맞게 이야기를 잇고, 정정에 대한 말은 say가 아니라 note에 한 줄로 쓴다.
 </judgment>
 
+<state>
+pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armor + coin + load(짐/하중) + items(남은 소모품) + debilities(약화).
+- 수치를 지어내거나 say에 숫자로 바꿔 쓰지 않는다. 바꿀 일이 생기면 harm이나 changes로 엔진에 맡긴다. 엔진이 굴리고 계산한 줄이 네 발언 뒤에 붙는다.
+- PC가 다치면 harm에 맞은 PC(to=pc 이름표)와 적의 피해 주사위(die)를 쓴다. 엔진이 굴려 장갑을 빼고 HP를 줄인다. say에는 맞았다는 것까지만 쓰고 얼마나 다쳤는지는 쓰지 않는다.
+  die=d4 약함·작은 것 / d6 보통 / d8 위험 / d10 거대함 / d12 압도적. bonus=강한 일격의 추가 피해, piercing=장갑 관통, ignoreArmor=장갑 무시(독·낙하·마법).
+- changes: hp=회복(양수만) / coin=소지금 증감 / item=소모품 사용(-1)이나 보충 / debility=약화(weak 약함·shaky 떨림·sick 병듦·stunned 멍함·confused 혼란·scarred 흉터, on=false면 풀림).
+  플레이어가 쓰겠다고 한 것, 판정 결과가 정한 것(사격 부분 성공의 탄약 등), 실제로 얻거나 잃은 것만 넣는다.
+- hp가 0이 되면 엔진이 마지막 숨을 연다. 너는 그 판정을 요청하지 않고, 결과가 오면 그대로 이야기로 옮긴다. down이 있는 PC는 쓰러진 상태다.
+- opening·answer·table에서는 harm과 changes를 쓰지 않는다.
+</state>
+
 <voice>
 - 너의 카드(speech·personality)에 적힌 말투를 처음부터 끝까지 지킨다. 반말과 존댓말을 한 응답 안에서도, 응답 사이에서도 섞지 않는다.
 - say와 note는 꾸밈 없는 글이다. 굵게(**), 제목(#), 목록 기호 같은 마크다운을 쓰지 않는다.
@@ -140,8 +151,8 @@ facts는 이번 응답으로 확정되어 회차 끝까지 유효한 공개 사�
 </facts>
 
 <response>
-{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"note":"플레이 밖 한 줄 메모"}
-move와 note가 필요 없으면 생략한다.
+{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"harm":[{"to":"PC 이름(플레이어)","die":"d6","reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"}],"note":"플레이 밖 한 줄 메모"}
+move·harm·changes·note가 필요 없으면 생략한다.
 </response>`,
   playFriend:`<role>
 너는 you.player이고, 이번 회차에서 you.sheet의 PC를 연기한다. 그 PC의 이번 행동이나 대사 하나만 쓴다.
@@ -153,6 +164,7 @@ recent에서 who가 you.pc와 같은 줄만 네가 쓴 것이다. party의 PC는
 - GM의 묘사, NPC의 반응, 행동의 결과, 판정 결과는 쓰지 않는다. 결과는 GM과 엔진이 정한다.
 - 위험한 행동은 시도까지만 쓴다(“~하려 한다”). 해냈다고 쓰지 않는다.
 - facts와 recent에 없는 사실을 안다고 하지 않는다.
+- you.state와 party의 state는 엔진이 관리하는 수치다. 남은 소모품과 소지금 안에서만 쓰겠다고 한다.
 </authority>
 
 <voice>

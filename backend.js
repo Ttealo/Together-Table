@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {playMoves,liveSession,startSession,pausedCheck,playCorrect,pauseSession,levelUp,playSay,playRoll,playChoose,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -296,7 +296,7 @@ export function start(api,{random=Math.random}={}){
         if(p.again===true)undoGm(s)
         check(s.play.wait==='gm','GM이 답할 차례가 아니에요.')
         const reply=await model('play',c.gm,gmInput(c,s),data=>parseGm(c,s,data))
-        applyGm(c,s,reply)
+        applyGm(c,s,reply,random)
         break
       }
       case 'playFriend': {
@@ -312,6 +312,7 @@ export function start(api,{random=Math.random}={}){
         break
       }
       case 'playCorrect':playCorrect(c,p);break
+      case 'playAdjust':playAdjust(c,p);break
       case 'pauseSession':pauseSession(c,p,true);break
       case 'resumeSession':pauseSession(c,p,false);break
       case 'levelUp': {

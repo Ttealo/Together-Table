@@ -10,6 +10,16 @@ export const playCss=`
 .tt-table .tt-questions{display:flex;flex-direction:column;gap:4px}
 .tt-table .tt-questions button{text-align:left;margin:0}
 .tt-table .tt-facts li{margin:2px 0}
+.tt-table .tt-play-change p{background:#2a3430;border-left:3px solid #8fc7a6;color:#d8efe0}
+.tt-table .tt-pc-card{padding:8px 10px;border:1px solid #4f6d60;border-radius:10px;background:#1f302a;display:flex;flex-direction:column;gap:4px}
+.tt-table .tt-pc-card h4{margin:0;color:#f4ce89}
+.tt-table .tt-hp{height:8px;border-radius:4px;background:#3b2a2a;overflow:hidden}
+.tt-table .tt-hp span{display:block;height:100%;background:#d9785f}
+.tt-table .tt-hp.ok span{background:#7fbf8f}
+.tt-table .tt-pc-card .tt-chips{display:flex;flex-wrap:wrap;gap:4px}
+.tt-table .tt-pc-card .tt-chip{padding:1px 6px;border-radius:8px;background:#5b3434;color:#f3d6d0;font-size:12px}
+.tt-table .tt-pc-card .tt-down{color:#f39a8a;font-weight:600}
+.tt-table .tt-pc-card ul{margin:0;padding-left:16px;font-size:13px}
 .tt-table .tt-roll{margin:6px 0;padding:10px 12px;border:1px solid #947244;border-radius:12px;background:radial-gradient(ellipse at top,#2c4a3f,#18302a 85%);color:#ffefce;text-align:center;font-variant-numeric:tabular-nums}
 .tt-table .tt-roll>small{display:block;letter-spacing:1px;color:#e8c681}
 .tt-table .tt-dice{display:flex;justify-content:center;gap:12px;margin:8px 0}
@@ -110,7 +120,8 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   for(const m of play.feed){
     const table=m.role==='table'
     const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(m.table?' tt-play-table':'')+(table&&!m.roll?' tt-play-roll':''))
-    line.append(el('small',table?(m.action?'테이블 · 판정':'테이블'):names[m.role]+(m.table?' · 테이블 이야기':'')))
+    if(m.change)line.classList.add('tt-play-change')
+    line.append(el('small',table?(m.action?'테이블 · 판정':m.change?'테이블 · 엔진':'테이블'):names[m.role]+(m.table?' · 테이블 이야기':'')))
     if(m.roll)line.append(rollCard(el,m.roll,show?.id===m.id?show.step:3,show?.id!==m.id))
     else line.append(el('p',m.text))
     if(m.note)line.append(el('small','테이블 메모 · '+m.note,'tt-play-note'))
@@ -153,7 +164,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     if(a.stage==='roll'){
       const bands=el('ul')
       bands.append(el('li','10+ · '+(a.bands?.strong||'완전한 성공')),el('li','7~9 · '+(a.bands?.weak||'부분 성공')),
-        el('li','6 이하 · '+names.gm+'가 상황을 움직여요 · 경험치 1'))
+        el('li','6 이하 · '+(a.bands?.miss||names.gm+'가 상황을 움직여요')+' · 경험치 1'))
       if(a.bands?.damage)bands.append(el('li','맞히면 피해 '+a.bands.damage+'도 테이블이 굴려요.'))
       card.append(bands)
       const forward=play.effects.find(e=>e.seat===a.who)
@@ -260,6 +271,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }
   const xp=Object.entries(play.xp||{})
   if(xp.length)box.append(el('small','경험치 · '+xp.map(([seat,n])=>names[seat]+' '+n).join(', ')))
+  pcStatePanel(play,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','choose','answer','result','miss'].includes(a.stage))&&!show})
   for(const pc of play.pcs){
     const d=el('details')
     d.append(el('summary',(pc.sheet.name||'PC')+' · '+pc.player+(pc.growth?' · 레벨 '+pc.growth.level:'')))
@@ -270,6 +282,69 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     box.append(d)
   }
   box.append(el('small','시작할 때의 시트예요. 그 뒤 고친 시트는 다음 회차에 쓰여요.'))
+}
+
+// The sheet values the engine keeps, always in view: HP, armor, damage,
+// coin, load, consumables and debilities. Changing one by hand is logged.
+function pcStatePanel(play,names,box,{el,field,button,send,state,s,open}){
+  const st=play.state||{}
+  const seats=play.pcs.map(p=>p.seat).filter(seat=>st[seat])
+  if(!seats.length)return
+  for(const seat of seats){
+    const x=st[seat],pc=play.pcs.find(p=>p.seat===seat)
+    const card=el('div',null,'tt-pc-card')
+    card.append(el('h4',names[seat]+' · '+pc.player))
+    const bar=el('div',null,'tt-hp'+(x.hp*2>x.maxHp?' ok':'')),fill=el('span')
+    fill.style.width=Math.round(100*x.hp/Math.max(1,x.maxHp))+'%'
+    bar.append(fill)
+    bar.setAttribute('role','meter');bar.setAttribute('aria-label','HP '+x.hp+' / '+x.maxHp)
+    card.append(el('strong','HP '+x.hp+' / '+x.maxHp),bar)
+    if(x.down)card.append(el('small','마지막 숨에 실패해 쓰러졌어요.','tt-down'))
+    card.append(el('small','장갑 '+x.armor+(pc.damage?' · 피해 '+pc.damage:'')+' · 소지금 '+x.coin+'닢 · 짐 '+x.weight+' / '+x.load))
+    if(x.debilities.length){
+      const chips=el('div',null,'tt-chips')
+      for(const id of x.debilities){const d=play.debilities.find(d=>d.id===id);if(d)chips.append(el('span',d.label+' −1','tt-chip'))}
+      card.append(chips)
+    }
+    if(x.items.length){
+      const ul=el('ul')
+      for(const i of x.items)ul.append(el('li',i.name+' '+i.left+' / '+i.max+i.unit))
+      card.append(ul)
+    }
+    box.append(card)
+  }
+  if(!open)return
+  // By hand: a purchase, a rest or a fix. The engine logs it as such.
+  const d=el('details',null,'tt-play-fix')
+  d.open=!!state.adjusting
+  d.ontoggle=()=>{state.adjusting=d.open}
+  d.append(el('summary','수치 직접 조정'))
+  const who=field(d,'PC',state.adjustSeat||seats[0],seats.map(seat=>[seat,names[seat]]))
+  const kind=field(d,'항목',state.adjustKind||'hp',[['hp','HP'],['coin','소지금'],['item','소모품'],['debility','약화']])
+  const amount=field(d,'바꿀 양 (예: -3, 5)',state.adjustAmount||'')
+  const item=field(d,'소모품','',[])
+  // The consumables follow the chosen PC.
+  const fillItems=()=>{
+    item.replaceChildren()
+    for(const i of st[who.value]?.items||[]){const o=el('option',i.name+' '+i.left+'/'+i.max+i.unit);o.value=i.id;item.append(o)}
+  }
+  fillItems()
+  const deb=field(d,'약화',play.debilities[0].id,play.debilities.map(x=>[x.id,x.label]))
+  const on=field(d,'약화를','on',[['on','생기게'],['off','풀기']])
+  const why=field(d,'이유',state.adjustWhy||'',null,true)
+  why.maxLength=200
+  const sync=()=>{
+    state.adjustSeat=who.value;state.adjustKind=kind.value;state.adjustAmount=amount.value;state.adjustWhy=why.value
+    amount.disabled=kind.value==='debility';item.disabled=kind.value!=='item';deb.disabled=on.disabled=kind.value!=='debility'
+  }
+  who.addEventListener('change',fillItems)
+  for(const f of [who,kind,amount,why])f.oninput=f.onchange=sync
+  sync()
+  button(d,'조정 남기기',()=>send('playAdjust',{session:s.id,seat:who.value,kind:kind.value,
+    ...(kind.value==='debility'?{debility:deb.value,on:on.value==='on'}:{amount:Math.trunc(Number(amount.value))}),
+    ...(kind.value==='item'?{item:item.value}:{}),reason:why.value}))
+  d.append(el('small','기록에 ‘직접 조정’으로 남아요. 주사위는 굴리지 않고 마지막 숨도 열지 않아요.'))
+  box.append(d)
 }
 
 // Growth between sessions for my PC: XP from closed sessions and level ups.

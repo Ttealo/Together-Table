@@ -453,3 +453,90 @@ test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사�
   assert.equal(f.session('s01').play.action.who,'me')
   assert.equal(f.latest().task.from,'리안(하늘)')
 })
+
+test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 관리하고, 피해는 엔진이 굴리며, HP 0이면 마지막 숨, 다음 회차로 이어진다',async()=>{
+  const f=await preparedTable()
+  await f.send('startSession',{focus:'s01'})
+  const saved=()=>f.stored().sessions.find(s=>s.id==='s01')
+  const kit=f.kit
+  // 도적 기본 HP 6 + 체력 13, 전사 10 + 13. 장갑·소지금·소모품은 시작 장비에서.
+  let st=saved().play.state
+  const view=kit.start.view(f.stored().approved)
+  assert.deepEqual([st.me.maxHp,st.me.hp,st.me.armor,st.me.coin],[19,19,view.armor,view.coins])
+  assert.equal(st.friend.maxHp,23)
+  assert.ok(st.me.items.some(i=>i.name==='던전용 식량'&&i.left===5&&i.unit==='회'))
+  f.answers.push({say:'다리가 보인다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.latest().pcs[0].state.hp,'19/19')
+  assert.match(f.prompts.at(-1)[0].content,/<state>/)
+  assert.ok(!f.latest().moves.some(m=>m.id==='lastBreath'))
+
+  // GM이 피해 주사위를 고르면 엔진이 굴리고 장갑을 뺀다. 소지금이 모자라는 변화는 돌려보낸다.
+  await f.send('playSay',{session:'s01',text:'경비에게 다가간다'})
+  f.answers.push({say:'경비가 곤봉을 휘두른다.',facts:[],harm:[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],changes:[{to:'리안',kind:'coin',amount:-999,reason:'벌금'}]},
+    {say:'경비가 곤봉을 휘두른다.',facts:[],harm:[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],changes:[{to:'리안',kind:'coin',amount:-2,reason:'벌금'},{to:'리안(하늘)',kind:'debility',debility:'weak',reason:'어깨를 맞음'}]})
+  f.dice.push(0.99)
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.prompts.at(-1).at(-1).content,/소지금이 모자라요/)
+  st=saved().play.state
+  const armor=view.armor
+  assert.equal(st.me.hp,19-(6-armor))
+  assert.equal(st.me.coin,view.coins-2)
+  assert.deepEqual(st.me.debilities,['weak'])
+  const lines=saved().play.feed.filter(m=>m.change)
+  assert.match(lines[0].text,new RegExp('리안 · 피해 d6 → 6'+(armor?' − 장갑 '+armor:'')+' = '+(6-armor)+' · HP 19 → '+(19-6+armor)))
+  assert.match(lines[1].text,/소지금 -2/)
+
+  // 다시 받기는 엔진 줄과 수치도 되돌린다.
+  assert.equal(f.session('s01').play.canRedo,true)
+  f.answers.push({say:'경비가 머뭇거린다.',facts:[]})
+  await f.send('playGm',{session:'s01',again:true})
+  st=saved().play.state
+  assert.deepEqual([st.me.hp,st.me.coin,st.me.debilities],[19,view.coins,[]])
+  assert.equal(saved().play.feed.filter(m=>m.change).length,0)
+
+  // 약화가 있으면 그 능력치 판정이 −1.
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'debility',debility:'weak'})
+  await f.send('playSay',{session:'s01',text:'칼을 휘두른다'})
+  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'공격'}})
+  await f.send('playGm',{session:'s01'})
+  const me=saved().started.pcs.find(p=>p.seat==='me')
+  assert.equal(saved().play.action.mod,me.mods.str-1)
+  assert.match(saved().play.action.statLabel,/약화 −1/)
+  f.dice.push(0.99,0.99,0.1)
+  await f.send('playRoll',{session:'s01'})
+
+  // HP가 0이 되면 엔진이 마지막 숨을 연다.
+  f.answers.push({say:'뒤에서 거대한 바위가 떨어진다.',facts:[],harm:[{to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true,reason:'바위'},{to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true,reason:'두 번째 바위'}]})
+  f.dice.push(0.99,0.99)
+  await f.send('playGm',{session:'s01'})
+  let a=saved().play.action
+  assert.deepEqual([saved().play.state.me.hp,a.move,a.who,a.stage,saved().play.wait],[0,'lastBreath','me','roll','me'])
+  assert.equal(f.session('s01').play.action.bands.miss,'죽음이 데려간다')
+  f.dice.push(0.99,0.99)
+  await f.send('playRoll',{session:'s01'})
+  assert.deepEqual([saved().play.state.me.hp,saved().play.state.me.down],[1,false])
+  assert.match(saved().play.feed.at(-1).text,/마지막 숨 · HP 1로 버팀/)
+  assert.equal(saved().play.feed.filter(m=>m.roll).at(-1).roll.result,'살아남음')
+  f.answers.push({say:'숨이 돌아온다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+
+  // 직접 조정: 소지금·소모품·회복. 모자라면 거절한다.
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'coin',amount:5,reason:'보상'})
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'item',item:'던전용 식량',amount:-1})
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'hp',amount:4,reason:'붕대'})
+  const no=await f.send('playAdjust',{session:'s01',seat:'me',kind:'coin',amount:-5000},false)
+  assert.match(no.error,/소지금이 모자라요/)
+  st=saved().play.state.me
+  assert.deepEqual([st.hp,st.coin,st.items.find(i=>i.name==='던전용 식량').left],[5,view.coins+5,4])
+  assert.match(saved().play.feed.at(-1).text,/직접 조정 · 붕대/)
+  assert.equal(f.session('s01').play.state.me.hp,5)
+
+  // 마치면 다음 회차가 그 수치에서 시작한다.
+  await f.send('closeSession',{session:'s01',endQuestions:[false,false,false]})
+  assert.equal(f.stored().progress.state.hp,5)
+  assert.equal(f.stored().friendState.state.maxHp,23)
+  await f.send('startSession',{focus:'s02'})
+  st=f.stored().sessions.find(s=>s.id==='s02').play.state.me
+  assert.deepEqual([st.hp,st.coin,st.debilities,st.items.find(i=>i.name==='던전용 식량').left],[5,view.coins+5,['weak'],4])
+})

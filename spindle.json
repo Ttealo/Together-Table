@@ -1,7 +1,7 @@
 {
   "name": "투게더 테이블",
   "identifier": "together_table",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "author": "Ttealo",
   "description": "준비방에서 시트와 캠페인을 함께 의논하고 시나리오 재료와 회차별 첫 장면을 준비해요.",
   "github": "https://github.com/Ttealo/Together-Table",

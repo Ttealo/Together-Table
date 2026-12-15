@@ -5,6 +5,7 @@
 // request never rolls or spends a choice twice.
 import {sheetKit} from './rules.js'
 import {sessionsOf,privateText,focusLabel,storyView} from './scenario.js'
+import {debilityList,harmDice,pcStateFrom,carryState,debilityPenalty,stateLine,changeState} from './pc-state.js'
 
 const playCheck=(ok,message='진행 상태를 다시 확인해 주세요.')=>{if(!ok)throw Error(message)}
 const playText=(v,limit,label)=>{
@@ -39,7 +40,11 @@ export const playMoves={
     {id:'spout',label:'지식 더듬기',stat:'int',when:'쌓아 둔 지식에서 무언가를 떠올릴 때',
       strong:'흥미롭고 바로 쓸모 있는 사실을 안다',weak:'흥미롭지만 어떻게 쓸지는 스스로 찾아야 한다'},
     {id:'parley',label:'협상',stat:'cha',when:'상대가 원하는 것을 지렛대로 무언가를 얻으려 할 때',
-      strong:'약속만 해도 요구를 들어준다',weak:'약속에 대한 구체적인 보장을 먼저 요구한다'}
+      strong:'약속만 해도 요구를 들어준다',weak:'약속에 대한 구체적인 보장을 먼저 요구한다'},
+    // Opened by the engine when HP reaches 0; the GM never asks for it.
+    {id:'lastBreath',label:'마지막 숨',engine:true,when:'HP가 0이 되었을 때 엔진이 연다',
+      strong:'죽음의 문턱에서 돌아온다. HP 1로 버틴다',weak:'죽음이 거래를 내민다. 받아들이면 HP 1로 버티고, 거절하면 죽는다',
+      miss:'죽음이 데려간다',results:{strong:'살아남음',weak:'죽음의 거래',miss:'쓰러짐'}}
   ]
 }
 // End-of-session questions that each give 1 XP (Dungeon World).
@@ -99,7 +104,23 @@ export function startSession(c,focus,withFriend=true){
       .map(({id,kind,text})=>({id,kind,text})),
     gm:{adventure:privateText(c,'adventure'),session:privateText(c,s.id)}}
   s.play={seq:0,feed:[],facts:[],actions:[],effects:[],corrections:[],xp:{},wait:'gm',pending:{kind:'opening'},action:null}
+  // HP, armor, coin and consumables start from the sheet, then from where
+  // the last session left each PC.
+  const saved={me:c.progress?.pc===pcKey(c.approved)?c.progress.state:null,
+    friend:c.friendState?.pc===pcKey(c.friend)?c.friendState.state:null}
+  s.play.state=Object.fromEntries(pcs.map(pc=>{
+    const g=pc.seat==='me'?growth:null
+    return [pc.seat,carryState(pcStateFrom(kit,pc.sheet,statBonus(g,'con'),statBonus(g,'str')),saved[pc.seat])]
+  }).filter(([,v])=>v))
   return s
+}
+// Sessions started before the engine kept state get one from the sheets.
+function stateOf(s,keep=true){
+  if(s.play.state)return s.play.state
+  const kit=sheetKit(s.started.build)
+  const state=Object.fromEntries(s.started.pcs.map(pc=>[pc.seat,pcStateFrom(kit,pc.sheet)]).filter(([,v])=>v))
+  if(keep)s.play.state=state
+  return state
 }
 
 const nextId=(play,prefix)=>prefix+String(++play.seq).padStart(3,'0')
@@ -151,9 +172,37 @@ export function playRoll(c,p,random=Math.random){
   const pc=a.who==='friend'?s.started.pcs.find(p=>p.seat==='friend')?.sheet?.name:''
   addFeed(play,{role:'table',action:a.id,roll:{...rollView(a),...(pc?{pc}:{})},text:(pc?pc+' · ':'')+a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
     (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
+  if(a.move==='lastBreath')breathAfter(s,a)
   nextAfterRoll(s,a)
 }
-const tierText=a=>a.tier==='miss'?'실패 · 경험치 1':a.asks?'질문 '+a.asks+'개':a.tier==='strong'?'완전한 성공':'부분 성공'
+// The table settles a last breath at once: back on 1 HP, or down.
+function breathAfter(s,a){
+  const st=stateOf(s)[a.who]
+  if(!st)return
+  if(a.tier==='miss')st.down=true
+  else{st.hp=Math.max(st.hp,1);st.down=false}
+  engineLine(s,a.who,{kind:'breath',text:a.tier==='miss'?'마지막 숨 실패 · 쓰러짐':'마지막 숨 · HP 1로 버팀'})
+}
+// One engine line in the record, named by the PC it changed.
+function engineLine(s,seat,change){
+  const pc=s.started.pcs.find(p=>p.seat===seat)
+  const name=pc?.sheet?.name||'PC'
+  return addFeed(s.play,{role:'table',change:{seat,kind:change.kind},text:name+' · '+change.text})
+}
+// Opens 마지막 숨 for the first PC whose HP reached 0, unless a move is open.
+function breathCheck(s,seats){
+  const {play}=s,st=stateOf(s)
+  const seat=seats.find(x=>st[x]&&st[x].hp===0&&!st[x].down)
+  if(!seat||actionOpen(play.action))return false
+  const found=movesFor({build:s.started.build}).find(m=>m.id==='lastBreath')
+  if(!found)return false
+  play.action={id:nextId(play,'a'),move:found.id,label:found.label,who:seat,stat:null,statLabel:'능력치 없음',mod:0,
+    reason:'HP가 0이 됐어요.',results:found.results,stage:'roll'}
+  play.wait='me'
+  play.pending=null
+  return true
+}
+const tierText=a=>a.results?.[a.tier]?a.results[a.tier]+(a.tier==='miss'?' · 경험치 1':''):a.tier==='miss'?'실패 · 경험치 1':a.asks?'질문 '+a.asks+'개':a.tier==='strong'?'완전한 성공':'부분 성공'
 function settleRoll(s,a){
   a.total=a.dice[0]+a.dice[1]+a.mod+(a.bonus||0)
   a.tier=tierOf(a.total)
@@ -205,7 +254,17 @@ function speakers(c,s){
   const pc=seat=>s.started.pcs.find(p=>p.seat===seat)
   return {gm:(c.gm?.name||'GM')+'(GM)',me:pcLabel(pc('me')),friend:pcLabel(pc('friend')),table:'테이블'}
 }
-const namedPcs=s=>s.started.pcs.map(({seat,...pc})=>({pc:pcLabel(pc),...pc}))
+const namedPcs=s=>s.started.pcs.map(({seat,...pc})=>{
+  const st=stateLine(stateOf(s)[seat])
+  return {pc:pcLabel(pc),...pc,...(st?{state:st}:{})}
+})
+// A model names a PC by label or by sheet name.
+function seatOf(c,s,to){
+  const who=speakers(c,s)
+  const pc=s.started.pcs.find(p=>who[p.seat]===to||p.sheet?.name===to)
+  playCheck(pc,'대상 PC를 확인해 주세요: '+String(to).slice(0,40))
+  return pc.seat
+}
 function recentLines(c,s){
   const who=speakers(c,s)
   return s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({who:who[role]||role,text,...(table?{table}:{})}))
@@ -215,7 +274,7 @@ function recentLines(c,s){
 export function gmInput(c,s){
   const {play,started}=s
   const defs=movesFor({build:started.build})
-  const moves=defs.map(({id,label,when,stats,strong,weak})=>({id,label,when,strong,weak,...(stats?{stats}:{})}))
+  const moves=defs.filter(m=>!m.engine).map(({id,label,when,stats,strong,weak})=>({id,label,when,strong,weak,...(stats?{stats}:{})}))
   const a=play.action
   // A judgment that just ended stays in view so the GM does not reopen it.
   const last=!a&&play.actions.at(-1)
@@ -241,7 +300,7 @@ export function gmInput(c,s){
 export function parseGm(c,s,data){
   const {kind}=s.play.pending
   const keys=Object.keys(data||{})
-  playCheck(keys.every(k=>['say','facts','move','note'].includes(k)),'GM 응답 형식 오류')
+  playCheck(keys.every(k=>['say','facts','move','note','harm','changes'].includes(k)),'GM 응답 형식 오류')
   const say=playText(plainText(data.say),1500,'GM 발언')
   const note=data.note==null||data.note===''?'':playText(plainText(data.note),300,'테이블 메모')
   const facts=data.facts??[]
@@ -252,7 +311,7 @@ export function parseGm(c,s,data){
     // A move answers what a player just did, never the opening or table talk.
     playCheck(kind==='reply','지금은 판정을 요청할 수 없어요.')
     const found=movesFor({build:s.started.build}).find(m=>m.id===data.move?.id)
-    playCheck(found,'지원하지 않는 판정이에요.')
+    playCheck(found&&!found.engine,'지원하지 않는 판정이에요.')
     playCheck(Object.keys(data.move).every(k=>['id','reason','stat'].includes(k)),'판정 형식 오류')
     const stat=found.stats?data.move.stat:found.stat
     playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
@@ -261,16 +320,52 @@ export function parseGm(c,s,data){
   // Lasting facts only: a few per reply, none the table already holds.
   const known=new Set(s.play.facts.map(f=>f.text))
   const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
-  return {say,facts:kept,move,...(note?{note}:{})}
+  const {harm,changes}=parseStateChanges(c,s,data,kind)
+  return {say,facts:kept,move,harm,changes,...(note?{note}:{})}
+}
+// Harm and other sheet changes the GM asks the engine to make. The GM names
+// the die; the engine rolls it, takes armor off and keeps the numbers. Each
+// change is tried on a copy first so an impossible one sends the reply back.
+const harmLimit=2,changeLimit=4
+function parseStateChanges(c,s,data,kind){
+  const harm=data.harm??[],changes=data.changes??[]
+  playCheck(Array.isArray(harm)&&harm.length<=harmLimit&&Array.isArray(changes)&&changes.length<=changeLimit,'피해·변화 목록 오류')
+  if(!harm.length&&!changes.length)return {harm:[],changes:[]}
+  playCheck(['reply','result','miss'].includes(kind),'지금은 피해나 수치 변화를 요청할 수 없어요.')
+  const states=structuredClone(stateOf(s))
+  const int=(v,lo,hi)=>v==null?0:(playCheck(Number.isInteger(v)&&v>=lo&&v<=hi,'수치 범위를 확인해 주세요.'),v)
+  const harmOut=harm.map(h=>{
+    playCheck(h&&Object.keys(h).every(k=>['to','die','bonus','piercing','ignoreArmor','reason'].includes(k)),'피해 형식 오류')
+    const seat=seatOf(c,s,h.to)
+    playCheck(states[seat],'이 PC에는 엔진이 관리하는 HP가 없어요.')
+    playCheck(harmDice.includes(h.die),'피해 주사위는 '+harmDice.join('·')+' 중 하나예요.')
+    return {seat,die:h.die,bonus:int(h.bonus,-3,6),piercing:int(h.piercing,0,5),ignoreArmor:h.ignoreArmor===true,
+      reason:playText(plainText(h.reason),200,'피해 이유')}
+  })
+  const changeOut=changes.map(x=>{
+    playCheck(x&&Object.keys(x).every(k=>['to','kind','amount','item','debility','on','reason'].includes(k)),'변화 형식 오류')
+    const seat=seatOf(c,s,x.to)
+    playCheck(['hp','coin','item','debility'].includes(x.kind),'바꿀 수 있는 건 hp·coin·item·debility예요.')
+    // HP goes down only through harm, which the engine rolls.
+    if(x.kind==='hp')playCheck(Number.isInteger(x.amount)&&x.amount>0&&x.amount<=30,'HP는 회복만 적어요. 피해는 harm으로 요청해요.')
+    if(x.kind==='coin')int(x.amount,-1000,1000)
+    if(x.kind==='item')int(x.amount,-10,10)
+    const change={seat,kind:x.kind,...(x.amount!=null?{amount:x.amount}:{}),...(x.item!=null?{item:String(x.item)}:{}),
+      ...(x.debility!=null?{debility:String(x.debility)}:{}),...(x.on===false?{on:false}:{}),reason:playText(plainText(x.reason),200,'변화 이유')}
+    changeState(states[seat],change)
+    return change
+  })
+  return {harm:harmOut,changes:changeOut}
 }
 export const factsPerReply=3
 
 // Apply one GM reply. The state before it is kept so 다시 받기 can replace
 // the words without touching dice or spent questions.
-export function applyGm(c,s,reply){
+export function applyGm(c,s,reply,random=Math.random){
   const {play}=s
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
-    effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
+    effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null,
+    state:structuredClone(stateOf(s)),xp:{...play.xp}}
   const kind=play.pending.kind
   const who=play.pending.from==='friend'?'friend':'me'
   const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
@@ -282,21 +377,48 @@ export function applyGm(c,s,reply){
     const pc=s.started.pcs.find(p=>p.seat===who)
     const {found}=reply.move
     const {stat}=reply.move
+    // A debility takes 1 off that ability's modifier while it lasts.
+    const weak=debilityPenalty(stateOf(s)[who],stat)
     play.action={id:nextId(play,'a'),move:found.id,label:found.label,who,stat,
-      statLabel:sheetKit(s.started.build).labels[stat],mod:pc.mods[stat]??0,reason:reply.move.reason,stage:'roll'}
+      statLabel:sheetKit(s.started.build).labels[stat]+(weak?' (약화 −1)':''),mod:(pc.mods[stat]??0)-weak,reason:reply.move.reason,stage:'roll'}
     line.action=play.action.id
   }else if(kind==='answer'){
     const a=play.action
     a.stage='choose'
     if(a.asked.length>=a.asks)finishAction(play,movesFor({build:s.started.build}).find(m=>m.id===a.move))
   }else if(kind==='result'||kind==='miss')finishAction(play)
+  // The engine rolls the GM's harm and applies the other changes after the
+  // GM's words, each on its own line.
+  const st=stateOf(s),hit=[]
+  for(const h of reply.harm||[]){
+    const n=Number(h.die.slice(1))
+    const r=changeState(st[h.seat],{kind:'harm',die:h.die,roll:1+Math.floor(random()*n),bonus:h.bonus,piercing:h.piercing,ignoreArmor:h.ignoreArmor})
+    engineLine(s,h.seat,{kind:'harm',text:r.text+' · '+h.reason})
+    hit.push(h.seat)
+  }
+  for(const x of reply.changes||[])engineLine(s,x.seat,{kind:x.kind,text:changeState(st[x.seat],x).text+' · '+x.reason})
+  // HP at 0 opens 마지막 숨 before anything else; a move just asked for waits.
+  if(hit.length&&play.action?.stage==='roll'&&play.action.move!=='lastBreath'&&hit.some(x=>st[x].hp===0)){
+    delete line.action
+    play.action=null
+  }
+  breathCheck(s,hit)
+}
+// The last GM reply can be asked again while only engine lines follow it.
+function redoOpen(play){
+  const u=play.undo
+  if(!u||play.wait!=='me')return false
+  const i=play.feed.findIndex(m=>m.id===u.line)
+  return i>=0&&play.feed.slice(i+1).every(m=>m.change)
 }
 
 // 다시 받기 for the last GM reply only, before anyone answered it.
 export function undoGm(s){
   const {play}=s,u=play.undo
-  playCheck(u&&play.feed.at(-1)?.id===u.line&&play.wait==='me','다시 받을 수 있는 건 아직 아무도 답하지 않은 마지막 GM 발언이에요.')
-  play.feed.pop()
+  playCheck(redoOpen(play),'다시 받을 수 있는 건 아직 아무도 답하지 않은 마지막 GM 발언이에요.')
+  play.feed.splice(play.feed.findIndex(m=>m.id===u.line))
+  if(u.state)play.state=u.state
+  if(u.xp)play.xp=u.xp
   play.facts.length=u.facts
   play.wait=u.wait;play.pending=u.pending;play.action=u.action
   // A forward granted by the undone answer goes with it.
@@ -344,14 +466,37 @@ export function closeSession(c,p){
   delete play.paused
   s.close={at:Date.now(),settle:Object.entries(play.xp).map(([seat,xp])=>({seat,xp})),
     ...(questions.length?{endQuestions:questions.map((q,i)=>({q,yes:!!answers[i]}))}:{})}
+  const me=s.started.pcs.find(x=>x.seat==='me').sheet
+  const fresh=()=>{if(!c.progress||c.progress.pc!==pcKey(me))c.progress={pc:pcKey(me),level:1,xp:0,advances:[]}}
   if(questions.length&&play.xp.me){
-    const me=s.started.pcs.find(x=>x.seat==='me').sheet
-    if(!c.progress||c.progress.pc!==pcKey(me))c.progress={pc:pcKey(me),level:1,xp:0,advances:[]}
+    fresh()
     c.progress.xp+=play.xp.me
     s.close.applied=true
   }
+  // HP, coin and consumables go on to the next session of the same PC.
+  const st=play.state||{}
+  if(st.me){fresh();c.progress.state=structuredClone(st.me)}
+  const friend=s.started.pcs.find(x=>x.seat==='friend')
+  if(st.friend&&friend)c.friendState={pc:pcKey(friend.sheet),state:structuredClone(st.friend)}
   delete play.undo
   return s
+}
+
+// The table may set a value by hand (a purchase, a rest, a correction).
+// It never rolls and never opens 마지막 숨; the line says it was by hand.
+export function playAdjust(c,p){
+  const s=playSession(c,p.session),{play}=s
+  playCheck(play.wait==='me'&&!actionOpen(play.action),'GM의 응답이나 판정을 먼저 마무리해 주세요.')
+  pausedCheck(s)
+  const st=stateOf(s)
+  playCheck(['me','friend'].includes(p.seat)&&st[p.seat],'조정할 PC를 확인해 주세요.')
+  playCheck(['hp','coin','item','debility'].includes(p.kind),'조정할 항목을 확인해 주세요.')
+  const reason=p.reason==null||p.reason===''?'':playText(p.reason,200,'조정 이유')
+  const change={kind:p.kind,...(p.amount!=null?{amount:Number(p.amount)}:{}),...(p.item!=null?{item:String(p.item)}:{}),
+    ...(p.debility!=null?{debility:String(p.debility)}:{}),...(p.on===false?{on:false}:{})}
+  const r=changeState(st[p.seat],change)
+  engineLine(s,p.seat,{kind:p.kind,text:r.text+' · 직접 조정'+(reason?' · '+reason:'')})
+  delete play.undo
 }
 
 // Level up keeps the level-1 sheet as written and records each step.
@@ -487,9 +632,10 @@ export function playView(s){
     actions:play.actions.filter(x=>x.dice&&!x.void).slice(-8).map(({id,label,statLabel,mod,dice,total,tier})=>({id,label,statLabel,mod,dice,total,tier})),
     endQuestions:sessionEndQuestions[familyOf(started.build)]||[],
     moves:movesFor({build:started.build}).map(({id,label})=>({id,label})),
-    canRedo:!!play.undo&&play.feed.at(-1)?.id===play.undo.line&&play.wait==='me',
+    canRedo:redoOpen(play),
+    state:stateOf(s,false),debilities:debilityList.map(({id,label,stat})=>({id,label,stat})),
     action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,
-      damage:a.damage,bands:(({strong,weak,damage})=>({strong,weak,...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
+      damage:a.damage,bands:(({strong,weak,miss,damage})=>({strong,weak,...(miss?{miss}:{}),...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
       asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
     ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
       ...(s.close.recap?{recap:s.close.recap}:{})}}:{})}
