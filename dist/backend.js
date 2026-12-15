@@ -1660,11 +1660,14 @@ export function gmInput(c,s){
   const def=x=>defs.find(m=>m.id===x.move)
   const who=speakers(c,s)
   // A reply or table question names the PC whose line it answers.
-  const {from,...task}=play.pending
+  const {from,harm,...task}=play.pending
+  // After harm, the GM gets what the engine rolled and tells it from there.
+  if(harm)task.harm=harm.map(({seat,die,roll,bonus,armor,taken,from:hpFrom,to,max,reason})=>({pc:who[seat],die,roll,
+    ...(bonus?{bonus}:{}),armor,taken,hp:hpFrom+' → '+to+' / '+max,...(to===0?{fallen:true}:{}),...(taken===0?{blocked:true}:{}),reason}))
   return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
-    task:{...task,...(['reply','table'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
+    task:{...task,...(['reply','table','harm'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
     ...(a?{action:{move:a.label,stat:a.statLabel,who:who[a.who],reason:a.reason,
       ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
       outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
@@ -1699,6 +1702,9 @@ export function parseGm(c,s,data){
   const known=new Set(s.play.facts.map(f=>f.text))
   const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
   const {harm,changes}=parseStateChanges(c,s,data,kind)
+  // Harm is rolled before its result is told, so the reply that asks for it
+  // stops at the blow and asks for nothing else.
+  playCheck(!harm.length||!move,'피해를 요청한 응답에서는 판정을 함께 요청하지 않아요. 피해 결과를 받은 뒤에 이어 가요.')
   return {say,facts:kept,move,harm,changes,...(note?{note}:{})}
 }
 // Harm and other sheet changes the GM asks the engine to make. The GM names
@@ -1709,7 +1715,8 @@ function parseStateChanges(c,s,data,kind){
   const harm=data.harm??[],changes=data.changes??[]
   playCheck(Array.isArray(harm)&&harm.length<=harmLimit&&Array.isArray(changes)&&changes.length<=changeLimit,'피해·변화 목록 오류')
   if(!harm.length&&!changes.length)return {harm:[],changes:[]}
-  playCheck(['reply','result','miss'].includes(kind),'지금은 피해나 수치 변화를 요청할 수 없어요.')
+  playCheck(['reply','result','miss','harm'].includes(kind),'지금은 피해나 수치 변화를 요청할 수 없어요.')
+  playCheck(kind!=='harm'||!harm.length,'엔진이 굴린 피해를 이야기로 옮길 차례예요. 새 피해는 다음 장면에서 요청해요.')
   const states=structuredClone(stateOf(s))
   const int=(v,lo,hi)=>v==null?0:(playCheck(Number.isInteger(v)&&v>=lo&&v<=hi,'수치 범위를 확인해 주세요.'),v)
   const harmOut=harm.map(h=>{
@@ -1745,7 +1752,8 @@ export function applyGm(c,s,reply,random=Math.random){
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null,
     state:structuredClone(stateOf(s)),xp:{...play.xp}}
   const kind=play.pending.kind
-  const who=play.pending.from==='friend'?'friend':'me'
+  const from=play.pending.from
+  const who=from==='friend'?'friend':'me'
   const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
@@ -1769,18 +1777,20 @@ export function applyGm(c,s,reply,random=Math.random){
   // GM's words, each on its own line.
   const st=stateOf(s),hit=[]
   for(const h of reply.harm||[]){
-    const n=Number(h.die.slice(1))
-    const r=changeState(st[h.seat],{kind:'harm',die:h.die,roll:1+Math.floor(random()*n),bonus:h.bonus,piercing:h.piercing,ignoreArmor:h.ignoreArmor})
+    const n=Number(h.die.slice(1)),roll=1+Math.floor(random()*n)
+    const r=changeState(st[h.seat],{kind:'harm',die:h.die,roll,bonus:h.bonus,piercing:h.piercing,ignoreArmor:h.ignoreArmor})
     engineLine(s,h.seat,{kind:'harm',text:r.text+' · '+h.reason})
-    hit.push(h.seat)
+    hit.push({seat:h.seat,die:h.die,roll,bonus:h.bonus,armor:r.armor,taken:r.taken,from:r.from,to:r.to,max:st[h.seat].maxHp,reason:h.reason})
   }
   for(const x of reply.changes||[])engineLine(s,x.seat,{kind:x.kind,text:changeState(st[x.seat],x).text+' · '+x.reason})
-  // HP at 0 opens 마지막 숨 before anything else; a move just asked for waits.
-  if(hit.length&&play.action?.stage==='roll'&&play.action.move!=='lastBreath'&&hit.some(x=>st[x].hp===0)){
-    delete line.action
-    play.action=null
+  // The GM tells the harm only after the engine rolled it: the turn goes
+  // back to the GM with the numbers, and 마지막 숨 waits for that telling.
+  if(hit.length){
+    play.wait='gm'
+    play.pending={kind:'harm',from:from||before.action?.who||'me',harm:hit}
+    return
   }
-  breathCheck(s,hit)
+  if(kind==='harm')breathCheck(s,play.undo.pending.harm.map(h=>h.seat))
 }
 // The last GM reply can be asked again while only engine lines follow it.
 function redoOpen(play){
@@ -2959,6 +2969,7 @@ opening=opening의 장면을 보여 주고 firstQuestion을 너의 말투로 묻
 reply=방금 발언에 반응한다. 행동 → 바깥 결과 / 대사 → 듣는 NPC의 반응 / 관찰 → 지각할 수 있는 정보 / 이동 → 도착과 환경 / 질문 → 알 수 있는 답이나 단서. 의도가 불분명하면 한 가지만 되묻는다.
 answer=action에서 고른 질문 task.question에 장면 안의 정보로 정직하게 답한다.
 result=엔진이 굴린 결과를 이야기로 옮긴다. <judgment>를 따른다.
+harm=엔진이 굴린 피해(task.harm)를 이야기로 옮긴다. <state>를 따른다.
 table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행자로서 답한다. facts는 비운다.
 - 현재 입력의 대상을 건너뛰고 다른 사건을 진행하지 않는다.
 </routing>
@@ -2980,12 +2991,15 @@ table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행
 <state>
 pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armor + coin + load(짐/하중) + items(남은 소모품) + debilities(약화).
 - 수치를 지어내거나 say에 숫자로 바꿔 쓰지 않는다. 바꿀 일이 생기면 harm이나 changes로 엔진에 맡긴다. 엔진이 굴리고 계산한 줄이 네 발언 뒤에 붙는다.
-- PC가 다치면 harm에 맞은 PC(to=pc 이름표)와 적의 피해 주사위(die)를 쓴다. 엔진이 굴려 장갑을 빼고 HP를 줄인다. say에는 맞았다는 것까지만 쓰고 얼마나 다쳤는지는 쓰지 않는다.
+- PC가 다칠 상황이면 harm에 맞을 PC(to=pc 이름표)와 적의 피해 주사위(die)를 쓴다. 순서는 엔진이 먼저, 묘사가 나중이다.
+  1) harm을 요청하는 응답의 say는 공격이 닥치는 순간에서 멈춘다. 맞았는지, 막았는지, 얼마나 다쳤는지 쓰지 않는다. 이 응답에서는 move를 요청하지 않는다.
+  2) 엔진이 굴려 장갑을 빼고 HP를 줄인다.
+  3) 바로 다음 차례(task.kind=harm)에 task.harm으로 결과가 온다. taken(실제 피해)과 hp를 그대로 이야기로 옮긴다. blocked면 장갑이 막아 낸 장면, 작은 taken은 스친 상처, 큰 taken은 깊은 상처, fallen이면 쓰러지는 장면이다. 숫자는 say에 쓰지 않는다. 그다음 PC에게 묻는다.
   die=d4 약함·작은 것 / d6 보통 / d8 위험 / d10 거대함 / d12 압도적. bonus=강한 일격의 추가 피해, piercing=장갑 관통, ignoreArmor=장갑 무시(독·낙하·마법).
 - changes: hp=회복(양수만) / coin=소지금 증감 / item=소모품 사용(-1)이나 보충 / debility=약화(weak 약함·shaky 떨림·sick 병듦·stunned 멍함·confused 혼란·scarred 흉터, on=false면 풀림).
   플레이어가 쓰겠다고 한 것, 판정 결과가 정한 것(사격 부분 성공의 탄약 등), 실제로 얻거나 잃은 것만 넣는다.
 - hp가 0이 되면 엔진이 마지막 숨을 연다. 너는 그 판정을 요청하지 않고, 결과가 오면 그대로 이야기로 옮긴다. down이 있는 PC는 쓰러진 상태다.
-- opening·answer·table에서는 harm과 changes를 쓰지 않는다.
+- opening·answer·table에서는 harm과 changes를 쓰지 않는다. harm 차례에는 새 harm을 쓰지 않는다.
 </state>
 
 <voice>
@@ -3231,16 +3245,41 @@ function providerFailure(error){
   return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
 }
 
-// A short, safe reason for a rejected reply. Our own check messages are
-// Korean sentences. Broken JSON that never reaches its closing brace was
-// most likely cut by the output cap, which 응답 설정 can raise.
-export function problemOf(error,raw,cap){
-  if(typeof raw!=='string'||!raw.trim())return '빈 응답'
-  if(error instanceof SyntaxError){
-    const text=raw.trim().replace(/\s*```\s*$/,'')
-    return text.endsWith('}')?'JSON 형식 오류':'응답이 중간에 끊김 · 출력 한도 '+cap+' 토큰'
+// Where the JSON object that starts at `start` closes, counting braces
+// outside strings; -1 when the text ends first.
+function jsonEnd(text,start){
+  let depth=0,quoted=false,escaped=false
+  for(let i=start;i<text.length;i++){
+    const ch=text[i]
+    if(quoted){
+      if(escaped)escaped=false
+      else if(ch==='\\')escaped=true
+      else if(ch==='"')quoted=false
+    }else if(ch==='"')quoted=true
+    else if(ch==='{')depth++
+    else if(ch==='}'&&--depth===0)return i
   }
-  return /[가-힣]/.test(error?.message||'')?String(error.message).slice(0,120):'JSON 형식 오류'
+  return -1
+}
+const replyProblem=problem=>Object.assign(Error(problem),{problem})
+// Reads the reply's JSON. A complete object with a stray sentence before
+// or after it is still the answer. A reply that ends before its object
+// closes was cut, most likely by the output cap.
+export function readReply(raw){
+  if(typeof raw!=='string'||!raw.trim())throw replyProblem('빈 응답')
+  const text=raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')
+  try{return JSON.parse(text)}catch{}
+  const start=text.indexOf('{')
+  if(start<0)throw replyProblem('JSON이 없는 응답')
+  const end=jsonEnd(text,start)
+  if(end<0)throw replyProblem('끊김')
+  try{return JSON.parse(text.slice(start,end+1))}catch{throw replyProblem('JSON 형식 오류')}
+}
+// A short, safe reason for a rejected reply. Our own check messages are
+// Korean sentences; anything else is reported as broken JSON.
+export function problemOf(error,cap){
+  if(error?.problem)return error.problem==='끊김'?'응답이 중간에 끊김 · 출력 한도 '+cap+' 토큰':error.problem
+  return !(error instanceof SyntaxError)&&/[가-힣]/.test(error?.message||'')?String(error.message).slice(0,120):'JSON 형식 오류'
 }
 
 // Play tasks share the settings of the preparation task closest to them.
@@ -3269,10 +3308,10 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
     job.report('check',attempt,options.parameters.model)
     const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
     try{
-      return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
+      return parse(readReply(raw))
     }catch(error){
       // What was wrong goes back to the model, and to the table if both fail.
-      lastProblem=problemOf(error,raw,options.parameters.max_tokens)
+      lastProblem=problemOf(error,options.parameters.max_tokens)
       messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다('+lastProblem+'). '+(/끊김/.test(lastProblem)?'긴 글을 줄여서 JSON을 끝까지 닫아 줘.':'이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.')})
     }
   }

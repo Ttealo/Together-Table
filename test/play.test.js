@@ -490,16 +490,32 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   assert.equal(changeState(guard,{kind:'harm',die:'d6',roll:2}).text,'피해 d6 → 2 − 장갑 2 = 0 · 장갑이 막음 · HP 10 그대로')
   assert.match(lines[1].text,/소지금 -2/)
 
-  // 다시 받기는 엔진 줄과 수치도 되돌린다.
+  // 엔진이 먼저 굴리고, GM은 그 값을 받은 다음 차례에 묘사한다.
+  assert.deepEqual([saved().play.wait,saved().play.pending.kind,f.session('s01').play.canRedo],['gm','harm',false])
+  f.answers.push({say:'곤봉이 또 날아온다.',facts:[],harm:[{to:'리안(하늘)',die:'d4',reason:'두 번째'}]},
+    {say:'곤봉이 어깨를 스친다. 어떻게 할래?',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.prompts.at(-1).at(-1).content,/엔진이 굴린 피해를 이야기로 옮길 차례/)
+  const told=f.prompts.at(-1).at(-2).content
+  assert.match(told,/"kind":"harm"/)
+  assert.match(told,new RegExp('"pc":"리안\\(하늘\\)","die":"d6","roll":6,"armor":'+armor+',"taken":'+(6-armor)+',"hp":"19 → '+(13+armor)+' / 19"'))
+  assert.match(f.prompts.at(-1)[0].content,/공격이 닥치는 순간에서 멈춘다/)
+  assert.equal(saved().play.wait,'me')
+  // 다시 받기는 묘사만 새로 받고, 굴린 피해는 그대로 둔다.
   assert.equal(f.session('s01').play.canRedo,true)
-  f.answers.push({say:'경비가 머뭇거린다.',facts:[]})
+  f.answers.push({say:'곤봉이 어깨에 박힌다.',facts:[]})
   await f.send('playGm',{session:'s01',again:true})
   st=saved().play.state
-  assert.deepEqual([st.me.hp,st.me.coin,st.me.debilities],[19,view.coins,[]])
-  assert.equal(saved().play.feed.filter(m=>m.change).length,0)
+  assert.deepEqual([st.me.hp,st.me.coin,saved().play.feed.filter(m=>m.change).length,saved().play.feed.at(-1).text],[13+armor,view.coins-2,3,'곤봉이 어깨에 박힌다.'])
+  // 피해를 요청하면서 판정을 함께 요청할 수는 없다.
+  await f.send('playSay',{session:'s01',text:'물러선다'})
+  f.answers.push({say:'곤봉이 온다.',facts:[],move:{id:'defy',stat:'dex',reason:'피하기'},harm:[{to:'리안(하늘)',die:'d4',reason:'곤봉'}]},{say:'경비가 지켜본다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.prompts.at(-1).at(-1).content,/판정을 함께 요청하지 않아요/)
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'hp',amount:6-armor})
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'coin',amount:2})
 
   // 약화가 있으면 그 능력치 판정이 −1.
-  await f.send('playAdjust',{session:'s01',seat:'me',kind:'debility',debility:'weak'})
   await f.send('playSay',{session:'s01',text:'칼을 휘두른다'})
   f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'공격'}})
   await f.send('playGm',{session:'s01'})
@@ -513,6 +529,10 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   f.answers.push({say:'뒤에서 거대한 바위가 떨어진다.',facts:[],harm:[{to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true,reason:'바위'},{to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true,reason:'두 번째 바위'}]})
   f.dice.push(0.99,0.99)
   await f.send('playGm',{session:'s01'})
+  assert.deepEqual([saved().play.state.me.hp,saved().play.action,saved().play.pending.harm.at(-1).to],[0,null,0])
+  f.answers.push({say:'바위에 깔려 숨이 멎어 간다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.match(JSON.stringify(f.latest()),/"fallen":true/)
   let a=saved().play.action
   assert.deepEqual([saved().play.state.me.hp,a.move,a.who,a.stage,saved().play.wait],[0,'lastBreath','me','roll','me'])
   assert.equal(f.session('s01').play.action.bands.miss,'죽음이 데려간다')

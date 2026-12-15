@@ -23,11 +23,12 @@ function reply(messages){
   if(sys.includes('이번 회차를 진행하는 GM이다.')){
     const k=last.task.kind
     if(k==='opening')return {say:'두 번째 막배가 나루에 닿는다. '+(last.firstQuestion||'무엇이 보여?'),facts:['막배가 두 번 나루에 닿았다.']}
+    if(k==='harm')return {say:last.task.harm.map(h=>h.blocked?'검표원의 곤봉이 '+h.pc+'의 갑옷에 막혀 튕겨 나간다.':h.fallen?h.pc+'가 쓰러진다.':'검표원의 곤봉이 '+h.pc+'의 어깨를 스친다.').join(' ')+' 어떻게 할래?',facts:[]}
     if(k==='table')return {say:'그건 진행자로서 답할게. 판정은 그대로야.',facts:[]}
     if(k==='answer')return {say:'두 번째 배의 그림자에는 난간이 없어. 검표소 지붕에서 똑똑 소리가 나.',facts:['두 번째 배의 그림자에는 난간이 없다.']}
     if(k==='result'&&last.action?.tier==='miss')return {say:'물이 발목까지 차오른다. 어떻게 할래?',facts:['나루에 물이 차오른다.']}
     if(k==='result')return {say:(last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome)+(last.action.damage?' 피해 '+last.action.damage+'.':''),facts:[],
-      ...(last.action.tier==='weak'?{harm:[{to:last.task.from||last.pcs[0].pc,die:'d6',reason:'검표원의 반격'}],changes:[{to:last.pcs[0].pc,kind:'coin',amount:-3,reason:'떨어뜨린 동전'}]}:{}),
+      ...(last.action.tier==='weak'?{say:'해내긴 했는데 검표원이 곤봉을 치켜든다.',harm:[{to:last.task.from||last.pcs[0].pc,die:'d6',reason:'검표원의 반격'}],changes:[{to:last.pcs[0].pc,kind:'coin',amount:-3,reason:'떨어뜨린 동전'}]}:{}),
       ...(last.action.damage?{note:'엔진이 굴린 피해 '+last.action.damage+'를 반영했어요.'}:{})}
     const text=last.recent.at(-1)?.text||''
     if(/칼|공격|휘두/.test(text)&&last.moves.length)return {say:'검표원에게 칼을 휘두르는 거지? 대결이야.',facts:[],move:{id:'hack',reason:'검표원을 공격한다'}}

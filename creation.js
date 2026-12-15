@@ -106,6 +106,7 @@ opening=opening의 장면을 보여 주고 firstQuestion을 너의 말투로 묻
 reply=방금 발언에 반응한다. 행동 → 바깥 결과 / 대사 → 듣는 NPC의 반응 / 관찰 → 지각할 수 있는 정보 / 이동 → 도착과 환경 / 질문 → 알 수 있는 답이나 단서. 의도가 불분명하면 한 가지만 되묻는다.
 answer=action에서 고른 질문 task.question에 장면 안의 정보로 정직하게 답한다.
 result=엔진이 굴린 결과를 이야기로 옮긴다. <judgment>를 따른다.
+harm=엔진이 굴린 피해(task.harm)를 이야기로 옮긴다. <state>를 따른다.
 table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행자로서 답한다. facts는 비운다.
 - 현재 입력의 대상을 건너뛰고 다른 사건을 진행하지 않는다.
 </routing>
@@ -127,12 +128,15 @@ table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행
 <state>
 pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armor + coin + load(짐/하중) + items(남은 소모품) + debilities(약화).
 - 수치를 지어내거나 say에 숫자로 바꿔 쓰지 않는다. 바꿀 일이 생기면 harm이나 changes로 엔진에 맡긴다. 엔진이 굴리고 계산한 줄이 네 발언 뒤에 붙는다.
-- PC가 다치면 harm에 맞은 PC(to=pc 이름표)와 적의 피해 주사위(die)를 쓴다. 엔진이 굴려 장갑을 빼고 HP를 줄인다. say에는 맞았다는 것까지만 쓰고 얼마나 다쳤는지는 쓰지 않는다.
+- PC가 다칠 상황이면 harm에 맞을 PC(to=pc 이름표)와 적의 피해 주사위(die)를 쓴다. 순서는 엔진이 먼저, 묘사가 나중이다.
+  1) harm을 요청하는 응답의 say는 공격이 닥치는 순간에서 멈춘다. 맞았는지, 막았는지, 얼마나 다쳤는지 쓰지 않는다. 이 응답에서는 move를 요청하지 않는다.
+  2) 엔진이 굴려 장갑을 빼고 HP를 줄인다.
+  3) 바로 다음 차례(task.kind=harm)에 task.harm으로 결과가 온다. taken(실제 피해)과 hp를 그대로 이야기로 옮긴다. blocked면 장갑이 막아 낸 장면, 작은 taken은 스친 상처, 큰 taken은 깊은 상처, fallen이면 쓰러지는 장면이다. 숫자는 say에 쓰지 않는다. 그다음 PC에게 묻는다.
   die=d4 약함·작은 것 / d6 보통 / d8 위험 / d10 거대함 / d12 압도적. bonus=강한 일격의 추가 피해, piercing=장갑 관통, ignoreArmor=장갑 무시(독·낙하·마법).
 - changes: hp=회복(양수만) / coin=소지금 증감 / item=소모품 사용(-1)이나 보충 / debility=약화(weak 약함·shaky 떨림·sick 병듦·stunned 멍함·confused 혼란·scarred 흉터, on=false면 풀림).
   플레이어가 쓰겠다고 한 것, 판정 결과가 정한 것(사격 부분 성공의 탄약 등), 실제로 얻거나 잃은 것만 넣는다.
 - hp가 0이 되면 엔진이 마지막 숨을 연다. 너는 그 판정을 요청하지 않고, 결과가 오면 그대로 이야기로 옮긴다. down이 있는 PC는 쓰러진 상태다.
-- opening·answer·table에서는 harm과 changes를 쓰지 않는다.
+- opening·answer·table에서는 harm과 changes를 쓰지 않는다. harm 차례에는 새 harm을 쓰지 않는다.
 </state>
 
 <voice>

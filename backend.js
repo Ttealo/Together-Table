@@ -97,16 +97,41 @@ function providerFailure(error){
   return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
 }
 
-// A short, safe reason for a rejected reply. Our own check messages are
-// Korean sentences. Broken JSON that never reaches its closing brace was
-// most likely cut by the output cap, which 응답 설정 can raise.
-export function problemOf(error,raw,cap){
-  if(typeof raw!=='string'||!raw.trim())return '빈 응답'
-  if(error instanceof SyntaxError){
-    const text=raw.trim().replace(/\s*```\s*$/,'')
-    return text.endsWith('}')?'JSON 형식 오류':'응답이 중간에 끊김 · 출력 한도 '+cap+' 토큰'
+// Where the JSON object that starts at `start` closes, counting braces
+// outside strings; -1 when the text ends first.
+function jsonEnd(text,start){
+  let depth=0,quoted=false,escaped=false
+  for(let i=start;i<text.length;i++){
+    const ch=text[i]
+    if(quoted){
+      if(escaped)escaped=false
+      else if(ch==='\\')escaped=true
+      else if(ch==='"')quoted=false
+    }else if(ch==='"')quoted=true
+    else if(ch==='{')depth++
+    else if(ch==='}'&&--depth===0)return i
   }
-  return /[가-힣]/.test(error?.message||'')?String(error.message).slice(0,120):'JSON 형식 오류'
+  return -1
+}
+const replyProblem=problem=>Object.assign(Error(problem),{problem})
+// Reads the reply's JSON. A complete object with a stray sentence before
+// or after it is still the answer. A reply that ends before its object
+// closes was cut, most likely by the output cap.
+export function readReply(raw){
+  if(typeof raw!=='string'||!raw.trim())throw replyProblem('빈 응답')
+  const text=raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')
+  try{return JSON.parse(text)}catch{}
+  const start=text.indexOf('{')
+  if(start<0)throw replyProblem('JSON이 없는 응답')
+  const end=jsonEnd(text,start)
+  if(end<0)throw replyProblem('끊김')
+  try{return JSON.parse(text.slice(start,end+1))}catch{throw replyProblem('JSON 형식 오류')}
+}
+// A short, safe reason for a rejected reply. Our own check messages are
+// Korean sentences; anything else is reported as broken JSON.
+export function problemOf(error,cap){
+  if(error?.problem)return error.problem==='끊김'?'응답이 중간에 끊김 · 출력 한도 '+cap+' 토큰':error.problem
+  return !(error instanceof SyntaxError)&&/[가-힣]/.test(error?.message||'')?String(error.message).slice(0,120):'JSON 형식 오류'
 }
 
 // Play tasks share the settings of the preparation task closest to them.
@@ -135,10 +160,10 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
     job.report('check',attempt,options.parameters.model)
     const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
     try{
-      return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
+      return parse(readReply(raw))
     }catch(error){
       // What was wrong goes back to the model, and to the table if both fail.
-      lastProblem=problemOf(error,raw,options.parameters.max_tokens)
+      lastProblem=problemOf(error,options.parameters.max_tokens)
       messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다('+lastProblem+'). '+(/끊김/.test(lastProblem)?'긴 글을 줄여서 JSON을 끝까지 닫아 줘.':'이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.')})
     }
   }

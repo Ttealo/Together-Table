@@ -282,11 +282,14 @@ export function gmInput(c,s){
   const def=x=>defs.find(m=>m.id===x.move)
   const who=speakers(c,s)
   // A reply or table question names the PC whose line it answers.
-  const {from,...task}=play.pending
+  const {from,harm,...task}=play.pending
+  // After harm, the GM gets what the engine rolled and tells it from there.
+  if(harm)task.harm=harm.map(({seat,die,roll,bonus,armor,taken,from:hpFrom,to,max,reason})=>({pc:who[seat],die,roll,
+    ...(bonus?{bonus}:{}),armor,taken,hp:hpFrom+' → '+to+' / '+max,...(to===0?{fallen:true}:{}),...(taken===0?{blocked:true}:{}),reason}))
   return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
-    task:{...task,...(['reply','table'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
+    task:{...task,...(['reply','table','harm'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
     ...(a?{action:{move:a.label,stat:a.statLabel,who:who[a.who],reason:a.reason,
       ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
       outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
@@ -321,6 +324,9 @@ export function parseGm(c,s,data){
   const known=new Set(s.play.facts.map(f=>f.text))
   const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
   const {harm,changes}=parseStateChanges(c,s,data,kind)
+  // Harm is rolled before its result is told, so the reply that asks for it
+  // stops at the blow and asks for nothing else.
+  playCheck(!harm.length||!move,'피해를 요청한 응답에서는 판정을 함께 요청하지 않아요. 피해 결과를 받은 뒤에 이어 가요.')
   return {say,facts:kept,move,harm,changes,...(note?{note}:{})}
 }
 // Harm and other sheet changes the GM asks the engine to make. The GM names
@@ -331,7 +337,8 @@ function parseStateChanges(c,s,data,kind){
   const harm=data.harm??[],changes=data.changes??[]
   playCheck(Array.isArray(harm)&&harm.length<=harmLimit&&Array.isArray(changes)&&changes.length<=changeLimit,'피해·변화 목록 오류')
   if(!harm.length&&!changes.length)return {harm:[],changes:[]}
-  playCheck(['reply','result','miss'].includes(kind),'지금은 피해나 수치 변화를 요청할 수 없어요.')
+  playCheck(['reply','result','miss','harm'].includes(kind),'지금은 피해나 수치 변화를 요청할 수 없어요.')
+  playCheck(kind!=='harm'||!harm.length,'엔진이 굴린 피해를 이야기로 옮길 차례예요. 새 피해는 다음 장면에서 요청해요.')
   const states=structuredClone(stateOf(s))
   const int=(v,lo,hi)=>v==null?0:(playCheck(Number.isInteger(v)&&v>=lo&&v<=hi,'수치 범위를 확인해 주세요.'),v)
   const harmOut=harm.map(h=>{
@@ -367,7 +374,8 @@ export function applyGm(c,s,reply,random=Math.random){
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null,
     state:structuredClone(stateOf(s)),xp:{...play.xp}}
   const kind=play.pending.kind
-  const who=play.pending.from==='friend'?'friend':'me'
+  const from=play.pending.from
+  const who=from==='friend'?'friend':'me'
   const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
@@ -391,18 +399,20 @@ export function applyGm(c,s,reply,random=Math.random){
   // GM's words, each on its own line.
   const st=stateOf(s),hit=[]
   for(const h of reply.harm||[]){
-    const n=Number(h.die.slice(1))
-    const r=changeState(st[h.seat],{kind:'harm',die:h.die,roll:1+Math.floor(random()*n),bonus:h.bonus,piercing:h.piercing,ignoreArmor:h.ignoreArmor})
+    const n=Number(h.die.slice(1)),roll=1+Math.floor(random()*n)
+    const r=changeState(st[h.seat],{kind:'harm',die:h.die,roll,bonus:h.bonus,piercing:h.piercing,ignoreArmor:h.ignoreArmor})
     engineLine(s,h.seat,{kind:'harm',text:r.text+' · '+h.reason})
-    hit.push(h.seat)
+    hit.push({seat:h.seat,die:h.die,roll,bonus:h.bonus,armor:r.armor,taken:r.taken,from:r.from,to:r.to,max:st[h.seat].maxHp,reason:h.reason})
   }
   for(const x of reply.changes||[])engineLine(s,x.seat,{kind:x.kind,text:changeState(st[x.seat],x).text+' · '+x.reason})
-  // HP at 0 opens 마지막 숨 before anything else; a move just asked for waits.
-  if(hit.length&&play.action?.stage==='roll'&&play.action.move!=='lastBreath'&&hit.some(x=>st[x].hp===0)){
-    delete line.action
-    play.action=null
+  // The GM tells the harm only after the engine rolled it: the turn goes
+  // back to the GM with the numbers, and 마지막 숨 waits for that telling.
+  if(hit.length){
+    play.wait='gm'
+    play.pending={kind:'harm',from:from||before.action?.who||'me',harm:hit}
+    return
   }
-  breathCheck(s,hit)
+  if(kind==='harm')breathCheck(s,play.undo.pending.harm.map(h=>h.seat))
 }
 // The last GM reply can be asked again while only engine lines follow it.
 function redoOpen(play){

@@ -119,6 +119,14 @@ test('닫는 괄호 전에 끊긴 응답은 출력 한도에서 끊겼다고 알
   const broken=await f.send('talk',{...gm,requestId:'bad'})
   assert.match(f.calls[3].messages.at(-1).content,/잘못됐다\(JSON 형식 오류\)/)
   assert.match(broken.error,/\(빈 응답\)/)
+  // 온전한 JSON 앞뒤에 붙은 글은 걷어내고 받는다. 괄호 안의 { } 문자열은 세지 않는다.
+  f.answers.push(()=>'설명입니다.\n{"text":"앞뒤 글 {괄호} 허용 \\" 따옴표"}\n이상입니다.')
+  await f.ok('talk',{...gm,requestId:'extra'})
+  assert.equal(f.c.rooms.gm.messages.at(-1).text,'앞뒤 글 {괄호} 허용 " 따옴표')
+  f.answers.push(()=>'그냥 글만 썼어요.',()=>'{"text":"끝이 없음')
+  const plain=await f.send('talk',{...gm,requestId:'plain'})
+  assert.match(f.calls.at(-1).messages.at(-1).content,/잘못됐다\(JSON이 없는 응답\)/)
+  assert.match(plain.error,/끊김/)
 })
 
 test('다시 받기는 실패한 답변을 보존하고 성공하면 같은 화자의 마지막 답만 교체한다',async()=>{
