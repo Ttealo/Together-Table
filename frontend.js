@@ -469,6 +469,8 @@ export function setup(ctx){
     if(pending==='removeFriend')note.textContent='친구 PC를 지웠어요.'
     if(pending==='deleteTable')note.textContent='모임을 삭제했어요.'
     if(pending==='useVersion')note.textContent=currentPacket.versionId+'번 판을 지금 내용으로 바꿨어요. 이 판만 AI에게 전해요.'
+    if(pending==='submit')note.textContent=c?.status==='제출'?'v'+c.version+' 제출판을 저장했어요. GM 검수를 요청할 수 있어요.':'바뀐 내용이 없어 v'+c?.version+' '+c?.status+' 그대로예요.'
+    if(pending==='save')note.textContent=c?.status==='작성 중'?'초안을 저장했어요.':'바뀐 내용이 없어 v'+c?.version+' '+c?.status+' 그대로예요.'
     if(pending==='playCorrect')note.textContent='정정을 기록했어요. 주사위는 그대로예요.'
     if(pending==='pauseSession')note.textContent='잠시 중단했어요. 언제든 이어서 할 수 있어요.'
     if(pending==='levelUp')note.textContent='레벨을 올렸어요. 다음 회차부터 반영돼요.'
@@ -695,6 +697,13 @@ export function setup(ctx){
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
+      // The review request sits beside the submit button in 준비방 too.
+      if(desk&&['제출','보완 요청'].includes(c.status)){
+        const ask=el('div',null,'tt-review-ask')
+        ask.append(el('small','v'+c.version+' · '+c.status+' · 저장된 제출판과 비밀을 GM에게 보내요.'))
+        button(ask,'GM 검수 요청',()=>send('review'),true)
+        s.append(ask)
+      }
       for(const h of [...c.history].reverse()){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }

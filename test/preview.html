@@ -5,6 +5,9 @@
 import {start} from '../dist/backend.js'
 import {setup} from '../dist/frontend.js'
 let storage,receive,front
+// ?seed=파일.json 으로 미리 만든 모임 자료를 불러온다(시험 전용).
+const seed=new URLSearchParams(location.search).get('seed')
+if(seed&&/^[\w-]+\.json$/.test(seed))storage=await fetch(seed).then(r=>r.json())
 const cards=[{id:'gm',name:'진행자 카엘'},{id:'friend',name:'동료 서리'}]
 // 가짜 정리자는 지금 시트에서 고칠 수 있는 대상만 제안한다(마법사가 아니면 주문 제안을 뺀다).
 function allowed(latest,changes){
@@ -23,8 +26,10 @@ function reply(messages){
     if(k==='table')return {say:'그건 진행자로서 답할게. 판정은 그대로야.',facts:[]}
     if(k==='answer')return {say:'두 번째 배의 그림자에는 난간이 없어. 검표소 지붕에서 똑똑 소리가 나.',facts:['두 번째 배의 그림자에는 난간이 없다.']}
     if(k==='result'&&last.action?.tier==='miss')return {say:'물이 발목까지 차오른다. 어떻게 할래?',facts:['나루에 물이 차오른다.']}
-    if(k==='result')return {say:last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome,facts:[]}
+    if(k==='result')return {say:(last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome)+(last.action.damage?' 피해 '+last.action.damage+'.':''),facts:[],
+      ...(last.action.damage?{note:'엔진이 굴린 피해 '+last.action.damage+'를 반영했어요.'}:{})}
     const text=last.recent.at(-1)?.text||''
+    if(/칼|공격|휘두/.test(text)&&last.moves.length)return {say:'검표원에게 칼을 휘두르는 거지? 대결이야.',facts:[],move:{id:'hack',reason:'검표원을 공격한다'}}
     if(/뛰|건너|피한/.test(text)&&last.moves.length)return {say:'무너지는 다리를 건너는 거지? 재빠르게라면 위험 무릅쓰기, 민첩성이야.',facts:[],move:{id:'defy',stat:'dex',reason:'무너지는 다리를 뛰어 건넌다'}}
     if(/살|비교|본다|봐/.test(text)&&last.moves.length)return {say:'꼼꼼히 살피는 거지? 상황 파악으로 볼게.',facts:[],move:{id:'discern',reason:'두 배를 비교해 살핀다'}}
     return {say:'낯선 아이가 표를 꼭 쥐고 너를 본다. 어떻게 할래?',facts:['낯선 아이가 표를 쥐고 있다.']}

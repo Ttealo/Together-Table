@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {liveSession,startSession,pausedCheck,playCorrect,pauseSession,levelUp,playSay,playRoll,playChoose,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,pausedCheck,playCorrect,pauseSession,levelUp,playSay,playRoll,playChoose,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -216,6 +216,11 @@ export function start(api,{random=Math.random}={}){
     }
     const save=(next,submit=false)=>{
       if(submit)validate(next,[c.friend])
+      // An unchanged sheet keeps its version: pressing again adds nothing.
+      if(JSON.stringify(next)===JSON.stringify(c.draft)&&c.status!=='작성 중'){
+        if(submit&&c.status==='보완 요청'){c.status='제출';log(c.me.name+' · '+next.name+' 시트 다시 제출',true)}
+        return
+      }
       if(c.status==='승인'||c.status==='보완 요청'||c.status==='제출'){
         c.history.push({version:c.version,sheet:c.draft,status:c.status})
         c.version++
@@ -254,7 +259,8 @@ export function start(api,{random=Math.random}={}){
         const old=gmNote(c,p.focus).rev
         check(!old||p.again===true,'이미 GM 원고가 있어요. 다시 맡기거나 내용을 열어 고칠 수 있어요.')
         const {story,title}=storyScope(c,p.focus)
-        const latest={title,story,party:[visible(c.approved),visible(c.friend)].filter(Boolean)}
+        const latest={title,story,party:[[c.me.name,c.approved],[c.player?.name,c.friend]].filter(([,s])=>s).map(([player,s])=>({player,...visible(s)})),
+          moves:(playMoves[kit.rule.family]||[]).map(({label,when,strong,weak})=>({label,when,strong,weak}))}
         const previous=previousSessions(c,p.focus==='adventure'?undefined:p.focus,true)
         if(previous.length)latest.previous=previous
         if(p.focus!=='adventure'){

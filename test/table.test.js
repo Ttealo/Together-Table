@@ -99,7 +99,9 @@ test('서랍 UI에서 생성 → 시트 제출 → GM 승인 → 친구 작성 �
   const click=async text=>{
     const button=[...root.querySelectorAll('button')].find(n=>n.textContent===text)
     assert.ok(button,text);button.click();await tick()
-    assert.equal(root.querySelector('[role=status]').textContent,'')
+    // Only confirmation notes may show; anything else is an error.
+    const status=root.querySelector('[role=status]').textContent
+    assert.ok(status===''||/제출판을 저장했어요/.test(status),status)
   }
   try{
     await tick()

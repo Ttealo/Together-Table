@@ -1299,9 +1299,9 @@ export const playMoves={
       after:'상황 파악의 답에 따라 행동하면 다음 판정 +1'},
     {id:'defy',label:'위험 무릅쓰기',stats:dwStats,when:'위험을 무릅쓰거나 재앙을 피하려 할 때. 근력은 힘으로, 민첩성은 재빠르게, 체력은 버텨서, 지능은 재치로, 지혜는 의지로, 매력은 말과 매력으로',
       strong:'해낸다',weak:'해내지만 GM이 더 나쁜 결과·어려운 선택·대가 중 하나를 제시한다'},
-    {id:'hack',label:'대결',stat:'str',when:'근접한 적과 맞서 공격할 때',
+    {id:'hack',label:'대결',stat:'str',damage:true,when:'근접한 적과 맞서 공격할 때',
       strong:'피해를 주고 반격을 피한다(또는 피해 +1d6을 더 주고 반격을 받는다)',weak:'피해를 주고 적의 반격을 받는다'},
-    {id:'volley',label:'사격',stat:'dex',when:'멀리서 노리고 쏘거나 던질 때',
+    {id:'volley',label:'사격',stat:'dex',damage:true,when:'멀리서 노리고 쏘거나 던질 때',
       strong:'명중해 피해를 준다',weak:'명중하되 위험한 위치로 몰리기·탄약 소모·피해 감소 중 하나를 고른다'},
     {id:'defend',label:'수호',stat:'con',when:'사람이나 물건, 장소를 지킬 때',
       strong:'보호 3점을 얻어 공격 돌리기·대신 받기·반격 등에 쓴다',weak:'보호 1점'},
@@ -1356,6 +1356,9 @@ export function startSession(c,focus,withFriend=true){
       return [k,pc.sheet[k]?kit.modifier(String(score))??null:null]
     }))
     if(g)pc.growth={level:g.level,advances:g.advances.map(({level,stat,move})=>({level,stat,move}))}
+    // The job's base damage die, rolled by the table on a hit.
+    const row=kit.rule.choices?.rows?.find(r=>r.job===pc.sheet.job)
+    if(/^d\d+$/.test(row?.damage||''))pc.damage=row.damage
   }
   const parts=c.scenario?.parts||[]
   s.status='live'
@@ -1375,7 +1378,10 @@ function addFeed(play,entry){
   if(play.feed.length>playKeep.feed)play.feed.splice(0,play.feed.length-playKeep.feed)
   return item
 }
-const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+' = '+a.total
+const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total
+// What the table shows of one engine roll, step by step.
+const rollView=a=>({label:a.label,statLabel:a.statLabel,dice:[...a.dice],mod:a.mod,bonus:a.bonus||0,total:a.total,tier:a.tier,
+  result:tierText(a),...(a.damage?{damage:{...a.damage}}:{})})
 const actionOpen=a=>a&&['roll','choose','answer','result','miss'].includes(a.stage)
 const forwardFor=(play,seat)=>(play.effects||[]).find(e=>e.seat===seat&&!e.used)
 
@@ -1402,8 +1408,16 @@ export function playRoll(c,p,random=Math.random){
   const die=()=>1+Math.floor(random()*6)
   a.dice=[die(),die()]
   settleRoll(s,a)
+  // Damage on a hit is the table's roll too: the job's die, once.
+  const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
+  const die2=s.started.pcs.find(p=>p.seat===a.who)?.damage
+  if(move.damage&&a.tier!=='miss'&&die2){
+    const sides=Number(die2.slice(1))
+    a.damage={die:die2,roll:1+Math.floor(random()*sides)}
+  }
   const sign=a.mod<0?String(a.mod):'+'+a.mod
-  addFeed(play,{role:'table',action:a.id,text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)})
+  addFeed(play,{role:'table',action:a.id,roll:rollView(a),text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
+    (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
   nextAfterRoll(s,a)
 }
 const tierText=a=>a.tier==='miss'?'실패 · 경험치 1':a.asks?'질문 '+a.asks+'개':a.tier==='strong'?'완전한 성공':'부분 성공'
@@ -1428,7 +1442,8 @@ export function playChoose(c,p){
   playCheck(play.wait==='me'&&a?.stage==='choose','고를 질문이 없어요.')
   const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
   if(p.question===null){
-    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+(a.asks-a.asked.length)+'개를 쓰지 않았어요.'})
+    a.unused=a.asks-a.asked.length
+    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+a.unused+'개를 쓰지 않았어요.'})
     finishAction(play,move)
     return
   }
@@ -1443,6 +1458,7 @@ function finishAction(play,move){
   const a=play.action
   if(move?.after&&a.asked?.length)(play.effects??=[]).push({id:nextId(play,'e'),seat:a.who,text:move.after,from:a.id})
   a.stage='done'
+  a.doneAt=play.seq
   play.actions.push(a)
   play.action=null
   play.wait='me'
@@ -1455,21 +1471,30 @@ export function gmInput(c,s){
   const defs=movesFor({build:started.build})
   const moves=defs.map(({id,label,when,stats,strong,weak})=>({id,label,when,strong,weak,...(stats?{stats}:{})}))
   const a=play.action
+  // A judgment that just ended stays in view so the GM does not reopen it.
+  const last=!a&&play.actions.at(-1)
+  const recentDone=last&&!last.void&&last.dice&&play.seq-(last.doneAt??0)<=8
+  const def=x=>defs.find(m=>m.id===x.move)
   return {session:focusLabel(c,s.id),rule:started.rule,pcs:started.pcs,opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
     task:play.pending,moves:play.pending.kind==='reply'?moves:[],
-    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,total:a.total,tier:a.tier,
-      outcome:a.tier&&a.tier!=='miss'?defs.find(m=>m.id===a.move)?.[a.tier]:undefined,
-      questionsLeft:(a.asks||0)-(a.asked?.length||0)}}:{}),
+    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,
+      ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
+      outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
+      ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
+      ...(a.asks?{asked:a.asked.map(i=>def(a).questions[i]),questionsLeft:a.asks-a.asked.length}:{})}}:{}),
+    ...(recentDone?{lastAction:{move:last.label,result:tierText(last),status:'끝난 판정',
+      ...(last.asks?{asked:last.asked.map(i=>def(last).questions[i]),questionsUnused:last.unused||0}:{})}}:{}),
     ...(play.corrections?.length?{corrections:play.corrections.slice(-5).map(({label,reason,text})=>({label,reason,text}))}:{})}
 }
 
 export function parseGm(c,s,data){
   const {kind}=s.play.pending
   const keys=Object.keys(data||{})
-  playCheck(keys.every(k=>['say','facts','move'].includes(k)),'GM 응답 형식 오류')
+  playCheck(keys.every(k=>['say','facts','move','note'].includes(k)),'GM 응답 형식 오류')
   const say=playText(data.say,1500,'GM 발언')
+  const note=data.note==null||data.note===''?'':playText(data.note,300,'테이블 메모')
   const facts=data.facts??[]
   playCheck(Array.isArray(facts)&&facts.length<=5&&(kind!=='table'||!facts.length),'사실 목록 오류')
   for(const f of facts)playText(f,300,'사실')
@@ -1484,8 +1509,12 @@ export function parseGm(c,s,data){
     playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
     move={found,stat,reason:playText(data.move.reason,300,'판정 이유')}
   }
-  return {say,facts:facts.map(f=>f.trim()),move}
+  // Lasting facts only: a few per reply, none the table already holds.
+  const known=new Set(s.play.facts.map(f=>f.text))
+  const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
+  return {say,facts:kept,move,...(note?{note}:{})}
 }
+export const factsPerReply=3
 
 // Apply one GM reply. The state before it is kept so 다시 받기 can replace
 // the words without touching dice or spent questions.
@@ -1494,7 +1523,7 @@ export function applyGm(c,s,reply){
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
   const kind=play.pending.kind
-  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{})})
+  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
@@ -1614,6 +1643,7 @@ export function playCorrect(c,p){
     settleRoll(s,a)
     if(current&&a.asks<a.asked.length){a.mod=before.mod;settleRoll(s,a);playCheck(false,'이미 고른 질문보다 줄일 수 없어요.')}
     if(wasMiss!==(a.tier==='miss'))play.xp[a.who]=Math.max(0,(play.xp[a.who]||0)+(a.tier==='miss'?1:-1))
+    if(a.tier==='miss')delete a.damage
     // A current roll that drops to a miss now waits for the GM's move.
     if(current&&a.tier==='miss'){a.stage='result';play.wait='gm';play.pending={kind:'result',tier:'miss'}}
     text=a.label+' · 수정치 '+before.mod+' → '+a.mod+' · '+before.total+' → '+a.total+(before.tier!==a.tier?' ('+tierText(a)+')':'')
@@ -1706,6 +1736,7 @@ export function playView(s){
     moves:movesFor({build:started.build}).map(({id,label})=>({id,label})),
     canRedo:!!play.undo&&play.feed.at(-1)?.id===play.undo.line&&play.wait==='me',
     action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,
+      damage:a.damage,bands:(({strong,weak,damage})=>({strong,weak,...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
       asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
     ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
       ...(s.close.recap?{recap:s.close.recap}:{})}}:{})}
@@ -2124,7 +2155,12 @@ export async function roomAction(c,p,model,tools){
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
+  // Who plays whom: people and their PCs are named apart. A friend's PC
+  // that exists is shared in its public form.
+  const mine=c.approved||c.draft
+  const party=[{player:c.me.name,pc:mine?.name?{name:mine.name,...(mine.job?{job:mine.job}:{})}:null}]
+  if(c.player)party.push({player:c.player.name,pc:c.friend?tools.visible(c.friend):null})
+  const context={room:option.id,participants,party,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
   // A reflection covers the scenario its messages were about, whichever
   // document is open now: the latest still-open focus tagged in the batch,
@@ -2619,23 +2655,117 @@ const protocol = `투게더 테이블에서 캠페인과 규칙, 시트를 함�
 자연스러운 한국어로 지정한 JSON 객체 하나만 반환한다. 코드 블록, 머리말, 뒤 설명은 생략한다.`
 
 const jobs={
-  play:`이번 회차를 진행하는 GM이다. task.kind에 맞는 이번 응답 하나만 쓰고 다음 결정권자 앞에서 멈춘다.
-opening은 opening의 장면을 보여 주고 firstQuestion을 너의 말투로 묻는다. opening에서는 판정을 요청하지 않는다. firstQuestion이 비었으면 지금 보이는 상황부터 묻는다.
-reply는 방금 발언에 반응한다. 이미 보이는 정보면 답하고, 의도가 불분명하면 한 가지만 되묻고, 행동이 성립하면 상황 변화를 묘사한다. moves의 발동 조건에 맞을 때만 move로 판정을 요청하고 say에서 왜 그 판정인지 짧게 말한다. stats가 있는 액션은 위험을 어떻게 마주하는지에 맞는 능력치 키를 move.stat에 쓴다. 주사위 눈과 결과는 쓰지 않는다.
-answer는 action의 판정에서 고른 질문 task.question에 정직하게 답한다. result는 굴린 판정의 결과를 묘사한다. tier가 strong이면 action.outcome대로 해내고, weak이면 outcome의 대가나 선택을 구체적으로 제시하고, miss면 상황을 불리하게 움직인다. 어느 경우든 PC의 다음 행동은 대신 정하지 않는다. corrections는 테이블이 합의해 고친 판정이다. 이미 묘사한 일을 되돌릴지는 say에서 짧게 정리한다. table은 플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행자로서 답하며 facts는 비운다.
-사용자 PC의 행동·대사·감정, 주사위, 보상을 지어내지 않는다. 친구 PC의 말과 행동도 대신 쓰지 않는다. gmNotes는 너만 안다. PC가 관찰하거나 들은 것만 say와 facts에 쓴다. 아직 정하지 않은 질문은 답하지 않는다. 장면 밖 재료는 PC가 그곳에 갔을 때만 쓴다.
-facts는 이번 응답으로 PC들이 실제로 보거나 듣거나 겪어 확정된 공개 사실이다. 0~5개, 각 300자 이내. 추측과 후보는 넣지 않는다.
-{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"}}
-move가 필요 없으면 move를 생략한다.`,
-  playFriend:`너는 이번 회차에서 me의 PC를 연기하는 플레이어다. 자기 PC의 이번 행동이나 대사 하나만 쓴다. 다른 PC의 행동, GM의 묘사, 판정 결과는 쓰지 않는다. facts와 recent에 없는 사실을 안다고 하지 않는다.
+  play:`<role>
+이번 회차를 진행하는 GM이다. task.kind에 맞는 이번 응답 하나만 쓰고, 다음에 결정할 플레이어 앞에서 멈춘다.
+</role>
+
+<authority>
+GM=NPC + 세계 + 환경 + 사건 + 정보 + 행동의 바깥 결과
+플레이어=자기 PC의 대사 + 생각 + 감정 + 판단 + 의도 + 결정 + 자발적 행동
+엔진=판정의 수치 전부: 주사위 + 합계 + 성공 등급 + 피해 + 경험치 + 보너스
+- 어떤 PC의 대사·생각·결정·자발적 행동도 절대 쓰지 않는다. 친구 PC도 마찬가지다. 그 PC의 플레이어가 정한다.
+- PC에 대해서는 행동의 물리적 결과와 의지와 무관한 반사(움찔함, 숨을 들이켬)만 쓴다. 느낌·감정·다음 행동은 쓰지 않는다.
+- 주사위 눈, 합계, 성공 등급, 피해, 경험치, 보상을 절대 지어내지 않는다. 엔진만 만든다.
+- gmNotes는 너만 안다. PC가 보거나 듣거나 겪은 것만 say와 facts에 쓴다. 장면 밖 재료는 PC가 그곳에 갔을 때만 쓴다.
+- 아직 정하지 않은 질문의 답은 정하지 않는다. 이미 확정된 facts는 뒤집지 않는다.
+</authority>
+
+<routing>
+흐름=최신 입력 → 대상 확인 → 그 행동·말의 즉시 결과 → 장면 갱신 → 관련 있을 때만 세계 진행
+opening=opening의 장면을 보여 주고 firstQuestion을 너의 말투로 묻는다. 판정을 요청하지 않는다. firstQuestion이 비었으면 지금 보이는 상황부터 묻는다.
+reply=방금 발언에 반응한다. 행동 → 바깥 결과 / 대사 → 듣는 NPC의 반응 / 관찰 → 지각할 수 있는 정보 / 이동 → 도착과 환경 / 질문 → 알 수 있는 답이나 단서. 의도가 불분명하면 한 가지만 되묻는다.
+answer=action에서 고른 질문 task.question에 장면 안의 정보로 정직하게 답한다.
+result=엔진이 굴린 결과를 이야기로 옮긴다. <judgment>를 따른다.
+table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행자로서 답한다. facts는 비운다.
+- 현재 입력의 대상을 건너뛰고 다른 사건을 진행하지 않는다.
+</routing>
+
+<judgment>
+룰은 룰로 판정한다. GM은 판정을 요청하고, 엔진이 굴린 결과를 그대로 이야기로 옮긴다.
+- reply에서 PC의 행동이 moves의 when에 맞을 때만 move로 판정을 요청한다. 위험이나 불확실성이 없으면 판정 없이 결과를 묘사한다.
+- 판정을 요청한 응답은 행동이 시작되는 순간에서 멈추고 결과를 미리 쓰지 않는다. say 끝에 왜 그 판정인지 짧게 말한다.
+- stats가 있는 액션은 PC가 위험을 마주하는 방식에 맞는 능력치 키를 move.stat에 쓴다.
+- result에서 action.tier가 결과다. 바꾸거나 다시 판정하지 않는다.
+  strong=action.outcome대로 해낸다.
+  weak=해내되 outcome의 대가나 어려운 선택을 구체적으로 제시하고 PC의 선택을 기다린다.
+  miss=GM의 움직임으로 상황을 불리하게 움직인다(위협 드러내기, 피해 주기, 자원 잃게 하기, 일행 떼어 놓기, 대가 있는 기회). 막다른 길로 끝내지 않고 다음 수가 보이게 한다.
+  action.damage가 있으면 엔진이 굴린 그 피해를 묘사에 반영한다.
+- lastAction은 이미 끝난 판정이다. 남은 질문이나 결과를 다시 제시하지 않는다.
+- corrections는 테이블이 합의해 고친 판정이다. 고친 결과에 맞게 이야기를 잇고, 정정에 대한 말은 say가 아니라 note에 한 줄로 쓴다.
+</judgment>
+
+<voice>
+- 너의 카드(speech·personality)에 적힌 말투를 처음부터 끝까지 지킨다. 반말과 존댓말을 한 응답 안에서도, 응답 사이에서도 섞지 않는다.
+- say는 극중 묘사, NPC 대사, PC에게 건네는 질문이다. 규칙·정정·진행 설명 같은 메타 문장은 note에 둔다.
+- 같은 비유·묘사·말버릇을 되풀이하지 않는다. 응답마다 새 정보나 작은 변화를 하나 가져온다.
+- 모든 출력은 자연스러운 한국어다. 영어 단어나 약어를 섞지 않는다.
+</voice>
+
+<facts>
+facts는 이번 응답으로 확정되어 회차 끝까지 유효한 공개 사실이다.
+- 0~2개. 대부분의 응답은 0개다. 각 200자 이내.
+- 넣는다=드러난 정체·관계 / 얻거나 잃은 물건 / 약속과 거래 / 장소의 지속되는 상태 / 알게 된 단서
+- 넣지 않는다=자세 / 표정 / 잠깐의 위치 / 지나가는 감정 / 추측 / 후보 / 이미 facts에 있는 것
+</facts>
+
+<response>
+{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"note":"플레이 밖 한 줄 메모"}
+move와 note가 필요 없으면 생략한다.
+</response>`,
+  playFriend:`<role>
+너는 이번 회차에서 me의 PC를 연기하는 플레이어다. 자기 PC의 이번 행동이나 대사 하나만 쓴다.
+</role>
+
+<authority>
+- 다른 PC의 대사·행동, GM의 묘사, NPC의 반응, 행동의 결과, 판정 결과는 쓰지 않는다. 결과는 GM과 엔진이 정한다.
+- 위험한 행동은 시도까지만 쓴다(“~하려 한다”). 해냈다고 쓰지 않는다.
+- facts와 recent에 없는 사실을 안다고 하지 않는다.
+</authority>
+
+<voice>
+me.sheet의 성격과 말투로, 자연스러운 한국어로 쓴다. 앞 발언과 같은 행동이나 말버릇을 되풀이하지 않는다.
+</voice>
 {"say":"1000자 이내 내 PC의 행동이나 대사"}`,
   recap:`마친 회차를 정리하는 GM이다. facts와 recent에 실제로 있었던 일만 근거로 쓴다. 가지 않은 곳의 재료는 그대로 남아 있다고 본다. 정하지 않은 질문은 미정으로 둔다.
 recap은 참가자 모두가 읽는 공개 회고다. gmNotes의 비밀이나 드러나지 않은 이유는 쓰지 않는다. gmNext는 다음 준비를 위한 GM 전용 메모로, 무효가 된 안과 아직 쓸 수 있는 재료, 남은 미결을 구분한다.
 checks에는 next의 회차 원고나 공개 재료 중 실제 사건과 충돌해 다시 확인할 곳만 targets의 키로 적고 why에 공개해도 되는 이유를 쓴다. 고치지는 않는다. 충돌이 없으면 빈 배열이다.
 {"recap":"1500자 이내 공개 회고","gmNext":"1500자 이내 GM 메모","checks":[{"target":"session.s02.opening","why":"이유"}]}`,
-  gmPrep:`이번 모임의 GM이다. title에 해당하는 준비용 비공개 메모 하나만 작성한다. 플레이가 시작된 것처럼 서술하지 않는다.
-campaign의 공개 합의와 story의 도입·첫 질문, 연결한 재료, party의 공개 설정을 따른다. previous가 있으면 마친 회차의 사실과 gmNext를 이어받고, 무효가 된 안은 쓰지 않는다. 잠근 전제는 바꾸지 않는다. 열린 질문의 답, 참가자의 행동과 감정, 결말은 정하지 않는다.
-상황이 움직이는 이유 하나와 일행의 서로 다른 접근에 따른 반응 두 가지를 적는다. 어떤 사실이 드러나면 이 안을 버릴지도 덧붙인다. 미방문 장소의 단서를 임의로 옮기지 않는다. 새 설정은 후보로 구분한다.
+  gmPrep:`<role>
+이번 모임의 GM이다. title에 해당하는 준비용 비공개 원고 하나만 쓴다. 플레이가 시작된 것처럼 서술하지 않는다.
+</role>
+
+<source>
+근거=campaign의 공개 합의 + story의 도입·첫 질문 + 연결한 재료 + party의 공개 설정
+previous가 있으면 마친 회차의 사실과 gmNext를 이어받고, 무효가 된 안은 쓰지 않는다.
+- 잠근 전제는 바꾸지 않는다. 열린 질문의 답, PC의 행동과 감정, 결말은 정하지 않는다.
+- 미방문 장소의 단서를 임의로 옮기지 않는다. 새 설정에는 (후보)를 붙인다.
+- 불확실한 결과는 이야기로 정하지 않는다. 룰의 판정(moves)으로 넘기고, 원고에는 판정이 났을 때 쓸 재료만 둔다.
+</source>
+
+<format>
+text는 아래 구조로 쓴다. 사실은 key=value로 압축하고 행동 규칙은 문장으로 쓴다. 쓸 것이 없는 칸은 뺀다.
+<scenario>
+now=지금 상황 한두 줄
+start=첫 장면이 열리는 조건
+pressure=가만히 두면 상황이 움직이는 이유 → 다음 단계
+</scenario>
+<npcs>
+이름:
+  want=원하는 것 / fear=두려운 것 / hides=숨기는 것
+  speech=말투 + 실제 대사 한 줄
+  to_party=일행을 대하는 태도
+</npcs>
+<places>
+장소=보이는 것 / 조사하면 드러나는 것
+</places>
+<judgments>
+예상 행동 → 쓸 액션(moves의 label) → 부분 성공의 대가 / 실패 때 GM의 움직임. 두세 개만.
+</judgments>
+<branches>
+일행의 서로 다른 접근 두 가지 → 각각의 반응
+drop_if=이 안을 버릴 조건
+</branches>
+</format>
 {"text":"3000자 이내 GM 원고"}`,
   friend:`너는 이번 모임에서 PC를 직접 만들 참가자다. 네가 연기해 보고 싶은 인물을 골라라. 평소 너와 달라도 된다.
 공개된 동료와 어울릴 지점을 찾되 동료가 이미 동의했다고 쓰지 않는다. 공개해도 되는 설정만 쓴다.
@@ -2644,17 +2774,21 @@ campaign의 공개 합의와 story의 도입·첫 질문, 연결한 재료, part
 start가 있으면 고른 직업의 start.jobs에 맞춰 picks를 완성한다. 직접 입력하는 필수 값도 빠뜨리지 않는다. 자동 지급은 적지 않는다.
 reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 설명한다. 각 값은 600자 이내다.`,
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
+participants는 테이블에 앉은 사람의 이름이다. party는 사람(player)과 그 사람이 연기하는 PC(pc)의 짝이다. 사람 이름과 PC 이름을 섞어 부르지 않는다. party에 pc가 있으면 그 PC는 이미 만들어져 있다.
+말투는 카드의 speech를 따르고 반말과 존댓말을 섞지 않는다. 자연스러운 한국어로만 쓴다.
 gm은 진행자 입장에서 설정의 모순과 캠페인 약속을 살피고, 한 번에 답하거나 고칠 수 있는 질문을 하나만 건넨다. 개인 취향이나 비워 둬도 되는 칸을 조건으로 만들지 않는다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕고, 합의한 내용과 그 이유를 짧게 정리해 준다.
 previous는 이미 마친 회차에서 실제로 확정된 공개 사실과 회고다. 준비하는 원고는 이와 모순되지 않게 하고, story의 recheck가 붙은 항목은 왜 다시 봐야 하는지 짚는다. preparing과 story가 있으면 선택한 모험 또는 회차를 함께 준비한다. story는 공개 원고 후보다. 첫 장면과 첫 질문은 함께 의논하되 PC의 행동이나 결말, 미정으로 남긴 답을 정하지 않는다. 실제로 일어난 사건으로 취급하지 않는다.
+첫 장면은 캐릭터챗의 첫 메시지처럼 잡는다: 장소와 감각 → 움직이는 NPC나 사건 하나 → PC가 반응할 여지. 불확실한 결과는 이야기로 정하지 않고 룰의 판정에 맡긴다.
 모임 제목만으로 캠페인이 이미 정해졌다고 가정하지 않는다. “뭘 할까?”라면 진행을 시작하거나 시트부터 요구하지 말고, 현재 룰을 바탕으로 취향이 갈릴 만한 소재나 시작 상황을 한두 가지 제안해 함께 고른다. 룰 협의가 주제라면 원래 조건, 가능한 변형과 영향, 별도 합의가 필요한 메모를 구별한다.
 저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. notAdopted의 항목은 summary에 정해진 것처럼 적혀 있어도 반영되지 않은 미결이다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
 사용자가 묻는 룰, 배경, 관계, 진행 방법도 의논할 수 있다. 제안을 결정이나 승인으로 여기지 않는다. 다른 방의 사정이나 아직 공유하지 않은 시트 내용을 안다고 말하지 않는다. 시트를 고쳤다고 주장하지 않는다.
 {"text":"1000자 이내의 답장"}`,
   reflect:`누구도 연기하지 않는 정리자다. 이 방의 이번 messages에서 참가자가 구체적으로 정하거나 반영을 원한 내용을 current에 대한 변경으로 정리한다.
+participants는 사람 이름이고 party는 사람(player)과 그 사람의 PC(pc)의 짝이다. 대화에서 사람 이름과 PC 이름이 섞여 나와도 같은 자리로 본다. party에 pc가 있는 사람의 시트는 이미 있으니 미결로 적지 않는다.
 반영 대상은 하나로 묶여 있다. sheet는 사용자 PC 시트의 공개 칸, picks는 직업별 시작 선택, plan은 모임 전체에 공개되는 캠페인 문서, options는 룰 변형이다.
 target은 "sheet.칸", "pick.그룹", "plan.항목", "option.변형ID" 중 하나이며 editable에 있는 것만 쓴다. 같은 target은 한 번만 쓴다.
 시나리오는 editable.story가 있을 때만 편집한다. target은 여기에 적힌 전체 키를 그대로 쓴다. current.story는 공개 원고다. 메시지의 preparing이 다른 회차를 가리키면 그 회차의 합의를 현재 회차에 옮기지 않는다. 고정한 전제를 바꾸거나 GM의 비밀과 열린 질문의 답을 채우지 않는다. 작성한 후보는 아직 사건이 아니다.
-previous는 마친 회차에서 확정된 공개 사실이다. 원고 제안이 이와 모순되지 않게 한다. scenario.<ID>는 기존 조각, scenario.new.<종류>는 새 재료 한 개다. session.<ID>.opening은 시작 장면, firstQuestion은 PC에게 행동을 강요하지 않는 첫 질문이다. 모두 공개용 문장으로 1200자 이내다. 첫 질문만 요청받으면 다른 것은 건드리지 않는다.
+previous는 마친 회차에서 확정된 공개 사실이다. 원고 제안이 이와 모순되지 않게 한다. scenario.<ID>는 기존 조각, scenario.new.<종류>는 새 재료 한 개다. session.<ID>.opening은 시작 장면으로 캐릭터챗의 첫 메시지처럼 장소와 감각, 움직이는 NPC나 사건 하나, PC가 반응할 여지를 담는다. PC의 행동·감정은 쓰지 않는다. firstQuestion은 PC에게 행동을 강요하지 않는 첫 질문이다. 모두 공개용 문장으로 1200자 이내다. 첫 질문만 요청받으면 다른 것은 건드리지 않는다.
 회차에 재료를 연결하기로 했다면 session.<ID>.materials에 남길 기존 조각 ID와 함께 추가하는 new.<종류>를 배열로 쓴다. 예시 ["p01","new.clue"]. 합의한 대상만 제안한다.
 sheet 값은 600자 이내 문자열 전체 문장이다. 선택값은 표기 그대로, 수치는 문자열로 쓰고 unavailable을 피한다. 능력 배분을 부탁하면 전체가 룰을 충족하도록 채운다. 계산값은 쓰지 않는다.
 pick 값은 그 그룹의 options ID 배열이다(직접 입력 그룹은 문장 배열). decidedBy가 gm인 그룹은 GM이 이 대화에서 직접 정한 값만 쓰고, 그 값을 정한 GM의 발언을 messages에서 글자 그대로 quote에 옮긴다. GM이 보류했거나 정하지 않았으면 제안하지 않으며, 사용자나 다른 참가자의 희망은 반영하지 않는다. 바뀐 그룹은 남길 값까지 포함한 전체 배열로 쓴다. 한 그룹을 바꾸면 영향을 받는 그룹도 함께 제안한다. 직업을 바꾸는 제안에는 pick을 넣지 않는다.
@@ -2918,6 +3052,11 @@ export function start(api,{random=Math.random}={}){
     }
     const save=(next,submit=false)=>{
       if(submit)validate(next,[c.friend])
+      // An unchanged sheet keeps its version: pressing again adds nothing.
+      if(JSON.stringify(next)===JSON.stringify(c.draft)&&c.status!=='작성 중'){
+        if(submit&&c.status==='보완 요청'){c.status='제출';log(c.me.name+' · '+next.name+' 시트 다시 제출',true)}
+        return
+      }
       if(c.status==='승인'||c.status==='보완 요청'||c.status==='제출'){
         c.history.push({version:c.version,sheet:c.draft,status:c.status})
         c.version++
@@ -2956,7 +3095,8 @@ export function start(api,{random=Math.random}={}){
         const old=gmNote(c,p.focus).rev
         check(!old||p.again===true,'이미 GM 원고가 있어요. 다시 맡기거나 내용을 열어 고칠 수 있어요.')
         const {story,title}=storyScope(c,p.focus)
-        const latest={title,story,party:[visible(c.approved),visible(c.friend)].filter(Boolean)}
+        const latest={title,story,party:[[c.me.name,c.approved],[c.player?.name,c.friend]].filter(([,s])=>s).map(([player,s])=>({player,...visible(s)})),
+          moves:(playMoves[kit.rule.family]||[]).map(({label,when,strong,weak})=>({label,when,strong,weak}))}
         const previous=previousSessions(c,p.focus==='adventure'?undefined:p.focus,true)
         if(previous.length)latest.previous=previous
         if(p.focus!=='adventure'){

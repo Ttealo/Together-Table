@@ -1299,9 +1299,9 @@ export const playMoves={
       after:'상황 파악의 답에 따라 행동하면 다음 판정 +1'},
     {id:'defy',label:'위험 무릅쓰기',stats:dwStats,when:'위험을 무릅쓰거나 재앙을 피하려 할 때. 근력은 힘으로, 민첩성은 재빠르게, 체력은 버텨서, 지능은 재치로, 지혜는 의지로, 매력은 말과 매력으로',
       strong:'해낸다',weak:'해내지만 GM이 더 나쁜 결과·어려운 선택·대가 중 하나를 제시한다'},
-    {id:'hack',label:'대결',stat:'str',when:'근접한 적과 맞서 공격할 때',
+    {id:'hack',label:'대결',stat:'str',damage:true,when:'근접한 적과 맞서 공격할 때',
       strong:'피해를 주고 반격을 피한다(또는 피해 +1d6을 더 주고 반격을 받는다)',weak:'피해를 주고 적의 반격을 받는다'},
-    {id:'volley',label:'사격',stat:'dex',when:'멀리서 노리고 쏘거나 던질 때',
+    {id:'volley',label:'사격',stat:'dex',damage:true,when:'멀리서 노리고 쏘거나 던질 때',
       strong:'명중해 피해를 준다',weak:'명중하되 위험한 위치로 몰리기·탄약 소모·피해 감소 중 하나를 고른다'},
     {id:'defend',label:'수호',stat:'con',when:'사람이나 물건, 장소를 지킬 때',
       strong:'보호 3점을 얻어 공격 돌리기·대신 받기·반격 등에 쓴다',weak:'보호 1점'},
@@ -1356,6 +1356,9 @@ export function startSession(c,focus,withFriend=true){
       return [k,pc.sheet[k]?kit.modifier(String(score))??null:null]
     }))
     if(g)pc.growth={level:g.level,advances:g.advances.map(({level,stat,move})=>({level,stat,move}))}
+    // The job's base damage die, rolled by the table on a hit.
+    const row=kit.rule.choices?.rows?.find(r=>r.job===pc.sheet.job)
+    if(/^d\d+$/.test(row?.damage||''))pc.damage=row.damage
   }
   const parts=c.scenario?.parts||[]
   s.status='live'
@@ -1375,7 +1378,10 @@ function addFeed(play,entry){
   if(play.feed.length>playKeep.feed)play.feed.splice(0,play.feed.length-playKeep.feed)
   return item
 }
-const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+' = '+a.total
+const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total
+// What the table shows of one engine roll, step by step.
+const rollView=a=>({label:a.label,statLabel:a.statLabel,dice:[...a.dice],mod:a.mod,bonus:a.bonus||0,total:a.total,tier:a.tier,
+  result:tierText(a),...(a.damage?{damage:{...a.damage}}:{})})
 const actionOpen=a=>a&&['roll','choose','answer','result','miss'].includes(a.stage)
 const forwardFor=(play,seat)=>(play.effects||[]).find(e=>e.seat===seat&&!e.used)
 
@@ -1402,8 +1408,16 @@ export function playRoll(c,p,random=Math.random){
   const die=()=>1+Math.floor(random()*6)
   a.dice=[die(),die()]
   settleRoll(s,a)
+  // Damage on a hit is the table's roll too: the job's die, once.
+  const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
+  const die2=s.started.pcs.find(p=>p.seat===a.who)?.damage
+  if(move.damage&&a.tier!=='miss'&&die2){
+    const sides=Number(die2.slice(1))
+    a.damage={die:die2,roll:1+Math.floor(random()*sides)}
+  }
   const sign=a.mod<0?String(a.mod):'+'+a.mod
-  addFeed(play,{role:'table',action:a.id,text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)})
+  addFeed(play,{role:'table',action:a.id,roll:rollView(a),text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
+    (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
   nextAfterRoll(s,a)
 }
 const tierText=a=>a.tier==='miss'?'실패 · 경험치 1':a.asks?'질문 '+a.asks+'개':a.tier==='strong'?'완전한 성공':'부분 성공'
@@ -1428,7 +1442,8 @@ export function playChoose(c,p){
   playCheck(play.wait==='me'&&a?.stage==='choose','고를 질문이 없어요.')
   const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
   if(p.question===null){
-    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+(a.asks-a.asked.length)+'개를 쓰지 않았어요.'})
+    a.unused=a.asks-a.asked.length
+    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+a.unused+'개를 쓰지 않았어요.'})
     finishAction(play,move)
     return
   }
@@ -1443,6 +1458,7 @@ function finishAction(play,move){
   const a=play.action
   if(move?.after&&a.asked?.length)(play.effects??=[]).push({id:nextId(play,'e'),seat:a.who,text:move.after,from:a.id})
   a.stage='done'
+  a.doneAt=play.seq
   play.actions.push(a)
   play.action=null
   play.wait='me'
@@ -1455,21 +1471,30 @@ export function gmInput(c,s){
   const defs=movesFor({build:started.build})
   const moves=defs.map(({id,label,when,stats,strong,weak})=>({id,label,when,strong,weak,...(stats?{stats}:{})}))
   const a=play.action
+  // A judgment that just ended stays in view so the GM does not reopen it.
+  const last=!a&&play.actions.at(-1)
+  const recentDone=last&&!last.void&&last.dice&&play.seq-(last.doneAt??0)<=8
+  const def=x=>defs.find(m=>m.id===x.move)
   return {session:focusLabel(c,s.id),rule:started.rule,pcs:started.pcs,opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
     task:play.pending,moves:play.pending.kind==='reply'?moves:[],
-    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,total:a.total,tier:a.tier,
-      outcome:a.tier&&a.tier!=='miss'?defs.find(m=>m.id===a.move)?.[a.tier]:undefined,
-      questionsLeft:(a.asks||0)-(a.asked?.length||0)}}:{}),
+    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,
+      ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
+      outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
+      ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
+      ...(a.asks?{asked:a.asked.map(i=>def(a).questions[i]),questionsLeft:a.asks-a.asked.length}:{})}}:{}),
+    ...(recentDone?{lastAction:{move:last.label,result:tierText(last),status:'끝난 판정',
+      ...(last.asks?{asked:last.asked.map(i=>def(last).questions[i]),questionsUnused:last.unused||0}:{})}}:{}),
     ...(play.corrections?.length?{corrections:play.corrections.slice(-5).map(({label,reason,text})=>({label,reason,text}))}:{})}
 }
 
 export function parseGm(c,s,data){
   const {kind}=s.play.pending
   const keys=Object.keys(data||{})
-  playCheck(keys.every(k=>['say','facts','move'].includes(k)),'GM 응답 형식 오류')
+  playCheck(keys.every(k=>['say','facts','move','note'].includes(k)),'GM 응답 형식 오류')
   const say=playText(data.say,1500,'GM 발언')
+  const note=data.note==null||data.note===''?'':playText(data.note,300,'테이블 메모')
   const facts=data.facts??[]
   playCheck(Array.isArray(facts)&&facts.length<=5&&(kind!=='table'||!facts.length),'사실 목록 오류')
   for(const f of facts)playText(f,300,'사실')
@@ -1484,8 +1509,12 @@ export function parseGm(c,s,data){
     playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
     move={found,stat,reason:playText(data.move.reason,300,'판정 이유')}
   }
-  return {say,facts:facts.map(f=>f.trim()),move}
+  // Lasting facts only: a few per reply, none the table already holds.
+  const known=new Set(s.play.facts.map(f=>f.text))
+  const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
+  return {say,facts:kept,move,...(note?{note}:{})}
 }
+export const factsPerReply=3
 
 // Apply one GM reply. The state before it is kept so 다시 받기 can replace
 // the words without touching dice or spent questions.
@@ -1494,7 +1523,7 @@ export function applyGm(c,s,reply){
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
   const kind=play.pending.kind
-  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{})})
+  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
@@ -1614,6 +1643,7 @@ export function playCorrect(c,p){
     settleRoll(s,a)
     if(current&&a.asks<a.asked.length){a.mod=before.mod;settleRoll(s,a);playCheck(false,'이미 고른 질문보다 줄일 수 없어요.')}
     if(wasMiss!==(a.tier==='miss'))play.xp[a.who]=Math.max(0,(play.xp[a.who]||0)+(a.tier==='miss'?1:-1))
+    if(a.tier==='miss')delete a.damage
     // A current roll that drops to a miss now waits for the GM's move.
     if(current&&a.tier==='miss'){a.stage='result';play.wait='gm';play.pending={kind:'result',tier:'miss'}}
     text=a.label+' · 수정치 '+before.mod+' → '+a.mod+' · '+before.total+' → '+a.total+(before.tier!==a.tier?' ('+tierText(a)+')':'')
@@ -1706,6 +1736,7 @@ export function playView(s){
     moves:movesFor({build:started.build}).map(({id,label})=>({id,label})),
     canRedo:!!play.undo&&play.feed.at(-1)?.id===play.undo.line&&play.wait==='me',
     action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,
+      damage:a.damage,bands:(({strong,weak,damage})=>({strong,weak,...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
       asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
     ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
       ...(s.close.recap?{recap:s.close.recap}:{})}}:{})}
@@ -2124,7 +2155,12 @@ export async function roomAction(c,p,model,tools){
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
+  // Who plays whom: people and their PCs are named apart. A friend's PC
+  // that exists is shared in its public form.
+  const mine=c.approved||c.draft
+  const party=[{player:c.me.name,pc:mine?.name?{name:mine.name,...(mine.job?{job:mine.job}:{})}:null}]
+  if(c.player)party.push({player:c.player.name,pc:c.friend?tools.visible(c.friend):null})
+  const context={room:option.id,participants,party,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
   // A reflection covers the scenario its messages were about, whichever
   // document is open now: the latest still-open focus tagged in the batch,
@@ -3447,12 +3483,81 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
 export const playCss=`
 .tt-table .tt-play-table p{background:transparent;border:1px dashed #6f8f80;color:#cfe0d4;font-size:14px}
 .tt-table .tt-play-roll p{background:#3a3424;border-left:3px solid #efce8e;color:#f7e6bf;font-variant-numeric:tabular-nums}
+.tt-table .tt-play-note{display:block;margin-top:4px;padding:3px 8px;border:1px dashed #6f8f80;border-radius:6px;color:#cfe0d4}
 .tt-table .tt-play-state{display:flex;flex-direction:column;gap:6px}
 .tt-table .tt-play-state .tt-play-wait{color:#f4ce89;font-weight:600}
 .tt-table .tt-questions{display:flex;flex-direction:column;gap:4px}
 .tt-table .tt-questions button{text-align:left;margin:0}
 .tt-table .tt-facts li{margin:2px 0}
+.tt-table .tt-roll{margin:6px 0;padding:10px 12px;border:1px solid #947244;border-radius:12px;background:radial-gradient(ellipse at top,#2c4a3f,#18302a 85%);color:#ffefce;text-align:center;font-variant-numeric:tabular-nums}
+.tt-table .tt-roll>small{display:block;letter-spacing:1px;color:#e8c681}
+.tt-table .tt-dice{display:flex;justify-content:center;gap:12px;margin:8px 0}
+.tt-table .tt-die{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:9px;background:#fff6e2;color:#2b2112;font-size:22px;font-weight:700;box-shadow:inset 0 -3px 0 #d8c39a,0 2px 4px #0006}
+.tt-table .tt-die.rolling{animation:tt-tumble .36s linear infinite alternate}
+.tt-table .tt-die.small{width:28px;height:28px;font-size:15px;border-radius:6px}
+.tt-table .tt-roll-sum{margin:2px 0;font-size:15px}
+.tt-table .tt-roll-tier{display:inline-block;margin-top:4px;padding:2px 12px;border-radius:999px;font-weight:700}
+.tt-table .tt-roll.strong .tt-roll-tier{background:#2f6b4a;color:#e6ffe9}
+.tt-table .tt-roll.weak .tt-roll-tier{background:#7a5a1f;color:#fff0cc}
+.tt-table .tt-roll.miss .tt-roll-tier{background:#6b2f2f;color:#ffe3e3}
+.tt-table .tt-roll .tt-hidden{visibility:hidden}
+.tt-table .tt-roll.compact{display:flex;align-items:center;gap:8px;flex-wrap:wrap;text-align:left;padding:6px 10px}
+.tt-table .tt-roll.compact .tt-dice{margin:0;gap:4px}
+.tt-table .tt-roll.compact>small{letter-spacing:0}
+.tt-table .tt-judge{padding:10px 12px;border:1px solid #947244;border-radius:12px;background:#22362e}
+.tt-table .tt-judge h4{margin:0 0 4px;color:#f4ce89}
+.tt-table .tt-judge ul{margin:6px 0;padding-left:18px}
+.tt-table .tt-judge li{margin:2px 0}
+@keyframes tt-tumble{0%{transform:rotate(-14deg) translateY(0)}50%{transform:rotate(9deg) translateY(-6px)}100%{transform:rotate(16deg) translateY(0)}}
+@media(prefers-reduced-motion:reduce){.tt-table .tt-die.rolling{animation:none}}
 `
+
+// An engine roll is shown in steps before anything after it: the dice
+// tumble (2.4s), land, add up, then the result stays on screen for 2s.
+// Only then does the GM's reaction appear, even if it arrived during the
+// show. Reduced motion keeps the same pace: the faces change without
+// shaking.
+const rollSteps=[2400,3300,4300,6300]
+const rollFx=new Map()
+function rollShow(s,state,render){
+  const rolls=s.play.feed.filter(m=>m.roll)
+  let fx=rollFx.get(s.id)
+  if(!fx){fx={seen:new Set(rolls.map(m=>m.id)),now:null};rollFx.set(s.id,fx)}
+  const fresh=rolls.find(m=>!fx.seen.has(m.id))
+  if(fresh&&!fx.now){
+    fx.seen.add(fresh.id)
+    const steps=rollSteps
+    fx.now={id:fresh.id,step:0}
+    const shuffle=setInterval(()=>{
+      for(const n of globalThis.document?.querySelectorAll?.('.tt-roll .tt-die.rolling')||[])n.textContent=String(1+Math.floor(Math.random()*6))
+    },110)
+    steps.forEach((ms,i)=>setTimeout(()=>{
+      if(fx.now?.id!==fresh.id)return
+      if(i===0)clearInterval(shuffle)
+      if(i===steps.length-1)fx.now=null
+      else fx.now.step=i+1
+      render()
+    },ms))
+  }
+  return fx.now
+}
+const rollSigned=n=>n<0?' − '+(-n):' + '+n
+function rollCard(el,r,step,compact){
+  const box=el('div',null,'tt-roll '+(step>=3||compact?r.tier:'')+(compact?' compact':''))
+  box.append(el('small',(compact?'':'엔진 판정 · ')+r.label+' · '+r.statLabel+(r.mod<0?' '+r.mod:' +'+r.mod)+(r.bonus?' · 보너스 +'+r.bonus:'')))
+  const dice=el('div',null,'tt-dice')
+  for(const d of r.dice)dice.append(el('span',step>=1||compact?String(d):'?','tt-die'+(compact?' small':step<1?' rolling':'')))
+  box.append(dice)
+  const sum=el('span',r.dice.join(' + ')+rollSigned(r.mod)+(r.bonus?' + '+r.bonus:'')+' = '+r.total,'tt-roll-sum'+(step<2&&!compact?' tt-hidden':''))
+  const tier=el('strong',r.result,'tt-roll-tier'+(step<3&&!compact?' tt-hidden':''))
+  if(compact)box.append(sum,tier)
+  else box.append(el('div',null),sum,el('div',null),tier)
+  if(r.damage){
+    const dmg=el(compact?'span':'p','피해 '+r.damage.die+' → '+r.damage.roll,step<3&&!compact?'tt-hidden':'')
+    box.append(dmg)
+  }
+  return box
+}
 
 // The session table: the same room layout, with the play record in the
 // middle and what the table waits for on the right.
@@ -3476,51 +3581,94 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   pane(state.playSide)
   rail.append(tabs)
 
+  const show=rollShow(s,state,render)
   const chat=el('section',null,'tt-chat'),head=el('div',null,'tt-room-head')
   head.append(el('span',title,'tt-badge'),el('h3','플레이'),el('small',[names.gm+' · GM',names.me,...(pcs.friend?[names.friend]:[])].join(' · ')))
   const feed=el('div',null,'tt-feed')
   feed.setAttribute('role','log')
   for(const m of play.feed){
-    const roll=m.role==='table'
-    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(m.table?' tt-play-table':'')+(roll?' tt-play-roll':''))
-    line.append(el('small',roll?'테이블 · 판정':names[m.role]+(m.table?' · 테이블 이야기':'')),el('p',m.text))
+    const table=m.role==='table'
+    const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(m.table?' tt-play-table':'')+(table&&!m.roll?' tt-play-roll':''))
+    line.append(el('small',table?(m.action?'테이블 · 판정':'테이블'):names[m.role]+(m.table?' · 테이블 이야기':'')))
+    if(m.roll)line.append(rollCard(el,m.roll,show?.id===m.id?show.step:3,show?.id!==m.id))
+    else line.append(el('p',m.text))
+    if(m.note)line.append(el('small','테이블 메모 · '+m.note,'tt-play-note'))
     feed.append(line)
+    // Nothing after a roll shows until its result is on the table.
+    if(show?.id===m.id)break
   }
-  if(play.canRedo){
+  if(play.canRedo&&!show){
     const tools=el('div',null,'tt-message-tools')
     button(tools,'다시 받기',()=>send('playGm',{session:s.id,again:true})).title='마지막 GM 말만 새로 받아요. 굴린 주사위와 고른 질문은 그대로예요.'
     feed.lastElementChild?.append(tools)
   }
   const compose=el('div',null,'tt-compose')
   const local=state.playText??=''
-  if(play.paused){
+  const a=play.action
+  if(show){
+    compose.append(el('small','테이블 엔진이 주사위를 굴리는 중이에요. 결과가 나오면 '+names.gm+'가 이어서 답해요.'))
+  }else if(play.paused){
     compose.append(el('small','잠시 중단한 회차예요. 차례와 남은 선택은 그대로 저장돼 있어요.'))
     button(compose,'이어서 하기',()=>send('resumeSession',{session:s.id}),true)
   }else if(play.wait==='gm'){
     compose.append(el('small',names.gm+'의 응답을 기다리고 있어요. 실패했다면 다시 받을 수 있어요.'))
     button(compose,'GM 응답 받기',()=>send('playGm',{session:s.id}),true)
+  }else if(a&&['roll','choose'].includes(a.stage)){
+    // The judgment card: what the GM asked for and what each band means.
+    const card=el('div',null,'tt-judge')
+    const sign=a.mod<0?String(a.mod):'+'+a.mod
+    card.append(el('h4','판정 요청 · '+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
+    if(a.stage==='roll'){
+      const bands=el('ul')
+      bands.append(el('li','10+ · '+(a.bands?.strong||'완전한 성공')),el('li','7~9 · '+(a.bands?.weak||'부분 성공')),
+        el('li','6 이하 · '+names.gm+'가 상황을 움직여요 · 경험치 1'))
+      if(a.bands?.damage)bands.append(el('li','맞히면 피해 '+a.bands.damage+'도 테이블이 굴려요.'))
+      card.append(bands)
+      const forward=play.effects.find(e=>e.seat===a.who)
+      let use
+      if(forward){
+        const row=el('label',null,'tt-check');use=el('input');use.type='checkbox'
+        row.append(use,el('span','보너스 +1 쓰기 · '+forward.text));card.append(row)
+      }
+      button(card,'2d6 굴리기',()=>send('playRoll',{session:s.id,forward:!!use?.checked}),true).title='테이블 엔진이 서버에서 한 번만 굴려 저장해요.'
+    }else{
+      card.append(el('p',a.dice.join(' + ')+rollSigned(a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total+' · 질문 '+(a.asks-a.asked.length)+'개 남음'))
+      const list=el('div',null,'tt-questions')
+      for(const [i,q] of a.questions.entries())if(!a.asked.includes(i))button(list,q,()=>send('playChoose',{session:s.id,question:i}))
+      card.append(list)
+      confirm(card,'질문 그만하기','남은 질문을 쓰지 않고 판정을 끝내요.',()=>send('playChoose',{session:s.id,question:null}))
+    }
+    compose.append(card)
+    const foot=el('div',null,'tt-reflect')
+    const table=el('textarea',null,'tt-text')
+    table.rows=1;table.maxLength=1000;table.value=local
+    table.placeholder='판정 중 테이블 이야기 (플레이 밖 질문이나 이의)'
+    const send2=button(foot,'테이블 이야기',()=>{if(table.value.trim())send('playSay',{session:s.id,text:table.value,table:true})})
+    table.oninput=()=>{state.playText=table.value;send2.disabled=!table.value.trim()}
+    table.oninput()
+    foot.prepend(table)
+    button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
+    compose.append(foot)
   }else{
     const input=el('textarea',null,'tt-text')
     input.rows=2;input.maxLength=1000;input.value=local
     input.setAttribute('aria-label','내 PC의 말과 행동')
     input.placeholder=names.me+'의 말이나 행동   ·   Shift + Enter로 줄바꿈'
     const actions=el('div',null,'tt-chat-actions')
-    const blocked=['roll','choose'].includes(play.action?.stage)
     const say=button(actions,'말하기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value})},true)
     const table=button(actions,'테이블 이야기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value,table:true})})
     table.title='플레이 밖의 질문이나 이의예요. 판정이나 질문을 쓰지 않아요.'
-    input.oninput=()=>{state.playText=input.value;say.disabled=blocked||!input.value.trim();table.disabled=!input.value.trim()}
+    input.oninput=()=>{state.playText=input.value;say.disabled=!input.value.trim();table.disabled=!input.value.trim()}
     input.oninput()
     input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say.click()}}
     actions.prepend(input)
     compose.append(actions)
     const foot=el('div',null,'tt-reflect')
-    if(blocked)foot.append(el('small','판정을 마무리하면 장면을 이어 갈 수 있어요.'))
-    if(pcs.friend&&!play.action){
+    if(pcs.friend&&!a){
       button(foot,names.friend+'에게 차례 넘기기',()=>send('playFriend',{session:s.id})).title=c.player.name+'가 자기 PC의 행동 하나를 정해요. 최대 2회 호출.'
     }
     button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
-    if(!play.action){
+    if(!a){
       // End-of-session questions: each yes is 1 XP for my PC.
       const end=el('details',null,'tt-play-end')
       end.append(el('summary','회차 마치기'))
@@ -3543,30 +3691,15 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const box=el('section',null,'tt-play-state')
   side.append(box)
   box.append(el('h3','지금 테이블'))
-  const a=play.action
-  const waiting=play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':names.me+' · 말하거나 행동할 차례'
+  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':names.me+' · 말하거나 행동할 차례'
   box.append(el('p',waiting,'tt-play-wait'))
   if(a){
     const sign=a.mod<0?String(a.mod):'+'+a.mod
     box.append(el('h4',a.label+' · '+a.statLabel+' '+sign),el('small','발동 이유 · '+a.reason))
-    const forward=play.effects.find(e=>e.seat===a.who)
-    if(a.stage==='roll'){
-      let use
-      if(forward){
-        const row=el('label',null,'tt-check');use=el('input');use.type='checkbox'
-        row.append(use,el('span','보너스 +1 쓰기 · '+forward.text));box.append(row)
-      }
-      button(box,'2d6 굴리기',()=>send('playRoll',{session:s.id,forward:!!use?.checked}),true).title='서버에서 한 번만 굴려 저장해요.'
-    }
     const tier={strong:'완전한 성공',weak:'부분 성공',miss:'실패 · 경험치 1'}[a.tier]
-    if(a.dice)box.append(el('p',a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+(a.bonus?' + 1':'')+' = '+a.total+' · '+
-      (a.asks?'질문 '+(a.asks-a.asked.length)+'개 남음':tier)))
-    if(a.stage==='choose'){
-      const list=el('div',null,'tt-questions')
-      for(const [i,q] of a.questions.entries())if(!a.asked.includes(i))button(list,q,()=>send('playChoose',{session:s.id,question:i}))
-      box.append(list)
-      confirm(box,'질문 그만하기','남은 질문을 쓰지 않고 판정을 끝내요.',()=>send('playChoose',{session:s.id,question:null}))
-    }
+    if(a.dice&&!show)box.append(el('p',a.dice.join(' + ')+rollSigned(a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total+' · '+
+      (a.asks?'질문 '+(a.asks-a.asked.length)+'개 남음':tier)+(a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')))
+    if(['roll','choose'].includes(a.stage))box.append(el('small','판정 카드는 진행 칸 아래에 있어요.'))
   }
   if(play.facts.length){
     box.append(el('h4','확정된 사실'))
@@ -4616,6 +4749,8 @@ export function setup(ctx){
     if(pending==='removeFriend')note.textContent='친구 PC를 지웠어요.'
     if(pending==='deleteTable')note.textContent='모임을 삭제했어요.'
     if(pending==='useVersion')note.textContent=currentPacket.versionId+'번 판을 지금 내용으로 바꿨어요. 이 판만 AI에게 전해요.'
+    if(pending==='submit')note.textContent=c?.status==='제출'?'v'+c.version+' 제출판을 저장했어요. GM 검수를 요청할 수 있어요.':'바뀐 내용이 없어 v'+c?.version+' '+c?.status+' 그대로예요.'
+    if(pending==='save')note.textContent=c?.status==='작성 중'?'초안을 저장했어요.':'바뀐 내용이 없어 v'+c?.version+' '+c?.status+' 그대로예요.'
     if(pending==='playCorrect')note.textContent='정정을 기록했어요. 주사위는 그대로예요.'
     if(pending==='pauseSession')note.textContent='잠시 중단했어요. 언제든 이어서 할 수 있어요.'
     if(pending==='levelUp')note.textContent='레벨을 올렸어요. 다음 회차부터 반영돼요.'
@@ -4842,6 +4977,13 @@ export function setup(ctx){
       const actions=el('div',null,'tt-actions');s.append(actions)
       button(actions,'초안 저장',()=>send('save',{sheet:read()}))
       button(actions,'제출하기',()=>send('submit',{sheet:read()}),true)
+      // The review request sits beside the submit button in 준비방 too.
+      if(desk&&['제출','보완 요청'].includes(c.status)){
+        const ask=el('div',null,'tt-review-ask')
+        ask.append(el('small','v'+c.version+' · '+c.status+' · 저장된 제출판과 비밀을 GM에게 보내요.'))
+        button(ask,'GM 검수 요청',()=>send('review'),true)
+        s.append(ask)
+      }
       for(const h of [...c.history].reverse()){
         const d=el('details');d.append(el('summary','v'+h.version+' · '+h.status));showSheet(d,h.sheet);s.append(d)
       }

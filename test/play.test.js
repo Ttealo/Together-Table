@@ -324,3 +324,73 @@ test('J 성장 · 경험치 8에 레벨을 올리면 능력치 보너스가 다�
   assert.equal(growthOf(other),null)
   assert.equal(startSession(other,'s01').started.pcs[0].mods.dex,1)
 })
+
+test('J 엔진 판정 · 피해 주사위·보너스 표시·끝난 판정 전달·사실 정리·테이블 메모, 같은 시트 재제출, 사람과 PC 짝',async()=>{
+  const f=await preparedTable()
+  // 준비 대화에는 사람과 PC의 짝이 간다. 친구 PC는 공개 시트로.
+  const party=JSON.parse(f.prompts.find(m=>JSON.parse(m.at(-1).content).room==='group').at(-1).content).party
+  assert.deepEqual(party.map(x=>[x.player,x.pc?.name]),[['하늘','리안'],['서리','서리PC']])
+  // 승인판과 같은 시트를 다시 제출해도 새 판이 생기지 않는다.
+  const version=f.c.version
+  await f.send('submit',{sheet:f.c.draft})
+  assert.deepEqual([f.c.version,f.c.status],[version,'승인'])
+  // GM 원고 작성에는 룰의 액션 목록이 간다.
+  f.answers.push({text:'<scenario>\nnow=막배\n</scenario>'})
+  await f.send('gmPrep',{focus:'s02'})
+  assert.ok(f.latest().moves.some(m=>m.label==='대결'))
+
+  await f.send('startSession',{focus:'s01',friend:false})
+  f.answers.push({say:'다리가 보인다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  await f.send('playSay',{session:'s01',text:'칼을 휘두른다'})
+  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'공격'}})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(0.99,0.99,0.5)
+  await f.send('playRoll',{session:'s01'})
+  let play=f.session('s01').play
+  const roll=play.feed.at(-1).roll
+  assert.deepEqual([roll.dice,roll.total,roll.tier,roll.damage],[[6,6],12,'strong',{die:'d8',roll:5}])
+  assert.match(play.feed.at(-1).text,/피해 d8 → 5/)
+  f.answers.push({say:'칼이 깊게 박힌다.',facts:['다리 경비가 쓰러졌다.','다리 경비가 쓰러졌다.','리안은 경비의 열쇠를 봤다.','막배가 출발했다.','나루가 비었다.'],note:'피해 5를 반영했어요.'})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.latest().action.damage,'5 (d8)')
+  assert.equal(f.latest().action.tier,'strong')
+  play=f.session('s01').play
+  assert.deepEqual(play.facts.map(x=>x.text),['다리 경비가 쓰러졌다.','리안은 경비의 열쇠를 봤다.','막배가 출발했다.'])
+  assert.equal(play.feed.at(-1).note,'피해 5를 반영했어요.')
+
+  // 상황 파악에서 질문 하나만 쓰고 그만두면, 다음 GM 요청에 끝난 판정으로 간다.
+  await f.send('playSay',{session:'s01',text:'주변을 살핀다'})
+  f.answers.push({say:'상황 파악.',facts:[],move:{id:'discern',reason:'살핀다'}})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(0.99,0.99)
+  await f.send('playRoll',{session:'s01'})
+  await f.send('playChoose',{session:'s01',question:0})
+  f.answers.push({say:'다리가 방금 무너졌어.',facts:['다리 경비가 쓰러졌다.']})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.session('s01').play.facts.length,3)
+  await f.send('playChoose',{session:'s01',question:null})
+  await f.send('playSay',{session:'s01',text:'열쇠를 줍는다'})
+  f.answers.push({say:'열쇠가 차갑다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  const last=f.prompts.at(-1)
+  assert.deepEqual(JSON.parse(last.at(-1).content).lastAction,{move:'상황 파악',result:'질문 3개',status:'끝난 판정',
+    asked:['여기서 최근에 무슨 일이 있었나?'],questionsUnused:2})
+  assert.match(last[0].content,/lastAction은 이미 끝난 판정이다/)
+
+  // +1 보너스는 굴림 줄에 더한 값으로 보인다.
+  await f.send('playSay',{session:'s01',text:'무너진 다리를 뛰어 건넌다'})
+  f.answers.push({say:'위험 무릅쓰기, 민첩성.',facts:[],move:{id:'defy',stat:'dex',reason:'뛴다'}})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(0.2,0.2)
+  await f.send('playRoll',{session:'s01',forward:true})
+  play=f.session('s01').play
+  assert.match(play.feed.at(-1).text,/2 \+ 2 \+ 1 \+ 1 = 6/)
+  assert.equal(play.feed.at(-1).roll.bonus,1)
+  assert.equal(play.feed.at(-1).roll.damage,undefined)
+  // 결과를 기다리는 GM에게 엔진 값이라는 표시가 간다.
+  f.answers.push({say:'발이 미끄러진다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.latest().action.engine,/엔진/)
+  assert.equal(f.latest().action.roll,'2 + 2 + 1 + 1 = 6')
+})

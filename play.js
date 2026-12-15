@@ -28,9 +28,9 @@ export const playMoves={
       after:'상황 파악의 답에 따라 행동하면 다음 판정 +1'},
     {id:'defy',label:'위험 무릅쓰기',stats:dwStats,when:'위험을 무릅쓰거나 재앙을 피하려 할 때. 근력은 힘으로, 민첩성은 재빠르게, 체력은 버텨서, 지능은 재치로, 지혜는 의지로, 매력은 말과 매력으로',
       strong:'해낸다',weak:'해내지만 GM이 더 나쁜 결과·어려운 선택·대가 중 하나를 제시한다'},
-    {id:'hack',label:'대결',stat:'str',when:'근접한 적과 맞서 공격할 때',
+    {id:'hack',label:'대결',stat:'str',damage:true,when:'근접한 적과 맞서 공격할 때',
       strong:'피해를 주고 반격을 피한다(또는 피해 +1d6을 더 주고 반격을 받는다)',weak:'피해를 주고 적의 반격을 받는다'},
-    {id:'volley',label:'사격',stat:'dex',when:'멀리서 노리고 쏘거나 던질 때',
+    {id:'volley',label:'사격',stat:'dex',damage:true,when:'멀리서 노리고 쏘거나 던질 때',
       strong:'명중해 피해를 준다',weak:'명중하되 위험한 위치로 몰리기·탄약 소모·피해 감소 중 하나를 고른다'},
     {id:'defend',label:'수호',stat:'con',when:'사람이나 물건, 장소를 지킬 때',
       strong:'보호 3점을 얻어 공격 돌리기·대신 받기·반격 등에 쓴다',weak:'보호 1점'},
@@ -85,6 +85,9 @@ export function startSession(c,focus,withFriend=true){
       return [k,pc.sheet[k]?kit.modifier(String(score))??null:null]
     }))
     if(g)pc.growth={level:g.level,advances:g.advances.map(({level,stat,move})=>({level,stat,move}))}
+    // The job's base damage die, rolled by the table on a hit.
+    const row=kit.rule.choices?.rows?.find(r=>r.job===pc.sheet.job)
+    if(/^d\d+$/.test(row?.damage||''))pc.damage=row.damage
   }
   const parts=c.scenario?.parts||[]
   s.status='live'
@@ -104,7 +107,10 @@ function addFeed(play,entry){
   if(play.feed.length>playKeep.feed)play.feed.splice(0,play.feed.length-playKeep.feed)
   return item
 }
-const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+' = '+a.total
+const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total
+// What the table shows of one engine roll, step by step.
+const rollView=a=>({label:a.label,statLabel:a.statLabel,dice:[...a.dice],mod:a.mod,bonus:a.bonus||0,total:a.total,tier:a.tier,
+  result:tierText(a),...(a.damage?{damage:{...a.damage}}:{})})
 const actionOpen=a=>a&&['roll','choose','answer','result','miss'].includes(a.stage)
 const forwardFor=(play,seat)=>(play.effects||[]).find(e=>e.seat===seat&&!e.used)
 
@@ -131,8 +137,16 @@ export function playRoll(c,p,random=Math.random){
   const die=()=>1+Math.floor(random()*6)
   a.dice=[die(),die()]
   settleRoll(s,a)
+  // Damage on a hit is the table's roll too: the job's die, once.
+  const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
+  const die2=s.started.pcs.find(p=>p.seat===a.who)?.damage
+  if(move.damage&&a.tier!=='miss'&&die2){
+    const sides=Number(die2.slice(1))
+    a.damage={die:die2,roll:1+Math.floor(random()*sides)}
+  }
   const sign=a.mod<0?String(a.mod):'+'+a.mod
-  addFeed(play,{role:'table',action:a.id,text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)})
+  addFeed(play,{role:'table',action:a.id,roll:rollView(a),text:a.label+' · '+a.statLabel+' '+sign+(a.bonus?' · 보너스 +1':'')+'　'+rollSum(a)+'　'+tierText(a)+
+    (a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')})
   nextAfterRoll(s,a)
 }
 const tierText=a=>a.tier==='miss'?'실패 · 경험치 1':a.asks?'질문 '+a.asks+'개':a.tier==='strong'?'완전한 성공':'부분 성공'
@@ -157,7 +171,8 @@ export function playChoose(c,p){
   playCheck(play.wait==='me'&&a?.stage==='choose','고를 질문이 없어요.')
   const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
   if(p.question===null){
-    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+(a.asks-a.asked.length)+'개를 쓰지 않았어요.'})
+    a.unused=a.asks-a.asked.length
+    addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+a.unused+'개를 쓰지 않았어요.'})
     finishAction(play,move)
     return
   }
@@ -172,6 +187,7 @@ function finishAction(play,move){
   const a=play.action
   if(move?.after&&a.asked?.length)(play.effects??=[]).push({id:nextId(play,'e'),seat:a.who,text:move.after,from:a.id})
   a.stage='done'
+  a.doneAt=play.seq
   play.actions.push(a)
   play.action=null
   play.wait='me'
@@ -184,21 +200,30 @@ export function gmInput(c,s){
   const defs=movesFor({build:started.build})
   const moves=defs.map(({id,label,when,stats,strong,weak})=>({id,label,when,strong,weak,...(stats?{stats}:{})}))
   const a=play.action
+  // A judgment that just ended stays in view so the GM does not reopen it.
+  const last=!a&&play.actions.at(-1)
+  const recentDone=last&&!last.void&&last.dice&&play.seq-(last.doneAt??0)<=8
+  const def=x=>defs.find(m=>m.id===x.move)
   return {session:focusLabel(c,s.id),rule:started.rule,pcs:started.pcs,opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
     task:play.pending,moves:play.pending.kind==='reply'?moves:[],
-    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,total:a.total,tier:a.tier,
-      outcome:a.tier&&a.tier!=='miss'?defs.find(m=>m.id===a.move)?.[a.tier]:undefined,
-      questionsLeft:(a.asks||0)-(a.asked?.length||0)}}:{}),
+    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,
+      ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
+      outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
+      ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
+      ...(a.asks?{asked:a.asked.map(i=>def(a).questions[i]),questionsLeft:a.asks-a.asked.length}:{})}}:{}),
+    ...(recentDone?{lastAction:{move:last.label,result:tierText(last),status:'끝난 판정',
+      ...(last.asks?{asked:last.asked.map(i=>def(last).questions[i]),questionsUnused:last.unused||0}:{})}}:{}),
     ...(play.corrections?.length?{corrections:play.corrections.slice(-5).map(({label,reason,text})=>({label,reason,text}))}:{})}
 }
 
 export function parseGm(c,s,data){
   const {kind}=s.play.pending
   const keys=Object.keys(data||{})
-  playCheck(keys.every(k=>['say','facts','move'].includes(k)),'GM 응답 형식 오류')
+  playCheck(keys.every(k=>['say','facts','move','note'].includes(k)),'GM 응답 형식 오류')
   const say=playText(data.say,1500,'GM 발언')
+  const note=data.note==null||data.note===''?'':playText(data.note,300,'테이블 메모')
   const facts=data.facts??[]
   playCheck(Array.isArray(facts)&&facts.length<=5&&(kind!=='table'||!facts.length),'사실 목록 오류')
   for(const f of facts)playText(f,300,'사실')
@@ -213,8 +238,12 @@ export function parseGm(c,s,data){
     playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
     move={found,stat,reason:playText(data.move.reason,300,'판정 이유')}
   }
-  return {say,facts:facts.map(f=>f.trim()),move}
+  // Lasting facts only: a few per reply, none the table already holds.
+  const known=new Set(s.play.facts.map(f=>f.text))
+  const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
+  return {say,facts:kept,move,...(note?{note}:{})}
 }
+export const factsPerReply=3
 
 // Apply one GM reply. The state before it is kept so 다시 받기 can replace
 // the words without touching dice or spent questions.
@@ -223,7 +252,7 @@ export function applyGm(c,s,reply){
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:(play.effects??=[]).length,actions:play.actions.length,feed:play.feed.at(-1)?.id||null}
   const kind=play.pending.kind
-  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{})})
+  const line=addFeed(play,{role:'gm',text:reply.say,...(kind==='table'?{table:true}:{}),...(reply.note?{note:reply.note}:{})})
   play.undo={...before,line:line.id}
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
@@ -343,6 +372,7 @@ export function playCorrect(c,p){
     settleRoll(s,a)
     if(current&&a.asks<a.asked.length){a.mod=before.mod;settleRoll(s,a);playCheck(false,'이미 고른 질문보다 줄일 수 없어요.')}
     if(wasMiss!==(a.tier==='miss'))play.xp[a.who]=Math.max(0,(play.xp[a.who]||0)+(a.tier==='miss'?1:-1))
+    if(a.tier==='miss')delete a.damage
     // A current roll that drops to a miss now waits for the GM's move.
     if(current&&a.tier==='miss'){a.stage='result';play.wait='gm';play.pending={kind:'result',tier:'miss'}}
     text=a.label+' · 수정치 '+before.mod+' → '+a.mod+' · '+before.total+' → '+a.total+(before.tier!==a.tier?' ('+tierText(a)+')':'')
@@ -435,6 +465,7 @@ export function playView(s){
     moves:movesFor({build:started.build}).map(({id,label})=>({id,label})),
     canRedo:!!play.undo&&play.feed.at(-1)?.id===play.undo.line&&play.wait==='me',
     action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,
+      damage:a.damage,bands:(({strong,weak,damage})=>({strong,weak,...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
       asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
     ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
       ...(s.close.recap?{recap:s.close.recap}:{})}}:{})}

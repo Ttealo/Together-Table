@@ -415,7 +415,12 @@ export async function roomAction(c,p,model,tools){
   const actors={gm:c.gm,friend:c.player,helper:null}
   const participants={me:c.me.name}
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
-  const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
+  // Who plays whom: people and their PCs are named apart. A friend's PC
+  // that exists is shared in its public form.
+  const mine=c.approved||c.draft
+  const party=[{player:c.me.name,pc:mine?.name?{name:mine.name,...(mine.job?{job:mine.job}:{})}:null}]
+  if(c.player)party.push({player:c.player.name,pc:c.friend?tools.visible(c.friend):null})
+  const context={room:option.id,participants,party,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
   // A reflection covers the scenario its messages were about, whichever
   // document is open now: the latest still-open focus tagged in the batch,
