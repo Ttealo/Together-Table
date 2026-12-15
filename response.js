@@ -1,6 +1,6 @@
 // Spindle quiet calls resolve credentials inside the host. Never persist a
 // connection DTO or forward its endpoint, metadata or error body to the UI.
-export const responseTasks=['talk','reflect','friend','review']
+export const responseTasks=['talk','reflect','friend','review','gmPrep']
 const responseCheck=(ok,message)=>{if(!ok)throw Error(message)}
 
 function responseText(value,limit,field){

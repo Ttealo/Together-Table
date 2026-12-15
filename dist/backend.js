@@ -1035,6 +1035,217 @@ export function sheetKit(stored){
     changes,summary,condition,requirements,guidance}
 }
 
+// scenario.js
+// Scenario manuscripts and session drafts. Never infer play from an appointment
+// or a submitted character. Reading an old table does not write a session.
+export const partKinds={intro:'공개 소개',flow:'흐름',person:'인물',place:'장소',clue:'단서',question:'열린 질문'}
+export const sessionFields={opening:'첫 장면',firstQuestion:'첫 질문',materials:'챙겨 갈 재료'}
+export const storyTarget=t=>/^(scenario|session)\./.test(t)
+const storyCheck=(ok,message='시나리오의 대상과 회차를 다시 확인해 주세요.')=>{if(!ok)throw Error(message)}
+const numbered=(prefix,n)=>prefix+String(n).padStart(2,'0')
+// Seats point at the current approved PCs. Only play start will freeze copies.
+const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],
+  seats:c.player?['me','friend']:['me'],rev:1})
+const draftsOf=c=>c.sessions?.length?c.sessions:[newSession(c,'s01',1)]
+const partsOf=c=>c.scenario?.parts||[]
+const privatePart=(c,focus)=>partsOf(c).find(p=>p.audience==='gm'&&p.scope===focus)
+export const focusLabel=(c,focus)=>focus==='adventure'?'모험 전체':
+  (draftsOf(c).find(s=>s.id===focus)?.number??'?')+'회차'
+
+// This is also the only representation used for public proposals and prompts.
+// A new property on a stored session (later: events, snapshots) is private by default.
+export function storyView(c){
+  const parts=partsOf(c).filter(p=>p.audience==='public'&&Object.hasOwn(partKinds,p.kind))
+    .map(({id,kind,rev,text,locked})=>({id,kind,rev,text,locked:!!locked,audience:'public'}))
+  const sessions=draftsOf(c).map(s=>({
+    id:s.id,number:s.number,status:s.status,rev:s.rev,opening:s.opening,firstQuestion:s.firstQuestion,
+    seats:s.seats.filter(role=>role==='me'||role==='friend'),
+    locks:s.locks.filter(k=>Object.hasOwn(sessionFields,k)),
+    links:s.links.filter(l=>parts.some(p=>p.id===l.id)).map(({id,rev})=>({id,rev})),
+    gmReady:!!privatePart(c,s.id)
+  }))
+  return {scenario:{parts,gmReady:!!privatePart(c,'adventure')},sessions}
+}
+
+function editableSession(c,focus){
+  const s=draftsOf(c).find(s=>s.id===focus)
+  storyCheck(s?.status==='draft','준비 중인 회차만 고칠 수 있어요.')
+  return s
+}
+
+export function addSession(c){
+  const sessions=draftsOf(c)
+  const seq=Math.max(c.scenario?.sessionSeq||1,sessions.length)+1
+  const id=numbered('s',seq)
+  storyCheck(!sessions.some(s=>s.id===id))
+  c.scenario={parts:[],...c.scenario,sessionSeq:seq}
+  c.sessions=[...sessions,newSession(c,id,Math.max(...sessions.map(s=>s.number))+1)]
+  return id
+}
+
+// The table owner has to explicitly open one note. Never write it to plan,
+// a version, an activity description, or a conversation summary.
+export function gmNote(c,focus){
+  if(focus!=='adventure')editableSession(c,focus)
+  const note=privatePart(c,focus)
+  return {focus,text:note?.text||'',rev:note?.rev||0}
+}
+export function writeGmNote(c,focus,rev,text){
+  const current=gmNote(c,focus)
+  storyCheck(current.rev===rev,'GM 원고가 바뀌었어요. 내용을 다시 확인해 주세요.')
+  storyCheck(typeof text==='string'&&text.trim()&&text.length<=3000,'GM 원고를 1~3000자로 작성해 주세요.')
+  const note=privatePart(c,focus)
+  if(note){note.text=text.trim();note.rev++}
+  else{
+    c.scenario??={parts:[]}
+    c.scenario.parts.push({id:'gm-'+focus,scope:focus,kind:'note',audience:'gm',text:text.trim(),rev:1})
+  }
+}
+
+// Only exact keys listed here may be edited. The model never supplies an ID
+// for a new part. A temporary new.<kind> reference lasts for one proposal.
+export function storyFields(c,focus){
+  const {scenario:{parts},sessions}=storyView(c)
+  const fields={}
+  const s=focus==='adventure'?null:editableSession({sessions},focus)
+  const counts={}
+  for(const part of parts){
+    const n=counts[part.kind]=(counts[part.kind]||0)+1
+    fields['scenario.'+part.id]={label:partKinds[part.kind]+' '+n,kind:part.kind,id:part.id,
+      value:part.text,locked:part.locked,rev:part.rev}
+  }
+  for(const [kind,name] of Object.entries(partKinds)){
+    fields['scenario.new.'+kind]={label:'새 '+name,kind,value:'',locked:false}
+  }
+  if(s)for(const [key,name] of Object.entries(sessionFields)){
+    fields['session.'+s.id+'.'+key]={label:s.number+'회차 · '+name,key,
+      value:key==='materials'?s.links.map(l=>l.id):s[key],locked:s.locks.includes(key)}
+  }
+  return fields
+}
+
+export function storyScope(c,focus){
+  const fields=storyFields(c,focus)
+  const story={},editable={}
+  for(const [target,f] of Object.entries(fields)){
+    if(f.id||f.key)story[target]={label:f.label,value:f.value,locked:f.locked}
+    if(!f.locked)editable[target]=f.label
+  }
+  return {title:focusLabel(c,focus),story,editable}
+}
+
+export function storyContext(c,focus,target,value){
+  const fields=storyFields(c,focus)
+  const f=fields[target]
+  storyCheck(f&&!f.locked,'고정됐거나 편집할 수 없는 시나리오 항목이에요.')
+  if(!f.key)return {rev:f.rev||0}
+  const s=editableSession(c,focus)
+  const ids=new Set([...s.links.map(l=>l.id),...(f.key==='materials'?value:[])])
+  const refs=[...ids].map(id=>[id,fields['scenario.'+id]?.rev||0])
+  return {refs,...(f.key==='firstQuestion'?{opening:s.opening||c.plan?.opening||''}:{})}
+}
+
+export function storyValue(target,value,manual=false){
+  if(target.endsWith('.materials')){
+    storyCheck(Array.isArray(value)&&value.length<=40&&new Set(value).size===value.length&&
+      value.every(id=>typeof id==='string'&&/^(p\d+|new\.[a-z]+)$/.test(id)),'준비할 재료를 다시 골라 주세요.')
+    return [...value]
+  }
+  storyCheck(typeof value==='string'&&value.length<=1200&&
+    (value.trim()||(manual&&target.startsWith('session.'))),'공개 원고는 한 항목에 1~1200자로 작성해 주세요.')
+  return value.trim()
+}
+
+export function storyDescription(fields,target,value){
+  if(!target.endsWith('.materials'))return value||'빈칸'
+  if(!Array.isArray(value))return '연결할 수 없음'
+  return value.map(id=>{
+    const f=fields['scenario.'+id]
+    return f?.id?partKinds[f.kind]+' · '+f.value:f?.label||'없는 재료'
+  }).join('\n')||'선택 없음'
+}
+
+// Pure public projection used by both preview and direct saves. The returned
+// patch contains public fields only. Commit merges into the original records.
+export function assembleStory(c,focus,changes,manual=false){
+  const fields=storyFields(c,focus)
+  const updates=new Map()
+  for(const x of changes){
+    const f=fields[x.target]
+    storyCheck(Object.hasOwn(fields,x.target)&&!updates.has(x.target))
+    const value=storyValue(x.target,x.value,manual)
+    const locked=manual?x.locked:f.locked
+    storyCheck(typeof locked==='boolean')
+    storyCheck(!f.locked||(manual&&!locked&&JSON.stringify(value)===JSON.stringify(f.value)),
+      '고정된 원고는 먼저 고정을 풀고 저장해 주세요.')
+    updates.set(x.target,{...f,value,locked})
+  }
+  const links=[...updates.values()].find(x=>x.key==='materials')
+  for(const id of links?.value||[]){
+    const target='scenario.'+id
+    storyCheck(fields[target]?.id||updates.has(target),'함께 추가할 새 재료도 체크해 주세요.')
+  }
+  return updates
+}
+
+export function saveStory(c,focus,updates){
+  c.scenario??={parts:[]}
+  const {parts}=c.scenario
+  const added=new Map()
+  for(const [target,x] of updates){
+    if(x.key)continue
+    if(x.id){
+      const part=parts.find(p=>p.id===x.id&&p.audience==='public')
+      storyCheck(part)
+      if(part.text!==x.value)part.rev++
+      part.text=x.value
+      part.locked=x.locked
+    }else{
+      c.scenario.partSeq=(c.scenario.partSeq||0)+1
+      const id=numbered('p',c.scenario.partSeq)
+      storyCheck(!parts.some(p=>p.id===id))
+      parts.push({id,rev:1,kind:x.kind,text:x.value,locked:x.locked,audience:'public'})
+      added.set(target.slice('scenario.'.length),id)
+    }
+  }
+  if(focus==='adventure')return added
+  c.sessions=draftsOf(c)
+  const s=editableSession(c,focus)
+  for(const x of updates.values())if(x.key){
+    if(x.key==='materials')s.links=x.value.map(ref=>{
+      const id=added.get(ref)||ref
+      const p=parts.find(p=>p.id===id&&p.audience==='public')
+      storyCheck(p)
+      return {id,rev:p.rev}
+    })
+    else s[x.key]=x.value
+    s.locks=s.locks.filter(k=>k!==x.key)
+    if(x.locked)s.locks.push(x.key)
+  }
+  if([...updates.values()].some(x=>x.key))s.rev++
+  return added
+}
+
+export function editStory(c,p){
+  storyCheck(Array.isArray(p.changes)&&(p.changes.length||p.friendSeat!==undefined)&&p.changes.length<=40)
+  if(p.friendSeat!==undefined){
+    storyCheck(c.player&&typeof p.friendSeat==='boolean')
+    editableSession(c,p.focus)
+  }
+  const fields=storyFields(c,p.focus)
+  for(const x of p.changes){
+    const f=fields[x?.target]
+    storyCheck(f&&JSON.stringify(x.base)===JSON.stringify(f.value)&&x.wasLocked===f.locked,
+      '편집을 시작한 뒤 원고가 바뀌었어요. 저장된 원고를 다시 확인해 주세요.')
+  }
+  saveStory(c,p.focus,assembleStory(c,p.focus,p.changes,true))
+  if(p.friendSeat!==undefined){
+    const s=editableSession(c,p.focus)
+    s.seats=p.friendSeat?['me','friend']:['me']
+    if(!p.changes.some(x=>x.target.startsWith('session.')))s.rev++
+  }
+}
+
 // rooms.js
 // Each room owns its transcript and a summary. A conversation by itself never
 // changes a PC or the campaign. One reflection reads the room's unreflected
@@ -1043,6 +1254,8 @@ export function sheetKit(stored){
 //   pick.<group>    a starting choice group       (array of option ids or texts)
 //   plan.<key>      the public campaign document  (string)
 //   option.<id>     a rule variant                (boolean)
+//   scenario.*      a shared manuscript part      (string)
+//   session.*       a selected session field      (string or linked IDs)
 // The user picks which changes to keep and sees the result before saving.
 export const roomBatch = 20
 export const roomKeep = 200
@@ -1133,10 +1346,12 @@ export function savePlan(c,fields,ids){
 
 // ---- reflection targets -------------------------------------------------
 
-function snapshot(c,kit,sheet){
-  return {sheet:kit.visible(sheet)||{},plan:publicPlan(c),options:[...c.build.options]}
+function snapshot(c,kit,sheet,focus){
+  return {sheet:kit.visible(sheet)||{},plan:publicPlan(c),options:[...c.build.options],
+    ...(focus?{story:storyScope(c,focus).story}:{})}
 }
 function valueAt(state,target){
+  if(storyTarget(target))return state.story?.[target]?.value??''
   const [kind,key]=splitTarget(target)
   if(kind==='sheet')return state.sheet[key]??''
   if(kind==='pick')return state.sheet.picks?.[key]??[]
@@ -1153,7 +1368,7 @@ function pickGroups(kit,sheet){
 
 // What the editor may touch in this room, given locks and the table state.
 // Groups the GM decides (a paladin's vows) are open only where the GM talks.
-export function reflectionScope(c,kit,sheet,withGm=true){
+export function reflectionScope(c,kit,sheet,withGm=true,focus){
   const locks=c.locks||[]
   const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
     picks:{},plan:planLabels,options:{}}
@@ -1163,9 +1378,11 @@ export function reflectionScope(c,kit,sheet,withGm=true){
       options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
   }
   if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
+  if(focus)scope.story=storyScope(c,focus).editable
   return scope
 }
 function allowed(scope,target){
+  if(storyTarget(target))return !!scope.story&&Object.hasOwn(scope.story,target)
   const [kind,key]=splitTarget(target)
   const map={sheet:scope.sheet,pick:scope.picks,plan:scope.plan,option:scope.options}[kind]
   return !!map&&Object.hasOwn(map,key)
@@ -1215,7 +1432,7 @@ export function describeValue(kit,sheet,target,value){
 // Apply the given changes to a snapshot. Side effects follow the editor:
 // a new job clears its old choices, a new race drops what no longer fits.
 // Returns the next state; throws when the combination is not allowed.
-export function project(c,kit,state,changes){
+export function project(c,kit,state,changes,focus){
   const sheet={...state.sheet,...(state.sheet.picks?{picks:{...state.sheet.picks}}:{})}
   const plan={...state.plan}
   let options=[...state.options]
@@ -1271,7 +1488,9 @@ export function project(c,kit,state,changes){
   if(choice&&sheet[choice.key]!==state.sheet[choice.key]&&
     choice.depends.some(k=>sheet[k]&&!nextKit.values(k,sheet).includes(sheet[k])))
     effects.push('새 '+nextKit.labels[choice.key]+'에서 고를 수 없는 '+choice.depends.map(k=>nextKit.labels[k]).join('·')+'은 시트에서 다시 골라야 해요.')
-  return {state:{sheet,plan,options},kit:nextKit,effects}
+  const manuscript=changes.filter(x=>storyTarget(x.target))
+  const updates=manuscript.length?assembleStory(c,focus,manuscript):null
+  return {state:{sheet,plan,options},kit:nextKit,effects,updates}
 }
 
 // Shared by the review screen and the save path, so what the user sees is
@@ -1282,18 +1501,33 @@ export const previewKey=view=>JSON.stringify([view.error,view.changes,view.effec
 export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const now=snapshot(c,kit,sheet)
   const chosen=proposal.changes.filter(x=>selected.includes(x.target))
+  let fields={},storyError=''
+  if(proposal.focus){
+    try{
+      fields=storyFields(c,proposal.focus)
+      now.story=storyScope(c,proposal.focus).story
+      for(const x of chosen)if(storyTarget(x.target)){
+        const context=storyContext(c,proposal.focus,x.target,x.value)
+        roomCheck(same(context,proposal.context?.[x.target]),'참고한 원고나 첫 장면이 바뀌었어요. 이 항목은 다시 제안받아 주세요.')
+      }
+    }catch(e){
+      if(chosen.some(x=>storyTarget(x.target)))storyError=e.message
+    }
+  }
+  const labelFor=t=>fields[t]?.label||targetLabel(kit,t)
+  const display=(s,t,v)=>storyTarget(t)?storyDescription(fields,t,v):describeValue(kit,s,t,v)
   // GM-decided values need the GM's quoted words and a separate check by the
   // user. Proposals saved before quotes existed can't be confirmed at all.
   const byGm=chosen.filter(x=>splitTarget(x.target)[0]==='pick'&&findGroup(kit,splitTarget(x.target)[1])?.manual)
   const unsourced=byGm.filter(x=>!x.quote).map(x=>targetLabel(kit,x.target))
   const unconfirmed=byGm.filter(x=>x.quote&&!confirmed.includes(x.target)).map(x=>targetLabel(kit,x.target))
-  const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
-  const moved=chosen.filter(x=>proposal.context?.[x.target]&&
+  const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>labelFor(x.target))
+  const moved=chosen.filter(x=>x.target.startsWith('pick.')&&proposal.context?.[x.target]&&
     !same(pickContext(kit,now.sheet,splitTarget(x.target)[1]),proposal.context[x.target])).map(x=>targetLabel(kit,x.target))
   const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
     .map(x=>targetLabel(kit,x.target))
   const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
-  let error=unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
+  let error=storyError?storyError:unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
     unconfirmed.length?unconfirmed.join(', ')+' · GM이 정한 값이 맞는지 GM 발언을 보고 따로 확인해 주세요.':
     stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
     moved.length?moved.join(', ')+' · 제안 이후 직업이나 앞선 선택이 바뀌었어요. 이 항목은 체크를 풀거나 제안을 다시 받아 주세요.':
@@ -1301,11 +1535,11 @@ export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
     closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
   let result=null
   if(!error){
-    try{result=project(c,kit,now,chosen)}catch(e){error=e.message}
+    try{result=project(c,kit,now,chosen,proposal.focus)}catch(e){error=e.message}
   }
-  const changes=chosen.map(x=>({target:x.target,label:targetLabel(kit,x.target),
-    before:describeValue(kit,now.sheet,x.target,valueAt(now,x.target)),
-    after:describeValue(kit,result?.state.sheet||now.sheet,x.target,x.value)}))
+  const changes=chosen.map(x=>({target:x.target,label:labelFor(x.target),
+    before:display(now.sheet,x.target,valueAt(now,x.target)),
+    after:display(result?.state.sheet||now.sheet,x.target,x.value)}))
   const stats=[]
   if(result&&chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))){
     const before=kit.derived(now.sheet),after=result.kit.derived(result.state.sheet)
@@ -1331,7 +1565,7 @@ function roomShape(data,keys){
 }
 // A value the GM decides needs the GM's own words from this batch. Without
 // them the change is held back and named, not proposed.
-function parseReflection(data,c,kit,state,scope,messages=[]){
+function parseReflection(data,c,kit,state,scope,messages=[],focus){
   roomShape(data,['changes','summary'])
   roomCheck(Array.isArray(data.changes)&&data.changes.length<=40,'제안 목록을 확인해 주세요.')
   const seen=new Set(),held=[]
@@ -1346,7 +1580,8 @@ function parseReflection(data,c,kit,state,scope,messages=[]){
     seen.add(target)
     const [kind,key]=splitTarget(target)
     let value=item.value
-    if(kind==='sheet'){
+    if(storyTarget(target))value=storyValue(target,value)
+    else if(kind==='sheet'){
       if(kit.scores.keys.includes(key)&&Number.isInteger(value))value=String(value)
       roomCheck(typeof value==='string'&&value.length<=600,'시트 값은 600자 이내 문자열이에요.')
       value=value.trim()
@@ -1369,7 +1604,7 @@ function parseReflection(data,c,kit,state,scope,messages=[]){
     return {...change,quote,said:said.slice(-3),decidedBy:'gm'}
   }).filter(Boolean)
   // Every proposal must be adoptable as a whole. Users may still pick a part.
-  project(c,kit,state,changes)
+  project(c,kit,state,changes,focus)
   return {changes,summary:roomText(data.summary,'요약'),...(held.length?{held}:{})}
 }
 
@@ -1385,8 +1620,17 @@ function trimRoom(r){
 
 function memory(c,kit,r){
   const state=snapshot(c,kit,c.draft)
+  const stories=new Map()
   return (r.lastApplied||[]).slice(-12).map(e=>{
-    const changed=e.value!==null&&!same(valueAt(state,e.target),e.value)
+    let current
+    if(storyTarget(e.target)){
+      if(!stories.has(e.focus)){
+        const open=e.focus==='adventure'||c.sessions?.some(s=>s.id===e.focus&&s.status==='draft')
+        stories.set(e.focus,open?storyFields(c,e.focus):{})
+      }
+      current=stories.get(e.focus)[e.target]?.value
+    }else current=valueAt(state,e.target)
+    const changed=e.value!==null&&!same(current,e.value)
     return {item:e.label,reason:e.reason,...(changed?{later:'이후 다른 곳에서 바뀜'}:{})}
   })
 }
@@ -1417,6 +1661,12 @@ export async function roomAction(c,p,model,tools){
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
   const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
+  const focus=again?r.proposal?.focus:p.type==='regenerate'?r.messages.at(-1)?.focus:p.focus
+  if(focus){
+    const info=storyScope(c,focus)
+    context.preparing=info.title
+    if(p.type!=='reflect')context.story=info.story
+  }
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
     const last=r.messages.at(-1)
@@ -1446,7 +1696,8 @@ export async function roomAction(c,p,model,tools){
       last.text=answer
     }else{
       if(from!==undefined)r.messages.splice(from)
-      r.messages.push({role:'me',text},{role:speaker,text:answer})
+      const scope=focus?{focus,preparing:focusLabel(c,focus)}:{}
+      r.messages.push({role:'me',text,...scope},{role:speaker,text:answer,...scope})
       trimRoom(r)
     }
   }else{
@@ -1454,22 +1705,24 @@ export async function roomAction(c,p,model,tools){
     const from=r.cursor,to=Math.min(r.messages.length,from+roomBatch)
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
-    const state=snapshot(c,tools,sheet)
+    const state=snapshot(c,tools,sheet,focus)
     // GM-decided groups open only when the GM actually spoke in this batch.
-    const scope=reflectionScope(c,tools,sheet,r.messages.slice(from,to).some(m=>m.role==='gm'))
+    const scope=reflectionScope(c,tools,sheet,r.messages.slice(from,to).some(m=>m.role==='gm'),focus)
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
       messages:r.messages.slice(from,to).map(plain)}
-    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to)))
+    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to),focus))
     const base={}
     const assumed={}
     for(const x of answer.changes){
       base[x.target]=valueAt(state,x.target)
       const [kind,key]=splitTarget(x.target)
       if(kind==='pick')assumed[x.target]=pickContext(tools,state.sheet,key)
+      if(storyTarget(x.target))assumed[x.target]=storyContext(c,focus,x.target,x.value)
     }
-    r.proposal={format:2,...answer,from,to,base,context:assumed}
+    const labels=Object.fromEntries(answer.changes.filter(x=>storyTarget(x.target)).map(x=>[x.target,scope.story[x.target]]))
+    r.proposal={format:2,...answer,from,to,base,context:assumed,...(focus?{focus,labels}:{})}
   }
   c.rooms??={}
   c.rooms[option.id]=r
@@ -1478,7 +1731,7 @@ export async function roomAction(c,p,model,tools){
 export const answerKeep=5
 // What a model sees of a message: who said it and the answer now shown.
 // Answers set aside with 다시 받기 stay in storage only.
-const plain=m=>({role:m.role,text:m.text})
+const plain=m=>({role:m.role,text:m.text,...(m.preparing?{preparing:m.preparing}:{})})
 // Editing a room never touches what was already reflected: those messages
 // only live on as the room's summary. Deleting one keeps the cursor aligned.
 function editMessages(r,p){
@@ -1510,10 +1763,12 @@ async function roomApply(c,p,r,option,tools){
   const sheet=tools.read(p.sheet??c.draft)
   const view=previewReflection(c,tools,sheet,candidate,fields,confirmed)
   roomCheck(!view.error,view.error)
-  roomCheck(p.seen===undefined||p.seen===previewKey(view),'미리보기 이후 바뀐 내용이 있어요. 새 미리보기를 확인한 뒤 다시 눌러 주세요.')
+  roomCheck((p.seen===undefined&&!view.result.updates)||p.seen===previewKey(view),'미리보기 이후 바뀐 내용이 있어요. 새 미리보기를 확인한 뒤 다시 눌러 주세요.')
+  const labelFor=t=>view.changes.find(x=>x.target===t)?.label||candidate.labels?.[t]||targetLabel(tools,t)
   const chosen=candidate.changes.filter(x=>fields.includes(x.target))
   if(chosen.length){
     const {state}=view.result
+    const added=view.result.updates?saveStory(c,candidate.focus,view.result.updates):null
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
     // The sheet is saved only when a sheet or pick change was chosen. A
@@ -1524,17 +1779,24 @@ async function roomApply(c,p,r,option,tools){
       await tools.save(tools.read(next))
     }
     const at=Date.now()
-    r.lastApplied=[...(r.lastApplied||[]),...chosen.map(x=>({target:x.target,label:targetLabel(tools,x.target),
-      value:x.value,reason:x.reason,at,version:c.version}))].slice(-40)
-    const labels=chosen.map(x=>targetLabel(tools,x.target)).join(', ')
+    const entries=chosen.map(x=>{
+      const id=x.target.startsWith('scenario.new.')&&added?.get(x.target.slice('scenario.'.length))
+      const target=id?'scenario.'+id:x.target
+      const value=x.target.endsWith('.materials')?x.value.map(ref=>added.get(ref)||ref):x.value
+      return {target,label:labelFor(x.target),value,reason:x.reason,at,version:c.version,
+        ...(storyTarget(x.target)?{focus:candidate.focus}:{})}
+    })
+    r.lastApplied=[...(r.lastApplied||[]),...entries].slice(-40)
+    const labels=chosen.map(x=>labelFor(x.target)).join(', ')
     c.log.push({text:option.label+' · 대화 반영 · '+labels,kind:'contribution',at,version:c.version})
-    if(option.id==='friend')c.lastHelp=labels
+    const sheetHelp=chosen.filter(x=>/^(sheet|pick)\./.test(x.target))
+    if(option.id==='friend'&&sheetHelp.length)c.lastHelp=sheetHelp.map(x=>labelFor(x.target)).join(', ')
   }
   const when=Date.now()
   const skipped=[...(candidate.held||[]).map(target=>({target,why:'GM이 정한 발언을 찾지 못해 제안에서 뺌'})),
     ...candidate.changes.filter(x=>!fields.includes(x.target)).map(x=>({target:x.target,why:'사용자가 반영하지 않음'}))]
   r.notAdopted=[...(r.notAdopted||[]).filter(e=>!chosen.some(x=>x.target===e.target)&&!skipped.some(x=>x.target===e.target)),
-    ...skipped.map(x=>({...x,label:targetLabel(tools,x.target),at:when}))].slice(-20)
+    ...skipped.map(x=>({...x,label:labelFor(x.target),at:when}))].slice(-20)
   if(!r.notAdopted.length)delete r.notAdopted
   r.summary=candidate.summary
   r.cursor=candidate.to
@@ -1568,7 +1830,7 @@ export function updatePreparation(c,tools){
 export const versionKinds={sheet:{limit:20,label:'내 시트'},plan:{limit:20,label:'캠페인'},
   guides:{limit:10,label:'응답 지침'},friend:{limit:5,label:'친구 PC'}}
 export const guideLabels={common:'공통 지침',talk:'준비방 대화 지침',reflect:'대화 반영 지침',
-  friend:'친구 PC 작성 지침',review:'GM 검수 지침'}
+  friend:'친구 PC 작성 지침',gmPrep:'GM 진행 지침',review:'GM 검수 지침'}
 
 const sameVersion=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const emptyVersion=v=>v===null||v===undefined||(typeof v==='string'?!v.trim():Array.isArray(v)?!v.length:
@@ -1653,7 +1915,7 @@ export function versionDiff(kind,kit,now,next){
 // response.js
 // Spindle quiet calls resolve credentials inside the host. Never persist a
 // connection DTO or forward its endpoint, metadata or error body to the UI.
-export const responseTasks=['talk','reflect','friend','review']
+export const responseTasks=['talk','reflect','friend','review','gmPrep']
 const responseCheck=(ok,message)=>{if(!ok)throw Error(message)}
 
 function responseText(value,limit,field){
@@ -1800,7 +2062,7 @@ export async function responseOptions(api,user,c,task){
 // The host supplies full preset objects. Keep bodies on the backend and
 // import only the selected blocks, once, on explicit confirmation.
 
-export const guideKeys = ['common','talk','reflect','friend','review']
+export const guideKeys = ['common','talk','reflect','friend','review','gmPrep']
 const insist = (ok, message) => { if (!ok) throw Error(message) }
 const stringValue = (v, limit, label) => {
   insist(typeof v === 'string' && v.length <= limit, label+'은 '+limit+'자 이내로 작성해 주세요.')
@@ -1882,6 +2144,10 @@ const protocol = `투게더 테이블에서 캠페인과 규칙, 시트를 함�
 자연스러운 한국어로 지정한 JSON 객체 하나만 반환한다. 코드 블록, 머리말, 뒤 설명은 생략한다.`
 
 const jobs={
+  gmPrep:`이번 모임의 GM이다. title에 해당하는 준비용 비공개 메모 하나만 작성한다. 플레이가 시작된 것처럼 서술하지 않는다.
+campaign의 공개 합의와 story의 도입·첫 질문, 연결한 재료, party의 공개 설정을 따른다. 잠근 전제는 바꾸지 않는다. 열린 질문의 답, 참가자의 행동과 감정, 결말은 정하지 않는다.
+상황이 움직이는 이유 하나와 일행의 서로 다른 접근에 따른 반응 두 가지를 적는다. 어떤 사실이 드러나면 이 안을 버릴지도 덧붙인다. 미방문 장소의 단서를 임의로 옮기지 않는다. 새 설정은 후보로 구분한다.
+{"text":"3000자 이내 GM 원고"}`,
   friend:`너는 이번 모임에서 PC를 직접 만들 참가자다. 네가 연기해 보고 싶은 인물을 골라라. 평소 너와 달라도 된다.
 공개된 동료와 어울릴 지점을 찾되 동료가 이미 동의했다고 쓰지 않는다. 공개해도 되는 설정만 쓴다.
 제공된 룰과 시트의 output에 적힌 키만 사용한다. required는 필수다. scores가 있으면 조건에 맞춰 모두 배분하고, options가 있으면 제시된 조합만 쓴다.
@@ -1890,6 +2156,7 @@ start가 있으면 고른 직업의 start.jobs에 맞춰 picks를 완성한다. 
 reason에 이 인물을 택한 재미나 취향을 친구에게 네 말투로 설명한다. 각 값은 600자 이내다.`,
   talk:`시작 전 준비 대화다. speaker 한 사람의 이번 답장만 자연스럽게 쓴다. me는 사용자다. 다른 사람의 발언이나 속마음을 대신 쓰지 않는다.
 gm은 진행자 입장에서 설정의 모순과 캠페인 약속을 살피고, 한 번에 답하거나 고칠 수 있는 질문을 하나만 건넨다. 개인 취향이나 비워 둬도 되는 칸을 조건으로 만들지 않는다. friend는 친구로서 자기 취향대로 의논한다. 실제로 도와준 근거가 있을 때만 가볍게 생색을 내도 된다. helper는 배역 없이 메타적인 기획·편집을 돕고, 합의한 내용과 그 이유를 짧게 정리해 준다.
+preparing과 story가 있으면 선택한 모험 또는 회차를 함께 준비한다. story는 공개 원고 후보다. 첫 장면과 첫 질문은 함께 의논하되 PC의 행동이나 결말, 미정으로 남긴 답을 정하지 않는다. 실제로 일어난 사건으로 취급하지 않는다.
 모임 제목만으로 캠페인이 이미 정해졌다고 가정하지 않는다. “뭘 할까?”라면 진행을 시작하거나 시트부터 요구하지 말고, 현재 룰을 바탕으로 취향이 갈릴 만한 소재나 시작 상황을 한두 가지 제안해 함께 고른다. 룰 협의가 주제라면 원래 조건, 가능한 변형과 영향, 별도 합의가 필요한 메모를 구별한다.
 저장된 campaign과 활성 변형이 요약보다 우선이다. 이전 대화의 보류안은 합의가 아니다. notAdopted의 항목은 summary에 정해진 것처럼 적혀 있어도 반영되지 않은 미결이다. previousAnswer가 있으면 같은 질문에 다른 답변을 한 번만 한다.
 사용자가 묻는 룰, 배경, 관계, 진행 방법도 의논할 수 있다. 제안을 결정이나 승인으로 여기지 않는다. 다른 방의 사정이나 아직 공유하지 않은 시트 내용을 안다고 말하지 않는다. 시트를 고쳤다고 주장하지 않는다.
@@ -1897,6 +2164,9 @@ gm은 진행자 입장에서 설정의 모순과 캠페인 약속을 살피고, 
   reflect:`누구도 연기하지 않는 정리자다. 이 방의 이번 messages에서 참가자가 구체적으로 정하거나 반영을 원한 내용을 current에 대한 변경으로 정리한다.
 반영 대상은 하나로 묶여 있다. sheet는 사용자 PC 시트의 공개 칸, picks는 직업별 시작 선택, plan은 모임 전체에 공개되는 캠페인 문서, options는 룰 변형이다.
 target은 "sheet.칸", "pick.그룹", "plan.항목", "option.변형ID" 중 하나이며 editable에 있는 것만 쓴다. 같은 target은 한 번만 쓴다.
+시나리오는 editable.story가 있을 때만 편집한다. target은 여기에 적힌 전체 키를 그대로 쓴다. current.story는 공개 원고다. 메시지의 preparing이 다른 회차를 가리키면 그 회차의 합의를 현재 회차에 옮기지 않는다. 고정한 전제를 바꾸거나 GM의 비밀과 열린 질문의 답을 채우지 않는다. 작성한 후보는 아직 사건이 아니다.
+scenario.<ID>는 기존 조각, scenario.new.<종류>는 새 재료 한 개다. session.<ID>.opening은 시작 장면, firstQuestion은 PC에게 행동을 강요하지 않는 첫 질문이다. 모두 공개용 문장으로 1200자 이내다. 첫 질문만 요청받으면 다른 것은 건드리지 않는다.
+회차에 재료를 연결하기로 했다면 session.<ID>.materials에 남길 기존 조각 ID와 함께 추가하는 new.<종류>를 배열로 쓴다. 예시 ["p01","new.clue"]. 합의한 대상만 제안한다.
 sheet 값은 600자 이내 문자열 전체 문장이다. 선택값은 표기 그대로, 수치는 문자열로 쓰고 unavailable을 피한다. 능력 배분을 부탁하면 전체가 룰을 충족하도록 채운다. 계산값은 쓰지 않는다.
 pick 값은 그 그룹의 options ID 배열이다(직접 입력 그룹은 문장 배열). decidedBy가 gm인 그룹은 GM이 이 대화에서 직접 정한 값만 쓰고, 그 값을 정한 GM의 발언을 messages에서 글자 그대로 quote에 옮긴다. GM이 보류했거나 정하지 않았으면 제안하지 않으며, 사용자나 다른 참가자의 희망은 반영하지 않는다. 바뀐 그룹은 남길 값까지 포함한 전체 배열로 쓴다. 한 그룹을 바꾸면 영향을 받는 그룹도 함께 제안한다. 직업을 바꾸는 제안에는 pick을 넣지 않는다.
 plan 값은 항목 전체를 1200자 이내로 쓴다. 개인적인 대화나 GM의 비밀은 공개 문장에 옮기지 않는다. 결말이나 PC 선택을 미리 고정하지 않는다. 그 밖의 하우스 룰은 합의한 경우에만 plan.agreements에 메모한다.
@@ -1935,7 +2205,7 @@ export function compose(c,task,actor,card,latest,kit){
     description:String(card.description||'').slice(0,5000),
     speech:String(card.mes_example||'').slice(0,1300)
   })})
-  messages.push({role:'user',content:'모임과 제작 조건\n'+JSON.stringify({title:c.title,rules:c.rules,campaign:c.plan||{},
+  messages.push({role:'user',content:'모임과 제작 조건\n'+JSON.stringify({title:c.title,rules:c.rules,campaign:Object.fromEntries(['premise','tone','opening','agreements'].filter(k=>typeof c.plan?.[k]==='string').map(k=>[k,c.plan[k]])),
     variants:kit.changes,player:c.me.name})})
   messages.push({role:'user',content:JSON.stringify(latest)})
   return messages
@@ -1947,17 +2217,18 @@ export function compose(c,task,actor,card,latest,kit){
 
 
 
+
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
 // Records kept per table. Older entries are dropped when a request saves.
 const keep={log:300,history:10}
 function view(c) {
-  const {friend,preset,versions,...rest}=c
+  const {friend,preset,versions,scenario,sessions,...rest}=c
   try{
     // Preset text never goes to the screen, in history either.
     const kept=versions&&Object.fromEntries(Object.entries(versions).map(([k,v])=>[k,k!=='guides'?v:
       {...v,list:v.list.map(x=>({...x,value:{...x.value,preset:presetInfo(x.value.preset)}}))}]))
-    return {...rest,versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
+    return {...rest,...(scenario||sessions?storyView(c):{}),versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
   }catch{
     return {id:c.id,title:c.title,unavailable:true}
   }
@@ -2082,7 +2353,7 @@ async function runGeneration(job,run){
 
 export function start(api){
   const queues=new Map(),activeJobs=new Map()
-  const aiTasks=new Set(['talk','regenerate','reflect','review','friend'])
+  const aiTasks=new Set(['talk','regenerate','reflect','review','friend','gmPrep'])
   const path=id=>'tables/'+id+'.json'
   async function load(user,id){
     if(!await api.userStorage.exists(path(id),user)) return {schema:1,list:[],requests:[]}
@@ -2159,6 +2430,37 @@ export function start(api){
     switch(p.type){
       case 'connectionList':return {connections:await listResponseConnections(api,user)}
       case 'modelList':return {connectionId:p.connectionId,models:await listResponseModels(api,user,p.connectionId)}
+      case 'addSession':
+        addSession(c)
+        log('회차 초안 추가')
+        break
+      case 'editStory':
+        editStory(c,p)
+        log('시나리오 · 공개 원고 저장')
+        break
+      case 'readGmNote':
+        return {note:gmNote(c,p.focus)}
+      case 'saveGmNote':
+        writeGmNote(c,p.focus,p.noteRev,p.text)
+        break
+      case 'gmPrep': {
+        check(!gmNote(c,p.focus).rev,'이미 GM 원고가 있어요. 내용을 확인한 뒤 직접 고칠 수 있어요.')
+        const {story,title}=storyScope(c,p.focus)
+        const seats=storyView(c).sessions.find(s=>s.id===p.focus)?.seats
+        const party=[visible(c.approved)]
+        if(!seats||seats.includes('friend'))party.push(visible(c.friend))
+        const latest={title,story,party:party.filter(Boolean)}
+        if(p.focus!=='adventure'){
+          const outline=gmNote(c,'adventure').text
+          if(outline)latest.gmOutline=outline
+        }
+        const text=await model('gmPrep',c.gm,latest,data=>{
+          check(typeof data?.text==='string'&&data.text.trim()&&data.text.length<=3000&&Object.keys(data).length===1,'원고 형식 오류')
+          return data.text
+        })
+        writeGmNote(c,p.focus,0,text)
+        break
+      }
       case 'chooseBuild':
         if(changeBlankBuild(c,p))log('준비할 룰 선택 · '+sheetKit(c.build).rule.name)
         break

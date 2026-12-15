@@ -2,11 +2,12 @@ import {responsePanel,generationNotice,responseCss} from './response-ui.js'
 import {sheetKit} from './rules.js'
 import {buildPicker,sheetEditor,sheetValues,playbookCss} from './sheet-ui.js'
 import {versionPanel} from './version-ui.js'
+import {scenarioCss} from './scenario-ui.js'
 import {roomDesk} from './room-ui.js'
 import {planLabels} from './rooms.js'
 import {startCss} from './start-ui.js'
 import {ruleGuide,ruleGuideCss} from './guide-ui.js'
-const css=responseCss+playbookCss+startCss+ruleGuideCss+`
+const css=scenarioCss+responseCss+playbookCss+startCss+ruleGuideCss+`
 .tt-table{font:15px/1.55 system-ui,sans-serif;color:#f1efe7;background:#12251f;padding:16px;border-radius:14px;overflow-wrap:anywhere;min-height:320px;color-scheme:dark;cursor:default;user-select:text}
 .tt-table *{box-sizing:border-box}
 .tt-table header,.tt-table nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
@@ -304,7 +305,7 @@ export function setup(ctx){
   const ui={el,button,field,send,render,confirm,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
-  const aiRequests=new Set(['talk','regenerate','reflect','review','friend'])
+  const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep'])
   let notice
   const requestKey=()=>'tt-'+Date.now()+'-'+Math.random().toString(36).slice(2)
   function clearRequest(){
@@ -400,6 +401,14 @@ export function setup(ctx){
       render()
       return
     }
+    if(pending==='readGmNote'){
+      const desk=desks.get(key())
+      if(desk&&desk.focus===msg.note?.focus){
+        desk.notes.set(desk.focus,msg.note)
+        render()
+      }
+      return
+    }
     const previous=list.find(x=>x.id===active)
     const sheetScroll=body.querySelector('.tt-desk>div:last-child')?.scrollTop
     list=msg.list
@@ -421,6 +430,9 @@ export function setup(ctx){
       if(pending==='useVersion'&&currentPacket.kind==='plan')delete desk.planDraft
       if(['reflect','applyReflection'].includes(pending))desk.document=true
       if(pending==='editPlan')delete desk.planDraft
+      if(pending==='editStory')delete desk.storyDraft
+      if(pending==='addSession')desk.focus=c.sessions.at(-1).id
+      if(pending==='saveGmNote')desk.notes.delete(currentPacket.focus)
       if(pending==='chooseBuild')desk.doc='sheet'
     }
     // Only a chosen sheet or pick change saves the sheet; then the local
@@ -439,8 +451,11 @@ export function setup(ctx){
       input?.focus({preventScroll:true})
     }
     if(pending==='applyReflection')note.textContent=applied?'선택한 내용을 반영해 시트를 저장했어요.':
+      currentPacket.fields.some(t=>/^(scenario|session)\./.test(t))?'선택한 공개 원고를 반영했어요. 내 시트는 그대로예요.':
       currentPacket.fields.length?'캠페인·룰에 반영했어요. 내 시트는 그대로예요.':'이 방의 기억만 갱신했어요.'
     if(pending==='settings')note.textContent='이 모임의 연결·모델과 지침을 저장했어요.'
+    if(pending==='editStory')note.textContent='공개 원고를 저장했어요.'
+    if(pending==='saveGmNote'||pending==='gmPrep')note.textContent='비공개 GM 원고를 저장했어요.'
     if(pending==='editPlan')note.textContent='캠페인을 저장했어요.'
     if(pending==='chooseBuild')note.textContent='기준 룰을 바꿨어요.'
     if(pending==='deleteMessage')note.textContent='메시지를 지웠어요.'
@@ -609,7 +624,7 @@ export function setup(ctx){
     if(page==='응답 설정')guidePage(c,panel,side)
     const deskState=desks.get(key())
     const localSheet=()=>drafts.get(key())?.values||c.draft
-    if(page==='준비방'&&deskState?.doc==='plan'){
+    if(page==='준비방'&&['plan','story'].includes(deskState?.doc)){
       roomDesk(c,kit,deskState,cols,main,side,localSheet,ui)
     }else if(page==='내 시트'||page==='준비방'){
       const desk=page==='준비방'

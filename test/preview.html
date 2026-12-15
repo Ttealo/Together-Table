@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>투게더 테이블 미리보기</title>
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>투게더 테이블 미리보기</title>
 <style>body{margin:0;background:#0d1a16;font-family:system-ui}#app{max-width:1280px;margin:0 auto}</style></head>
 <body><div id="app"></div>
 <script type="module">
@@ -16,6 +16,14 @@ function allowed(latest,changes){
 }
 function reply(messages){
   const sys=messages[0].content,last=JSON.parse(messages.at(-1).content)
+  if(sys.includes('이번 모임의 GM이다.'))return {text:'잠긴 서고의 안쪽에서 종이 울린다. 종을 조사할 때만 관리인이 숨긴 편지를 꺼낸다.'}
+  if(last.editable?.story){
+    const fields=last.editable.story
+    const question=Object.keys(fields).find(key=>key.endsWith('.firstQuestion'))
+    const changes=question?[{target:question,value:'오늘 나루에 누구를 마중 나왔나요?',reason:'첫 만남의 이유를 각자 정하기로 했어요.'}]:
+      [{target:'scenario.new.place',value:'막배가 두 번 닿는 나루',reason:'처음 만나는 장소로 골랐어요.'}]
+    return {summary:'모험의 시작을 의논했다.',changes:changes.filter(x=>last.current.story[x.target]?.value!==x.value)}
+  }
   if(sys.includes('이번 역할과 작업\n시작 전 준비 대화'))return {text:'좋아, 그렇게 준비해 두자. 다른 건 더 없어?'}
   if(sys.includes('누구도 연기하지 않는 정리자'))return {summary:'오늘 쓸 주문과 첫 장면을 정했다.',changes:allowed(last,[
     {target:'pick.spellPrepared',value:['mind','charm'],reason:'혼령 소환은 내일로 미루고 마음의 대화와 매혹을 준비하겠다고 했다.'},
@@ -39,9 +47,12 @@ const root=document.getElementById('app')
 // ?window 로 열면 넓은 화면의 떠 있는 창(열마다 따로 스크롤)을 흉내 낸다.
 const float=new URLSearchParams(location.search).has('window')?{createFloatWidget:()=>{
   const box=document.createElement('div')
-  box.style.cssText='position:fixed;inset:24px;display:none'
+  box.style.cssText='position:fixed;inset:0;display:none'
+  const frame=document.createElement('div')
+  frame.style.cssText='width:100%;height:100%'
+  box.append(frame)
   document.body.append(box)
-  return {root:box,isVisible:()=>box.style.display!=='none',setVisible:v=>{box.style.display=v?'block':'none'},destroy:()=>box.remove()}
+  return {root:frame,isVisible:()=>box.style.display!=='none',setVisible:v=>{box.style.display=v?'block':'none'},destroy:()=>box.remove()}
 }}:{}
 setup({ui:{registerDrawerTab:()=>({root}),...float},events:{on:()=>()=>{}},getActiveChat:()=>({chatId:'room'}),
   onBackendMessage:f=>{front=f;return()=>{}},sendToBackend:p=>receive(p,'owner','tab')})

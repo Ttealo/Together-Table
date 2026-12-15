@@ -1,3 +1,4 @@
+import {storyTarget,storyFields,storyScope,storyValue,storyContext,storyDescription,assembleStory,saveStory,focusLabel} from './scenario.js'
 import {houseOptions} from './packs.js'
 import {buildSheet,sheetKit} from './rules.js'
 
@@ -8,6 +9,8 @@ import {buildSheet,sheetKit} from './rules.js'
 //   pick.<group>    a starting choice group       (array of option ids or texts)
 //   plan.<key>      the public campaign document  (string)
 //   option.<id>     a rule variant                (boolean)
+//   scenario.*      a shared manuscript part      (string)
+//   session.*       a selected session field      (string or linked IDs)
 // The user picks which changes to keep and sees the result before saving.
 export const roomBatch = 20
 export const roomKeep = 200
@@ -98,10 +101,12 @@ export function savePlan(c,fields,ids){
 
 // ---- reflection targets -------------------------------------------------
 
-function snapshot(c,kit,sheet){
-  return {sheet:kit.visible(sheet)||{},plan:publicPlan(c),options:[...c.build.options]}
+function snapshot(c,kit,sheet,focus){
+  return {sheet:kit.visible(sheet)||{},plan:publicPlan(c),options:[...c.build.options],
+    ...(focus?{story:storyScope(c,focus).story}:{})}
 }
 function valueAt(state,target){
+  if(storyTarget(target))return state.story?.[target]?.value??''
   const [kind,key]=splitTarget(target)
   if(kind==='sheet')return state.sheet[key]??''
   if(kind==='pick')return state.sheet.picks?.[key]??[]
@@ -118,7 +123,7 @@ function pickGroups(kit,sheet){
 
 // What the editor may touch in this room, given locks and the table state.
 // Groups the GM decides (a paladin's vows) are open only where the GM talks.
-export function reflectionScope(c,kit,sheet,withGm=true){
+export function reflectionScope(c,kit,sheet,withGm=true,focus){
   const locks=c.locks||[]
   const scope={sheet:Object.fromEntries(Object.entries(kit.editable).filter(([k])=>!locks.includes(k))),
     picks:{},plan:planLabels,options:{}}
@@ -128,9 +133,11 @@ export function reflectionScope(c,kit,sheet,withGm=true){
       options:g.text?'직접 입력':Object.fromEntries(g.options.map(o=>[o.id,o.label]))}
   }
   if(canChangeRules(c))for(const o of houseOptions.filter(o=>o.base===kit.rule.id))scope.options[o.id]=o.label
+  if(focus)scope.story=storyScope(c,focus).editable
   return scope
 }
 function allowed(scope,target){
+  if(storyTarget(target))return !!scope.story&&Object.hasOwn(scope.story,target)
   const [kind,key]=splitTarget(target)
   const map={sheet:scope.sheet,pick:scope.picks,plan:scope.plan,option:scope.options}[kind]
   return !!map&&Object.hasOwn(map,key)
@@ -180,7 +187,7 @@ export function describeValue(kit,sheet,target,value){
 // Apply the given changes to a snapshot. Side effects follow the editor:
 // a new job clears its old choices, a new race drops what no longer fits.
 // Returns the next state; throws when the combination is not allowed.
-export function project(c,kit,state,changes){
+export function project(c,kit,state,changes,focus){
   const sheet={...state.sheet,...(state.sheet.picks?{picks:{...state.sheet.picks}}:{})}
   const plan={...state.plan}
   let options=[...state.options]
@@ -236,7 +243,9 @@ export function project(c,kit,state,changes){
   if(choice&&sheet[choice.key]!==state.sheet[choice.key]&&
     choice.depends.some(k=>sheet[k]&&!nextKit.values(k,sheet).includes(sheet[k])))
     effects.push('새 '+nextKit.labels[choice.key]+'에서 고를 수 없는 '+choice.depends.map(k=>nextKit.labels[k]).join('·')+'은 시트에서 다시 골라야 해요.')
-  return {state:{sheet,plan,options},kit:nextKit,effects}
+  const manuscript=changes.filter(x=>storyTarget(x.target))
+  const updates=manuscript.length?assembleStory(c,focus,manuscript):null
+  return {state:{sheet,plan,options},kit:nextKit,effects,updates}
 }
 
 // Shared by the review screen and the save path, so what the user sees is
@@ -247,18 +256,33 @@ export const previewKey=view=>JSON.stringify([view.error,view.changes,view.effec
 export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
   const now=snapshot(c,kit,sheet)
   const chosen=proposal.changes.filter(x=>selected.includes(x.target))
+  let fields={},storyError=''
+  if(proposal.focus){
+    try{
+      fields=storyFields(c,proposal.focus)
+      now.story=storyScope(c,proposal.focus).story
+      for(const x of chosen)if(storyTarget(x.target)){
+        const context=storyContext(c,proposal.focus,x.target,x.value)
+        roomCheck(same(context,proposal.context?.[x.target]),'참고한 원고나 첫 장면이 바뀌었어요. 이 항목은 다시 제안받아 주세요.')
+      }
+    }catch(e){
+      if(chosen.some(x=>storyTarget(x.target)))storyError=e.message
+    }
+  }
+  const labelFor=t=>fields[t]?.label||targetLabel(kit,t)
+  const display=(s,t,v)=>storyTarget(t)?storyDescription(fields,t,v):describeValue(kit,s,t,v)
   // GM-decided values need the GM's quoted words and a separate check by the
   // user. Proposals saved before quotes existed can't be confirmed at all.
   const byGm=chosen.filter(x=>splitTarget(x.target)[0]==='pick'&&findGroup(kit,splitTarget(x.target)[1])?.manual)
   const unsourced=byGm.filter(x=>!x.quote).map(x=>targetLabel(kit,x.target))
   const unconfirmed=byGm.filter(x=>x.quote&&!confirmed.includes(x.target)).map(x=>targetLabel(kit,x.target))
-  const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>targetLabel(kit,x.target))
-  const moved=chosen.filter(x=>proposal.context?.[x.target]&&
+  const stale=chosen.filter(x=>!same(valueAt(now,x.target),proposal.base[x.target])).map(x=>labelFor(x.target))
+  const moved=chosen.filter(x=>x.target.startsWith('pick.')&&proposal.context?.[x.target]&&
     !same(pickContext(kit,now.sheet,splitTarget(x.target)[1]),proposal.context[x.target])).map(x=>targetLabel(kit,x.target))
   const locked=chosen.filter(x=>{const [kind,key]=splitTarget(x.target);return kind==='sheet'&&c.locks?.includes(key)})
     .map(x=>targetLabel(kit,x.target))
   const closed=chosen.filter(x=>splitTarget(x.target)[0]==='option'&&!canChangeRules(c)).map(x=>targetLabel(kit,x.target))
-  let error=unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
+  let error=storyError?storyError:unsourced.length?unsourced.join(', ')+' · GM이 정했다는 근거가 없는 이전 제안이에요. 체크를 풀거나 제안을 다시 받아 주세요.':
     unconfirmed.length?unconfirmed.join(', ')+' · GM이 정한 값이 맞는지 GM 발언을 보고 따로 확인해 주세요.':
     stale.length?stale.join(', ')+' · 제안 이후 바뀌었어요. 체크를 풀거나 제안을 다시 받아 주세요.':
     moved.length?moved.join(', ')+' · 제안 이후 직업이나 앞선 선택이 바뀌었어요. 이 항목은 체크를 풀거나 제안을 다시 받아 주세요.':
@@ -266,11 +290,11 @@ export function previewReflection(c,kit,sheet,proposal,selected,confirmed=[]){
     closed.length?closed.join(', ')+' · 지금은 변형을 바꿀 수 없어요.':''
   let result=null
   if(!error){
-    try{result=project(c,kit,now,chosen)}catch(e){error=e.message}
+    try{result=project(c,kit,now,chosen,proposal.focus)}catch(e){error=e.message}
   }
-  const changes=chosen.map(x=>({target:x.target,label:targetLabel(kit,x.target),
-    before:describeValue(kit,now.sheet,x.target,valueAt(now,x.target)),
-    after:describeValue(kit,result?.state.sheet||now.sheet,x.target,x.value)}))
+  const changes=chosen.map(x=>({target:x.target,label:labelFor(x.target),
+    before:display(now.sheet,x.target,valueAt(now,x.target)),
+    after:display(result?.state.sheet||now.sheet,x.target,x.value)}))
   const stats=[]
   if(result&&chosen.some(x=>['sheet','pick','option'].includes(splitTarget(x.target)[0]))){
     const before=kit.derived(now.sheet),after=result.kit.derived(result.state.sheet)
@@ -296,7 +320,7 @@ function roomShape(data,keys){
 }
 // A value the GM decides needs the GM's own words from this batch. Without
 // them the change is held back and named, not proposed.
-function parseReflection(data,c,kit,state,scope,messages=[]){
+function parseReflection(data,c,kit,state,scope,messages=[],focus){
   roomShape(data,['changes','summary'])
   roomCheck(Array.isArray(data.changes)&&data.changes.length<=40,'제안 목록을 확인해 주세요.')
   const seen=new Set(),held=[]
@@ -311,7 +335,8 @@ function parseReflection(data,c,kit,state,scope,messages=[]){
     seen.add(target)
     const [kind,key]=splitTarget(target)
     let value=item.value
-    if(kind==='sheet'){
+    if(storyTarget(target))value=storyValue(target,value)
+    else if(kind==='sheet'){
       if(kit.scores.keys.includes(key)&&Number.isInteger(value))value=String(value)
       roomCheck(typeof value==='string'&&value.length<=600,'시트 값은 600자 이내 문자열이에요.')
       value=value.trim()
@@ -334,7 +359,7 @@ function parseReflection(data,c,kit,state,scope,messages=[]){
     return {...change,quote,said:said.slice(-3),decidedBy:'gm'}
   }).filter(Boolean)
   // Every proposal must be adoptable as a whole. Users may still pick a part.
-  project(c,kit,state,changes)
+  project(c,kit,state,changes,focus)
   return {changes,summary:roomText(data.summary,'요약'),...(held.length?{held}:{})}
 }
 
@@ -350,8 +375,17 @@ function trimRoom(r){
 
 function memory(c,kit,r){
   const state=snapshot(c,kit,c.draft)
+  const stories=new Map()
   return (r.lastApplied||[]).slice(-12).map(e=>{
-    const changed=e.value!==null&&!same(valueAt(state,e.target),e.value)
+    let current
+    if(storyTarget(e.target)){
+      if(!stories.has(e.focus)){
+        const open=e.focus==='adventure'||c.sessions?.some(s=>s.id===e.focus&&s.status==='draft')
+        stories.set(e.focus,open?storyFields(c,e.focus):{})
+      }
+      current=stories.get(e.focus)[e.target]?.value
+    }else current=valueAt(state,e.target)
+    const changed=e.value!==null&&!same(current,e.value)
     return {item:e.label,reason:e.reason,...(changed?{later:'이후 다른 곳에서 바뀜'}:{})}
   })
 }
@@ -382,6 +416,12 @@ export async function roomAction(c,p,model,tools){
   for(const role of option.speakers)participants[role]=actors[role]?.name||'AI 도우미'
   const context={room:option.id,participants,summary:r.summary,applied:memory(c,tools,r),
     ...(r.notAdopted?.length?{notAdopted:notAdopted(r)}:{})}
+  const focus=again?r.proposal?.focus:p.type==='regenerate'?r.messages.at(-1)?.focus:p.focus
+  if(focus){
+    const info=storyScope(c,focus)
+    context.preparing=info.title
+    if(p.type!=='reflect')context.story=info.story
+  }
   if(p.type==='talk'||p.type==='regenerate'){
     const retry=p.type==='regenerate'
     const last=r.messages.at(-1)
@@ -411,7 +451,8 @@ export async function roomAction(c,p,model,tools){
       last.text=answer
     }else{
       if(from!==undefined)r.messages.splice(from)
-      r.messages.push({role:'me',text},{role:speaker,text:answer})
+      const scope=focus?{focus,preparing:focusLabel(c,focus)}:{}
+      r.messages.push({role:'me',text,...scope},{role:speaker,text:answer,...scope})
       trimRoom(r)
     }
   }else{
@@ -419,22 +460,24 @@ export async function roomAction(c,p,model,tools){
     const from=r.cursor,to=Math.min(r.messages.length,from+roomBatch)
     roomCheck(from<to,'아직 정리하지 않은 대화가 없어요.')
     const sheet=tools.read(p.sheet??c.draft)
-    const state=snapshot(c,tools,sheet)
+    const state=snapshot(c,tools,sheet,focus)
     // GM-decided groups open only when the GM actually spoke in this batch.
-    const scope=reflectionScope(c,tools,sheet,r.messages.slice(from,to).some(m=>m.role==='gm'))
+    const scope=reflectionScope(c,tools,sheet,r.messages.slice(from,to).some(m=>m.role==='gm'),focus)
     const latest={...context,speaker:'helper',current:{...state,...(tools.start?{starting:tools.start.lines(state.sheet)}:{})},
       editable:scope,unavailable:Object.fromEntries(tools.rule.unique.map(k=>[k,c.friend?[c.friend[k]]:[]])),
       ...(c.legacy?.draft?{retiredNotes:Object.fromEntries(c.legacy.draft)}:{}),
       messages:r.messages.slice(from,to).map(plain)}
-    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to)))
+    const answer=await model('reflect',null,latest,data=>parseReflection(data,c,tools,state,scope,r.messages.slice(from,to),focus))
     const base={}
     const assumed={}
     for(const x of answer.changes){
       base[x.target]=valueAt(state,x.target)
       const [kind,key]=splitTarget(x.target)
       if(kind==='pick')assumed[x.target]=pickContext(tools,state.sheet,key)
+      if(storyTarget(x.target))assumed[x.target]=storyContext(c,focus,x.target,x.value)
     }
-    r.proposal={format:2,...answer,from,to,base,context:assumed}
+    const labels=Object.fromEntries(answer.changes.filter(x=>storyTarget(x.target)).map(x=>[x.target,scope.story[x.target]]))
+    r.proposal={format:2,...answer,from,to,base,context:assumed,...(focus?{focus,labels}:{})}
   }
   c.rooms??={}
   c.rooms[option.id]=r
@@ -443,7 +486,7 @@ export async function roomAction(c,p,model,tools){
 export const answerKeep=5
 // What a model sees of a message: who said it and the answer now shown.
 // Answers set aside with 다시 받기 stay in storage only.
-const plain=m=>({role:m.role,text:m.text})
+const plain=m=>({role:m.role,text:m.text,...(m.preparing?{preparing:m.preparing}:{})})
 // Editing a room never touches what was already reflected: those messages
 // only live on as the room's summary. Deleting one keeps the cursor aligned.
 function editMessages(r,p){
@@ -475,10 +518,12 @@ async function roomApply(c,p,r,option,tools){
   const sheet=tools.read(p.sheet??c.draft)
   const view=previewReflection(c,tools,sheet,candidate,fields,confirmed)
   roomCheck(!view.error,view.error)
-  roomCheck(p.seen===undefined||p.seen===previewKey(view),'미리보기 이후 바뀐 내용이 있어요. 새 미리보기를 확인한 뒤 다시 눌러 주세요.')
+  roomCheck((p.seen===undefined&&!view.result.updates)||p.seen===previewKey(view),'미리보기 이후 바뀐 내용이 있어요. 새 미리보기를 확인한 뒤 다시 눌러 주세요.')
+  const labelFor=t=>view.changes.find(x=>x.target===t)?.label||candidate.labels?.[t]||targetLabel(tools,t)
   const chosen=candidate.changes.filter(x=>fields.includes(x.target))
   if(chosen.length){
     const {state}=view.result
+    const added=view.result.updates?saveStory(c,candidate.focus,view.result.updates):null
     if(!same(state.options,c.build.options))c.build=buildSheet(c.build.ruleId,state.options)
     if(!same(state.plan,publicPlan(c)))c.plan=state.plan
     // The sheet is saved only when a sheet or pick change was chosen. A
@@ -489,17 +534,24 @@ async function roomApply(c,p,r,option,tools){
       await tools.save(tools.read(next))
     }
     const at=Date.now()
-    r.lastApplied=[...(r.lastApplied||[]),...chosen.map(x=>({target:x.target,label:targetLabel(tools,x.target),
-      value:x.value,reason:x.reason,at,version:c.version}))].slice(-40)
-    const labels=chosen.map(x=>targetLabel(tools,x.target)).join(', ')
+    const entries=chosen.map(x=>{
+      const id=x.target.startsWith('scenario.new.')&&added?.get(x.target.slice('scenario.'.length))
+      const target=id?'scenario.'+id:x.target
+      const value=x.target.endsWith('.materials')?x.value.map(ref=>added.get(ref)||ref):x.value
+      return {target,label:labelFor(x.target),value,reason:x.reason,at,version:c.version,
+        ...(storyTarget(x.target)?{focus:candidate.focus}:{})}
+    })
+    r.lastApplied=[...(r.lastApplied||[]),...entries].slice(-40)
+    const labels=chosen.map(x=>labelFor(x.target)).join(', ')
     c.log.push({text:option.label+' · 대화 반영 · '+labels,kind:'contribution',at,version:c.version})
-    if(option.id==='friend')c.lastHelp=labels
+    const sheetHelp=chosen.filter(x=>/^(sheet|pick)\./.test(x.target))
+    if(option.id==='friend'&&sheetHelp.length)c.lastHelp=sheetHelp.map(x=>labelFor(x.target)).join(', ')
   }
   const when=Date.now()
   const skipped=[...(candidate.held||[]).map(target=>({target,why:'GM이 정한 발언을 찾지 못해 제안에서 뺌'})),
     ...candidate.changes.filter(x=>!fields.includes(x.target)).map(x=>({target:x.target,why:'사용자가 반영하지 않음'}))]
   r.notAdopted=[...(r.notAdopted||[]).filter(e=>!chosen.some(x=>x.target===e.target)&&!skipped.some(x=>x.target===e.target)),
-    ...skipped.map(x=>({...x,label:targetLabel(tools,x.target),at:when}))].slice(-20)
+    ...skipped.map(x=>({...x,label:labelFor(x.target),at:when}))].slice(-20)
   if(!r.notAdopted.length)delete r.notAdopted
   r.summary=candidate.summary
   r.cursor=candidate.to

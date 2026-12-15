@@ -1,9 +1,11 @@
+import {storyTarget,focusLabel} from './scenario.js'
+import {storyDocument} from './scenario-ui.js'
 import {buildPicker} from './sheet-ui.js'
 import {versionPanel} from './version-ui.js'
 import {houseOptions} from './packs.js'
 import {roomBatch,roomOptions,planLabels,canChangeRules,blankForBuild,previewReflection,previewKey,targetLabel} from './rooms.js'
 
-// The room sits beside one document view (my sheet or the campaign). One
+// The room sits beside one document view. One
 // reflection covers both; the review shows every change and its result.
 export function roomDesk(c,kit,state,cols,main,side,read,ui){
   const {el,button,field,send,render,confirm}=ui
@@ -11,15 +13,17 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   const room=rooms.find(x=>x.id===state.room)||rooms[0]
   const id=state.room=room.id
   const r=c.rooms?.[id]||{messages:[],cursor:0}
-  const showPlan=state.doc==='plan'
+  const showPlan=state.doc==='plan',showStory=state.doc==='story'
+  const focus=showStory?(state.focus||'s01'):undefined
   const pending=r.messages.length-r.cursor
   const pick=r.proposal
   const offset=r.trimmed||0
   const controls=el('div',null,'tt-choose-doc')
   function switchDoc(value){state.doc=value;state.document=true;render()}
-  button(controls,'내 시트',()=>switchDoc('sheet'),!showPlan)
+  button(controls,'내 시트',()=>switchDoc('sheet'),!showPlan&&!showStory)
   button(controls,'캠페인·룰',()=>switchDoc('plan'),showPlan)
-  const planState=showPlan?planDocument(c,kit,state,side,!!pick,ui):null
+  button(controls,'시나리오',()=>switchDoc('story'),showStory)
+  const planState=showStory?storyDocument(c,state,side,ui):showPlan?planDocument(c,kit,state,side,!!pick,ui):null
   side.prepend(controls)
   const names={me:c.me.name,gm:c.gm.name,friend:c.player?.name,helper:'AI 도우미'}
   const local=state.forms[id]??={speaker:room.speakers[0],text:''}
@@ -47,7 +51,7 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     else if(row?.messages.length>(row?.cursor||0))b.dataset.hint=String(row.messages.length-row.cursor)
   }
   button(tabs,'대화',()=>pane(false))
-  button(tabs,pick?'반영 검토':showPlan?'캠페인·룰':'내 시트 · '+c.status,()=>pane(true))
+  button(tabs,pick?'반영 검토':showStory?focusLabel(c,focus)+' 원고':showPlan?'캠페인·룰':'내 시트 · '+c.status,()=>pane(true))
   pane(state.document)
   const meta=el('div',null,'tt-meta')
   meta.append(el('small','연결된 자료'),el('strong','내 시트 v'+c.version+' · 캠페인'),el('p',kit.rule.name))
@@ -56,6 +60,7 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   if(c.preparation)meta.append(el('small','1회차 준비 기억'),el('p','시트 v'+c.preparation.version+' · '+c.preparation.status))
   rail.append(choices,tabs,meta)
   const chat=el('section',null,'tt-chat'),head=el('div',null,'tt-room-head')
+  if(focus)head.append(el('span',focusLabel(c,focus)+' 준비','tt-badge'))
   head.append(el('h3',room.label),el('small',[names.me,...room.speakers.map(role=>names[role])].join(' · ')))
   const feed=el('div',null,'tt-feed')
   feed.setAttribute('role','log')
@@ -79,14 +84,14 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
   for(const [i,m] of r.messages.entries()){
     if(r.cursor&&i===r.cursor)feed.append(el('small','여기부터 미반영 대화','tt-divider'))
     const line=el('div',null,'tt-message'+(m.role==='me'?' tt-mine':'')+(local.editing&&i>=local.editing.index?' tt-replacing':''))
-    line.append(el('small',names[m.role]),el('p',m.text))
+    line.append(el('small',names[m.role]+(m.preparing?' · '+m.preparing:'')),el('p',m.text))
     feed.append(line)
     if(pick)continue
     const tools=el('div',null,'tt-message-tools')
     line.append(tools)
     const last=i===r.messages.length-1
     if(last&&m.role!=='me'&&i>=r.cursor&&r.messages[i-1]?.role==='me')
-      button(tools,'다시 받기',()=>send('regenerate',{room:id})).title='새 답변에 성공하면 바꿔요. 이전 답변은 남아요. 최대 2회 호출.'
+      button(tools,'다시 받기',()=>send('regenerate',{room:id,focus})).title='새 답변에 성공하면 바꿔요. 이전 답변은 남아요. 최대 2회 호출.'
     if(last&&i>=r.cursor&&m.alts?.length)button(tools,'다른 답변 '+(m.alts.length+1)+'개 중 넘기기',()=>send('pickAnswer',{room:id,index:i}))
     if(m.role==='me'&&i>=r.cursor&&!local.editing)button(tools,'고쳐 보내기',()=>{
       local.editing={index:i,text:m.text,saved:local.text}
@@ -115,7 +120,7 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     input.oninput=()=>{local.text=input.value;submit.disabled=!input.value.trim()}
     const actions=el('div',null,'tt-chat-actions')
     const edit=local.editing
-    const post=()=>{if(input.value.trim())send('talk',{room:id,speaker:local.speaker,text:input.value,
+    const post=()=>{if(input.value.trim())send('talk',{room:id,focus,speaker:local.speaker,text:input.value,
       ...(edit?{replaceFrom:edit.index,replaceText:edit.text}:{})})}
     const submit=button(actions,'보내기',post,true)
     input.oninput()
@@ -132,25 +137,31 @@ export function roomDesk(c,kit,state,cols,main,side,read,ui){
     compose.append(row,actions)
     const foot=el('div',null,'tt-reflect')
     foot.append(el('small','미반영 대화 '+pending+'개'+(pending>roomBatch?' · 앞에서 '+roomBatch+'개씩':'')))
-    const trigger=button(foot,'지금까지 대화 반영',()=>send('reflect',{room:id,sheet:kit.visible(read())}))
+    const trigger=button(foot,'지금까지 대화 반영',()=>send('reflect',{room:id,focus,sheet:kit.visible(read())}))
     // An unsaved campaign edit blocks reflection whichever document is shown.
-    const planDirty=()=>!!state.planDraft
-    trigger.disabled=!pending||planDirty()
-    if(planState)planState.update=()=>{trigger.disabled=!pending||planDirty()}
-    compose.append(foot,el('small',planDirty()?'저장하지 않은 캠페인 편집이 있어요. 캠페인·룰에서 저장하거나 취소해 주세요.':
-      '시트·직업 선택·캠페인·룰 변형을 한 번에 정리해요. 공개 칸만 보내요. 최대 2회 호출.'))
+    const hint=el('small')
+    const refresh=()=>{
+      trigger.disabled=!pending||!!state.planDraft||!!state.storyDraft
+      hint.textContent=state.planDraft?'저장하지 않은 캠페인 편집이 있어요. 캠페인·룰에서 저장하거나 취소해 주세요.':
+        state.storyDraft?'시나리오에서 공개 원고를 저장하거나 취소해 주세요.':
+        focus?focusLabel(c,focus)+' 공개 원고와 시트·캠페인을 함께 정리해요. 최대 2회 호출.':
+        '시트·직업 선택·캠페인·룰 변형을 한 번에 정리해요. 공개 칸만 보내요. 최대 2회 호출.'
+    }
+    if(planState)planState.update=refresh
+    refresh()
+    compose.append(foot,hint)
   }
   chat.append(head,feed,compose)
   main.append(chat)
   feed.scrollTop=feed.scrollHeight
   if(pick){
-    const review=reflectionReview(c,kit,r,pick,id,read,ui,()=>!!state.planDraft)
+    const review=reflectionReview(c,kit,r,pick,id,read,ui,state)
     controls.after(review)
     if(planState){const before=planState.update;planState.update=()=>{before?.();review.refresh()}}
   }
 }
 
-function reflectionReview(c,kit,r,pick,room,read,{el,button,send,watchSheet},planDirty){
+function reflectionReview(c,kit,r,pick,room,read,{el,button,send,watchSheet},state){
   const review=el('section',null,'tt-reflection')
   const offset=r.trimmed||0
   review.append(el('h3','대화 반영 · '+(offset+pick.from+1)+'~'+(offset+pick.to)+'번째'),el('p',pick.summary))
@@ -165,6 +176,7 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send,watchSheet},pla
     box.type='checkbox';box.value=item.target;box.checked=true
     label.append(box,el('strong',row.label))
     const diff=el('div',null,'tt-proposal')
+    if(storyTarget(item.target))label.append(el('small','모임 공개'))
     diff.append(label,el('small','지금'),el('p',row.before),el('small','바꿀 내용'),el('p',row.after),el('small',item.reason))
     // GM-decided values: show the GM's words and ask for a check of its own.
     if(item.decidedBy==='gm'){
@@ -205,17 +217,19 @@ function reflectionReview(c,kit,r,pick,room,read,{el,button,send,watchSheet},pla
     seen=previewKey(view)
     // A campaign draft holds the whole variant list: applying a plan or
     // variant change now would be undone when that draft is saved.
-    const blocked=planDirty()&&fields.some(t=>/^(plan|option)\./.test(t))
+    const blocked=state.planDraft&&fields.some(t=>/^(plan|option)\./.test(t))
+    if(state.storyDraft&&fields.some(storyTarget)&&!view.error)view.error='시나리오에서 편집 중인 원고를 먼저 저장하거나 취소해 주세요.'
     if(blocked&&!view.error)view.error='저장하지 않은 캠페인·룰 편집이 있어요. 캠페인·룰에서 저장하거나 취소한 뒤 반영하거나, 캠페인·룰 항목의 체크를 풀어 주세요.'
     result.replaceChildren(el('strong',fields.length?'반영하면 이렇게 바뀌어요':'요약만 반영해요'))
     if(view.error){
       result.append(el('p',view.error,'tt-warning'))
     }else{
-      const groups={sheet:[],plan:[]}
-      for(const x of view.changes)(x.target.startsWith('plan.')||x.target.startsWith('option.')?groups.plan:groups.sheet)
+      const groups={sheet:[],plan:[],story:[]}
+      for(const x of view.changes)(storyTarget(x.target)?groups.story:x.target.startsWith('plan.')||x.target.startsWith('option.')?groups.plan:groups.sheet)
         .push(x.label+' · '+x.before+' → '+x.after)
       if(groups.sheet.length)result.append(el('small','내 시트 · 초안으로 저장'),el('p',groups.sheet.join('\n')))
       if(groups.plan.length)result.append(el('small','캠페인·룰 · 모임 전체에 공개'),el('p',groups.plan.join('\n')))
+      if(groups.story.length)result.append(el('small','시나리오 · 모임 전체에 공개'),el('p',groups.story.join('\n')))
       if(view.stats.length)result.append(el('small','다시 계산되는 값'),el('p',view.stats.join('\n')))
       for(const effect of view.effects)result.append(el('p',effect,'tt-warning'))
       if(groups.sheet.length){

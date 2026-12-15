@@ -54,6 +54,7 @@ const responseScopes=[
   ['talk','준비방 대화','GM·친구·도우미의 대화 길이와 질문 방식을 적어요.'],
   ['reflect','대화 반영','합의한 내용과 미결을 구분하고 시트·캠페인 변경 이유를 적어요.'],
   ['friend','친구 PC 작성','자기 취향으로 인물을 고르고 선택 이유를 말해요.'],
+  ['gmPrep','GM 진행','GM이 비공개 원고를 준비할 때 지킬 원칙을 적어요.'],
   ['review','GM 검수','제작 조건과 이전 설명을 대조하고 판단 근거를 남겨요.']
 ]
 const scopeKeys=responseScopes.map(([k])=>k)
@@ -158,7 +159,7 @@ export function generationNotice(c,type,data,note,body,cancel,{el,button}){
   const speaker=type==='regenerate'?previous?.role:data.speaker
   const name=speaker==='gm'?c.gm.name:speaker==='friend'?c.player?.name:'AI 도우미'
   const label={talk:name+' · 답장 작성 중',regenerate:name+' · 새 답장 작성 중',reflect:'시트와 캠페인 변경안 정리 중',
-    review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
+    gmPrep:c.gm.name+' · 비공개 원고 준비 중',review:c.gm.name+' · 시트 검수 중',friend:c.player?.name+' · PC 작성 중'}[type]
   const box=el('div',null,'tt-progress'),details=el('div'),stage=el('small')
   details.append(el('strong',label),stage)
   box.append(el('span',null,'tt-spin'),details)

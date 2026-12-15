@@ -4,18 +4,19 @@ import {houseOptions,retiredForms} from './packs.js'
 import { listPresets, readBlocks, presetInfo, configure, lockList, compose } from './creation.js'
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
+import {storyView,storyScope,addSession,editStory,gmNote,writeGmNote} from './scenario.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
 // Records kept per table. Older entries are dropped when a request saves.
 const keep={log:300,history:10}
 function view(c) {
-  const {friend,preset,versions,...rest}=c
+  const {friend,preset,versions,scenario,sessions,...rest}=c
   try{
     // Preset text never goes to the screen, in history either.
     const kept=versions&&Object.fromEntries(Object.entries(versions).map(([k,v])=>[k,k!=='guides'?v:
       {...v,list:v.list.map(x=>({...x,value:{...x.value,preset:presetInfo(x.value.preset)}}))}]))
-    return {...rest,versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
+    return {...rest,...(scenario||sessions?storyView(c):{}),versions:kept,build:normalizeBuild(c.build),preset:presetInfo(preset),friend:sheetKit(c.build).visible(friend)}
   }catch{
     return {id:c.id,title:c.title,unavailable:true}
   }
@@ -140,7 +141,7 @@ async function runGeneration(job,run){
 
 export function start(api){
   const queues=new Map(),activeJobs=new Map()
-  const aiTasks=new Set(['talk','regenerate','reflect','review','friend'])
+  const aiTasks=new Set(['talk','regenerate','reflect','review','friend','gmPrep'])
   const path=id=>'tables/'+id+'.json'
   async function load(user,id){
     if(!await api.userStorage.exists(path(id),user)) return {schema:1,list:[],requests:[]}
@@ -217,6 +218,37 @@ export function start(api){
     switch(p.type){
       case 'connectionList':return {connections:await listResponseConnections(api,user)}
       case 'modelList':return {connectionId:p.connectionId,models:await listResponseModels(api,user,p.connectionId)}
+      case 'addSession':
+        addSession(c)
+        log('회차 초안 추가')
+        break
+      case 'editStory':
+        editStory(c,p)
+        log('시나리오 · 공개 원고 저장')
+        break
+      case 'readGmNote':
+        return {note:gmNote(c,p.focus)}
+      case 'saveGmNote':
+        writeGmNote(c,p.focus,p.noteRev,p.text)
+        break
+      case 'gmPrep': {
+        check(!gmNote(c,p.focus).rev,'이미 GM 원고가 있어요. 내용을 확인한 뒤 직접 고칠 수 있어요.')
+        const {story,title}=storyScope(c,p.focus)
+        const seats=storyView(c).sessions.find(s=>s.id===p.focus)?.seats
+        const party=[visible(c.approved)]
+        if(!seats||seats.includes('friend'))party.push(visible(c.friend))
+        const latest={title,story,party:party.filter(Boolean)}
+        if(p.focus!=='adventure'){
+          const outline=gmNote(c,'adventure').text
+          if(outline)latest.gmOutline=outline
+        }
+        const text=await model('gmPrep',c.gm,latest,data=>{
+          check(typeof data?.text==='string'&&data.text.trim()&&data.text.length<=3000&&Object.keys(data).length===1,'원고 형식 오류')
+          return data.text
+        })
+        writeGmNote(c,p.focus,0,text)
+        break
+      }
       case 'chooseBuild':
         if(changeBlankBuild(c,p))log('준비할 룰 선택 · '+sheetKit(c.build).rule.name)
         break

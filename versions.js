@@ -10,7 +10,7 @@ import {planLabels,targetLabel,describeValue} from './rooms.js'
 export const versionKinds={sheet:{limit:20,label:'내 시트'},plan:{limit:20,label:'캠페인'},
   guides:{limit:10,label:'응답 지침'},friend:{limit:5,label:'친구 PC'}}
 export const guideLabels={common:'공통 지침',talk:'준비방 대화 지침',reflect:'대화 반영 지침',
-  friend:'친구 PC 작성 지침',review:'GM 검수 지침'}
+  friend:'친구 PC 작성 지침',gmPrep:'GM 진행 지침',review:'GM 검수 지침'}
 
 const sameVersion=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 const emptyVersion=v=>v===null||v===undefined||(typeof v==='string'?!v.trim():Array.isArray(v)?!v.length:
