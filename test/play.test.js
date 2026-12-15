@@ -403,8 +403,11 @@ test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사�
   const failed=await f.send('playGm',{session:'s01'},false)
   assert.match(f.prompts.at(-1).at(-1).content,/잘못됐다\(GM 발언[^)]*\)/)
   assert.match(failed.error,/\(GM 응답 형식 오류\)/)
-  f.answers.push({say:'다리가 보인다.',facts:[]})
+  // 굵게(**)·제목(#) 표시는 걷어내고 저장한다.
+  f.answers.push({say:'## 나루\n다리가 보인다. **위험 무릅쓰기**가 필요할지도.',facts:[],note:'**메모**'})
   await f.send('playGm',{session:'s01'})
+  const opened=f.stored().sessions.find(s=>s.id==='s01').play.feed.at(-1)
+  assert.deepEqual([opened.text,opened.note],['나루\n다리가 보인다. 위험 무릅쓰기가 필요할지도.','메모'])
   await f.send('playSay',{session:'s01',text:'경비를 노려본다'})
   f.answers.push({say:'경비가 움찔한다.',facts:[]})
   await f.send('playGm',{session:'s01'})
@@ -426,6 +429,9 @@ test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사�
   assert.deepEqual(gmSaw.recent.map(x=>x.who).slice(-2),['태오(GM)','서리PC(서리)'])
   assert.ok(!JSON.stringify(gmSaw).includes('"friend"'))
   assert.match(f.prompts.at(-1)[0].content,/task\.from은 방금 발언한 PC다/)
+  assert.match(f.prompts.at(-1)[0].content,/어느 쪽도 이미 일어난 일로 쓰지 않는다/)
+  assert.match(f.prompts.at(-1)[0].content,/기분이었을 거야/)
+  assert.match(f.prompts.at(-1)[0].content,/마크다운을 쓰지 않는다/)
   const saved=()=>f.stored().sessions.find(s=>s.id==='s01')
   let play=saved().play
   const friend=saved().started.pcs.find(p=>p.seat==='friend')

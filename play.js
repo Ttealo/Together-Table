@@ -11,6 +11,8 @@ const playText=(v,limit,label)=>{
   playCheck(typeof v==='string'&&v.trim()&&v.length<=limit,label+'은 1~'+limit+'자로 써 주세요.')
   return v.trim()
 }
+// Model text is shown as plain lines: bold marks and heading marks go.
+const plainText=v=>typeof v==='string'?v.replace(/\*\*([^*]+?)\*\*/g,'$1').replace(/__([^_]+?)__/g,'$1').replace(/^#{1,6}\s+/gm,''):v
 export const playKeep={feed:400,context:40}
 
 // Moves the table resolves itself, per rule family. A rule without entries
@@ -240,8 +242,8 @@ export function parseGm(c,s,data){
   const {kind}=s.play.pending
   const keys=Object.keys(data||{})
   playCheck(keys.every(k=>['say','facts','move','note'].includes(k)),'GM 응답 형식 오류')
-  const say=playText(data.say,1500,'GM 발언')
-  const note=data.note==null||data.note===''?'':playText(data.note,300,'테이블 메모')
+  const say=playText(plainText(data.say),1500,'GM 발언')
+  const note=data.note==null||data.note===''?'':playText(plainText(data.note),300,'테이블 메모')
   const facts=data.facts??[]
   playCheck(Array.isArray(facts)&&facts.length<=5&&(kind!=='table'||!facts.length),'사실 목록 오류')
   for(const f of facts)playText(f,300,'사실')
@@ -316,7 +318,7 @@ export function friendTurn(c,s,text){
   const {play}=s
   playCheck(play.wait==='me'&&!actionOpen(play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
-  addFeed(play,{role:'friend',text:playText(text,1000,'친구 발언')})
+  addFeed(play,{role:'friend',text:playText(plainText(text),1000,'친구 발언')})
   play.wait='gm'
   // A judgment asked for in reply to this line is the friend's PC's own.
   play.pending={kind:'reply',from:'friend'}
@@ -431,7 +433,7 @@ function recapTargets(c){
 }
 export function parseRecap(c,data){
   playCheck(Object.keys(data||{}).every(k=>['recap','gmNext','checks'].includes(k)),'회고 형식 오류')
-  const recap=playText(data.recap,1500,'회고'),gmNext=playText(data.gmNext,1500,'다음 준비')
+  const recap=playText(plainText(data.recap),1500,'회고'),gmNext=playText(data.gmNext,1500,'다음 준비')
   const checks=data.checks??[]
   const targets=recapTargets(c)
   playCheck(Array.isArray(checks)&&checks.length<=10,'확인 목록 오류')
