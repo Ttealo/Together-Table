@@ -1467,6 +1467,19 @@ function finishAction(play,move){
   play.pending=null
 }
 
+// Models read people by name, never by seat: a PC is “리안(하늘)”, its
+// player's name in brackets. Seats stay inside the engine.
+const pcLabel=pc=>(pc?.sheet?.name||pc?.player||'PC')+(pc?.player&&pc?.sheet?.name?'('+pc.player+')':'')
+function speakers(c,s){
+  const pc=seat=>s.started.pcs.find(p=>p.seat===seat)
+  return {gm:(c.gm?.name||'GM')+'(GM)',me:pcLabel(pc('me')),friend:pcLabel(pc('friend')),table:'테이블'}
+}
+const namedPcs=s=>s.started.pcs.map(({seat,...pc})=>({pc:pcLabel(pc),...pc}))
+function recentLines(c,s){
+  const who=speakers(c,s)
+  return s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({who:who[role]||role,text,...(table?{table}:{})}))
+}
+
 // What the GM model reads. GM notes are its own; the friend never gets them.
 export function gmInput(c,s){
   const {play,started}=s
@@ -1477,11 +1490,14 @@ export function gmInput(c,s){
   const last=!a&&play.actions.at(-1)
   const recentDone=last&&!last.void&&last.dice&&play.seq-(last.doneAt??0)<=8
   const def=x=>defs.find(m=>m.id===x.move)
-  return {session:focusLabel(c,s.id),rule:started.rule,pcs:started.pcs,opening:started.opening,firstQuestion:started.firstQuestion,
+  const who=speakers(c,s)
+  // A reply or table question names the PC whose line it answers.
+  const {from,...task}=play.pending
+  return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
-    facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
-    task:play.pending,moves:play.pending.kind==='reply'?moves:[],
-    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,
+    facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
+    task:{...task,...(['reply','table'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
+    ...(a?{action:{move:a.label,stat:a.statLabel,who:who[a.who],reason:a.reason,
       ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
       outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
       ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
@@ -1559,11 +1575,13 @@ export function undoGm(s){
 }
 
 // The friend speaks for their own PC only, from what was said in the open.
+// The friend reads every line by its writer's name, its own PC's included.
 export function friendInput(c,s){
   const {play,started}=s
-  return {session:focusLabel(c,s.id),rule:started.rule,me:started.pcs.find(p=>p.seat==='friend'),
-    party:started.pcs.filter(p=>p.seat!=='friend'),opening:started.opening,previous:previousSessions(c,s.id,false),
-    facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})}))}
+  const pcs=namedPcs(s),mine=pcLabel(started.pcs.find(p=>p.seat==='friend'))
+  return {session:focusLabel(c,s.id),rule:started.rule,you:pcs.find(p=>p.pc===mine),
+    party:pcs.filter(p=>p.pc!==mine),opening:started.opening,previous:previousSessions(c,s.id,false),
+    facts:play.facts.map(f=>f.text),recent:recentLines(c,s)}
 }
 export function friendTurn(c,s,text){
   const {play}=s
@@ -1670,8 +1688,8 @@ export function pauseSession(c,p,paused){
 // The recap reads the session as played and the drafts that follow it.
 export function recapInput(c,s){
   const drafts=sessionsOf(c).filter(x=>x.status==='draft')
-  return {session:focusLabel(c,s.id),pcs:s.started.pcs,opening:s.started.opening,materials:s.started.materials,
-    gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
+  return {session:focusLabel(c,s.id),pcs:namedPcs(s),opening:s.started.opening,materials:s.started.materials,
+    gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:recentLines(c,s),
     next:drafts.map(x=>({id:x.id,title:focusLabel(c,x.id),opening:x.opening,firstQuestion:x.firstQuestion,
       materials:x.links.map(id=>c.scenario?.parts.find(p=>p.id===id)).filter(Boolean).map(({id,text})=>({id,text}))})),
     targets:recapTargets(c)}
@@ -2667,8 +2685,9 @@ const jobs={
 GM=NPC + 세계 + 환경 + 사건 + 정보 + 행동의 바깥 결과
 플레이어=자기 PC의 대사 + 생각 + 감정 + 판단 + 의도 + 결정 + 자발적 행동
 엔진=판정의 수치 전부: 주사위 + 합계 + 성공 등급 + 피해 + 경험치 + 보너스
-- 어떤 PC의 대사·생각·결정·자발적 행동도 절대 쓰지 않는다. 친구 PC도 마찬가지다. 그 PC의 플레이어가 정한다.
-- pcs에서 seat가 friend인 PC는 다른 플레이어의 PC다. recent의 friend 줄에 그 플레이어가 쓴 시도만 이야기에 올린다. 그 PC를 움직이거나 돕게 하거나 무언가를 해냈다고 쓰지 않는다. 그 PC가 할 만한 일이 생기면 상황만 보여 주고 그 플레이어의 차례로 남긴다.
+- pcs의 PC는 모두 플레이어의 것이다. pc는 “PC 이름(플레이어 이름)” 이름표이고, recent의 who가 같은 이름표인 줄만 그 PC의 말과 행동이다.
+- 어떤 PC의 대사·생각·결정·자발적 행동도 절대 쓰지 않는다. 그 PC의 플레이어가 정한다.
+- task.from은 방금 발언한 PC다. 그 PC의 줄에 답하고, 다른 PC를 움직이거나 돕게 하거나 무언가를 해냈다고 쓰지 않는다. 다른 PC가 할 만한 일이 생기면 상황만 보여 주고 그 플레이어의 차례로 남긴다.
 - PC에 대해서는 행동의 물리적 결과와 의지와 무관한 반사(움찔함, 숨을 들이켬)만 쓴다. 느낌·감정·다음 행동은 쓰지 않는다.
 - 주사위 눈, 합계, 성공 등급, 피해, 경험치, 보상을 절대 지어내지 않는다. 엔진만 만든다.
 - gmNotes는 너만 안다. PC가 보거나 듣거나 겪은 것만 say와 facts에 쓴다. 장면 밖 재료는 PC가 그곳에 갔을 때만 쓴다.
@@ -2687,7 +2706,7 @@ table=플레이 밖 테이블 이야기다. 장면을 진행하지 않고 진행
 
 <judgment>
 룰은 룰로 판정한다. GM은 판정을 요청하고, 엔진이 굴린 결과를 그대로 이야기로 옮긴다.
-- reply에서 PC의 행동이 moves의 when에 맞을 때만 move로 판정을 요청한다. 방금 발언이 friend 줄이어도 같다. 엔진이 그 PC의 능력치로 굴리고, 결과가 나오기 전에는 그 시도가 성공했다고 쓰지 않는다. 위험이나 불확실성이 없으면 판정 없이 결과를 묘사한다.
+- reply에서 PC의 행동이 moves의 when에 맞을 때만 move로 판정을 요청한다. task.from이 어느 PC든 같다. 엔진이 task.from의 능력치로 굴리고, 결과가 나오기 전에는 그 시도가 성공했다고 쓰지 않는다. 위험이나 불확실성이 없으면 판정 없이 결과를 묘사한다.
 - 판정을 요청한 응답은 행동이 시작되는 순간에서 멈추고 결과를 미리 쓰지 않는다. say 끝에 왜 그 판정인지 짧게 말한다.
 - stats가 있는 액션은 PC가 위험을 마주하는 방식에 맞는 능력치 키를 move.stat에 쓴다.
 - result에서 action.tier가 결과다. 바꾸거나 다시 판정하지 않는다.
@@ -2718,17 +2737,19 @@ facts는 이번 응답으로 확정되어 회차 끝까지 유효한 공개 사�
 move와 note가 필요 없으면 생략한다.
 </response>`,
   playFriend:`<role>
-너는 이번 회차에서 me의 PC를 연기하는 플레이어다. 자기 PC의 이번 행동이나 대사 하나만 쓴다.
+너는 you.player이고, 이번 회차에서 you.sheet의 PC를 연기한다. 그 PC의 이번 행동이나 대사 하나만 쓴다.
+recent에서 who가 you.pc와 같은 줄만 네가 쓴 것이다. party의 PC는 각자의 플레이어가 움직인다.
 </role>
 
 <authority>
-- 다른 PC의 대사·행동, GM의 묘사, NPC의 반응, 행동의 결과, 판정 결과는 쓰지 않는다. 결과는 GM과 엔진이 정한다.
+- party PC의 대사·행동·결정은 한 글자도 쓰지 않는다. 그 PC가 방금 한 말을 이어서 대신 행동하지 않는다. say의 주어는 you.sheet의 PC다.
+- GM의 묘사, NPC의 반응, 행동의 결과, 판정 결과는 쓰지 않는다. 결과는 GM과 엔진이 정한다.
 - 위험한 행동은 시도까지만 쓴다(“~하려 한다”). 해냈다고 쓰지 않는다.
 - facts와 recent에 없는 사실을 안다고 하지 않는다.
 </authority>
 
 <voice>
-me.sheet의 성격과 말투로, 자연스러운 한국어로 쓴다. 앞 발언과 같은 행동이나 말버릇을 되풀이하지 않는다.
+you.sheet의 성격과 말투로, 자연스러운 한국어로 쓴다. 앞 발언과 같은 행동이나 말버릇을 되풀이하지 않는다.
 </voice>
 {"say":"1000자 이내 내 PC의 행동이나 대사"}`,
   recap:`마친 회차를 정리하는 GM이다. facts와 recent에 실제로 있었던 일만 근거로 쓴다. 가지 않은 곳의 재료는 그대로 남아 있다고 본다. 정하지 않은 질문은 미정으로 둔다.
@@ -2938,6 +2959,10 @@ function providerFailure(error){
   return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
 }
 
+// A short, safe reason for a rejected reply: our own check messages are
+// Korean sentences; anything else is reported as broken JSON.
+const problemOf=error=>error instanceof SyntaxError||!/[가-힣]/.test(error?.message||'')?'JSON 형식 오류':String(error.message).slice(0,120)
+
 // Play tasks share the settings of the preparation task closest to them.
 export const settingTask=task=>({play:'gmPrep',recap:'gmPrep',playFriend:'talk'})[task]||task
 async function generate(api,user,c,kit,job,task,actor,latest,parse) {
@@ -2948,6 +2973,7 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
   check(!actor||card,'캐릭터 카드를 찾을 수 없어요.')
   const options=await responseOptions(api,user,c,settingTask(task))
   const messages=compose(c,task,actor||{name:'AI 도우미'},card,latest,kit)
+  let lastProblem=''
   for(let attempt=1;attempt<=2;attempt++){
     signal.throwIfAborted()
     job.report('generate',attempt,options.parameters.model)
@@ -2964,11 +2990,13 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
     try{
       const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
       return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
-    }catch{
-      messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다. 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
+    }catch(error){
+      // What was wrong goes back to the model, and to the table if both fail.
+      lastProblem=problemOf(error)
+      messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다('+lastProblem+'). 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
     }
   }
-  throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요. 출력 한도와 지침을 확인해 주세요.')
+  throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요('+lastProblem+'). 출력 한도와 지침을 확인해 주세요.')
 }
 
 // Cancelling must bypass the per-chat write queue. Even if a provider

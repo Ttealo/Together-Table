@@ -97,6 +97,10 @@ function providerFailure(error){
   return '모델 응답을 받지 못했어요. 네트워크와 응답 설정의 연결·모델을 확인해 주세요.'
 }
 
+// A short, safe reason for a rejected reply: our own check messages are
+// Korean sentences; anything else is reported as broken JSON.
+const problemOf=error=>error instanceof SyntaxError||!/[가-힣]/.test(error?.message||'')?'JSON 형식 오류':String(error.message).slice(0,120)
+
 // Play tasks share the settings of the preparation task closest to them.
 export const settingTask=task=>({play:'gmPrep',recap:'gmPrep',playFriend:'talk'})[task]||task
 async function generate(api,user,c,kit,job,task,actor,latest,parse) {
@@ -107,6 +111,7 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
   check(!actor||card,'캐릭터 카드를 찾을 수 없어요.')
   const options=await responseOptions(api,user,c,settingTask(task))
   const messages=compose(c,task,actor||{name:'AI 도우미'},card,latest,kit)
+  let lastProblem=''
   for(let attempt=1;attempt<=2;attempt++){
     signal.throwIfAborted()
     job.report('generate',attempt,options.parameters.model)
@@ -123,11 +128,13 @@ async function generate(api,user,c,kit,job,task,actor,latest,parse) {
     try{
       const raw=typeof result==='string'?result:result?.content??result?.text??result?.choices?.[0]?.message?.content
       return parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')))
-    }catch{
-      messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다. 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
+    }catch(error){
+      // What was wrong goes back to the model, and to the table if both fail.
+      lastProblem=problemOf(error)
+      messages.push({role:'user',content:'응답 형식이나 값이 잘못됐다('+lastProblem+'). 이번 작업의 JSON 구조, 필수값, 허용된 항목과 수치 조건을 다시 확인해서 답해 줘.'})
     }
   }
-  throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요. 출력 한도와 지침을 확인해 주세요.')
+  throw Error('두 번 모두 응답 형식이나 값이 맞지 않았어요('+lastProblem+'). 출력 한도와 지침을 확인해 주세요.')
 }
 
 // Cancelling must bypass the per-chat write queue. Even if a provider

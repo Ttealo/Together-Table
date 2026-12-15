@@ -1467,6 +1467,19 @@ function finishAction(play,move){
   play.pending=null
 }
 
+// Models read people by name, never by seat: a PC is “리안(하늘)”, its
+// player's name in brackets. Seats stay inside the engine.
+const pcLabel=pc=>(pc?.sheet?.name||pc?.player||'PC')+(pc?.player&&pc?.sheet?.name?'('+pc.player+')':'')
+function speakers(c,s){
+  const pc=seat=>s.started.pcs.find(p=>p.seat===seat)
+  return {gm:(c.gm?.name||'GM')+'(GM)',me:pcLabel(pc('me')),friend:pcLabel(pc('friend')),table:'테이블'}
+}
+const namedPcs=s=>s.started.pcs.map(({seat,...pc})=>({pc:pcLabel(pc),...pc}))
+function recentLines(c,s){
+  const who=speakers(c,s)
+  return s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({who:who[role]||role,text,...(table?{table}:{})}))
+}
+
 // What the GM model reads. GM notes are its own; the friend never gets them.
 export function gmInput(c,s){
   const {play,started}=s
@@ -1477,11 +1490,14 @@ export function gmInput(c,s){
   const last=!a&&play.actions.at(-1)
   const recentDone=last&&!last.void&&last.dice&&play.seq-(last.doneAt??0)<=8
   const def=x=>defs.find(m=>m.id===x.move)
-  return {session:focusLabel(c,s.id),rule:started.rule,pcs:started.pcs,opening:started.opening,firstQuestion:started.firstQuestion,
+  const who=speakers(c,s)
+  // A reply or table question names the PC whose line it answers.
+  const {from,...task}=play.pending
+  return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
-    facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
-    task:play.pending,moves:play.pending.kind==='reply'?moves:[],
-    ...(a?{action:{move:a.label,stat:a.statLabel,who:a.who,reason:a.reason,
+    facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
+    task:{...task,...(['reply','table'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
+    ...(a?{action:{move:a.label,stat:a.statLabel,who:who[a.who],reason:a.reason,
       ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
       outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
       ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
@@ -1559,11 +1575,13 @@ export function undoGm(s){
 }
 
 // The friend speaks for their own PC only, from what was said in the open.
+// The friend reads every line by its writer's name, its own PC's included.
 export function friendInput(c,s){
   const {play,started}=s
-  return {session:focusLabel(c,s.id),rule:started.rule,me:started.pcs.find(p=>p.seat==='friend'),
-    party:started.pcs.filter(p=>p.seat!=='friend'),opening:started.opening,previous:previousSessions(c,s.id,false),
-    facts:play.facts.map(f=>f.text),recent:play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})}))}
+  const pcs=namedPcs(s),mine=pcLabel(started.pcs.find(p=>p.seat==='friend'))
+  return {session:focusLabel(c,s.id),rule:started.rule,you:pcs.find(p=>p.pc===mine),
+    party:pcs.filter(p=>p.pc!==mine),opening:started.opening,previous:previousSessions(c,s.id,false),
+    facts:play.facts.map(f=>f.text),recent:recentLines(c,s)}
 }
 export function friendTurn(c,s,text){
   const {play}=s
@@ -1670,8 +1688,8 @@ export function pauseSession(c,p,paused){
 // The recap reads the session as played and the drafts that follow it.
 export function recapInput(c,s){
   const drafts=sessionsOf(c).filter(x=>x.status==='draft')
-  return {session:focusLabel(c,s.id),pcs:s.started.pcs,opening:s.started.opening,materials:s.started.materials,
-    gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({role,text,...(table?{table}:{})})),
+  return {session:focusLabel(c,s.id),pcs:namedPcs(s),opening:s.started.opening,materials:s.started.materials,
+    gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:recentLines(c,s),
     next:drafts.map(x=>({id:x.id,title:focusLabel(c,x.id),opening:x.opening,firstQuestion:x.firstQuestion,
       materials:x.links.map(id=>c.scenario?.parts.find(p=>p.id===id)).filter(Boolean).map(({id,text})=>({id,text}))})),
     targets:recapTargets(c)}
