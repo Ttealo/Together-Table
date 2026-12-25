@@ -165,14 +165,14 @@ test('J 화면 · 쓰러진 PC는 말할 수 없고, 다음 회차 칸에서 구
   const field=(p,label,value,options,area)=>{const n=el(area?'textarea':options?'select':'input');p.append(el('label',label),n);return n}
   const confirm=(p,label,_,action)=>button(p,label,action)
   const find=label=>[...document.querySelectorAll('button')].find(b=>b.textContent===label)
-  const st=down=>({hp:down?0:9,maxHp:19,armor:0,coin:0,weight:0,load:9,items:[],debilities:[],down})
+  const st=(down,hp=down?0:9)=>({hp,maxHp:19,armor:0,coin:0,weight:0,load:9,items:[],debilities:[],down})
   const pc=(seat,name)=>({seat,player:seat,sheet:{name},mods:{}})
-  const table=(me,friend)=>{
+  const table=(me,friend,hp)=>{
     document.body.replaceChildren()
     const cols=el('div'),main=el('div'),side=el('div')
     cols.append(main,side);document.body.append(cols)
     const s={id:'s01',number:1,status:'live',play:{rule:'던전월드',pcs:[pc('me','리안'),pc('friend','서리PC')],feed:[],facts:[],xp:{},
-      wait:'me',effects:[],actions:[],endQuestions:[],moves:[],state:{me:st(me),friend:st(friend)},debilities:[{id:'weak',label:'약함'}],action:null}}
+      wait:'me',effects:[],actions:[],endQuestions:[],moves:[],state:{me:st(me,hp),friend:st(friend)},debilities:[{id:'weak',label:'약함'}],action:null}}
     playDesk({gm:{name:'태오'},me:{name:'하늘'},player:{name:'서리'},sessions:[s]},kit,s,{playText:'일어난다'},cols,main,side,{el,button,field,send:()=>{},render:()=>{},confirm})
     return [find('말하기').disabled,find('테이블 이야기').disabled,!!find('서리PC에게 차례 넘기기'),document.querySelector('.tt-play-end').open,document.querySelector('.tt-play-wait').textContent]
   }
@@ -180,6 +180,11 @@ test('J 화면 · 쓰러진 PC는 말할 수 없고, 다음 회차 칸에서 구
   assert.deepEqual(table(true,false),[true,false,true,false,'서리PC에게 차례를 넘길 차례'])
   assert.deepEqual(table(false,true),[false,false,false,false,'리안 · 말하거나 행동할 차례'])
   assert.deepEqual(table(true,true),[true,false,false,true,'회차를 마칠 차례'])
+  // 직접 조정으로 HP 0이면 아직 말할 수 있지만, 마치기 전에 알려 준다.
+  const warned=()=>document.querySelector('.tt-play-end .tt-warning')?.textContent||''
+  assert.equal(warned(),'')
+  assert.deepEqual(table(false,false,0),[false,false,true,false,'리안 · 말하거나 행동할 차례'])
+  assert.match(warned(),/^리안 · HP가 0이에요/)
 
   const start=(mine,theirs)=>{
     document.body.replaceChildren()

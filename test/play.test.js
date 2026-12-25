@@ -992,6 +992,35 @@ test('J 쓰러진 PC · 말하기와 차례 넘기기를 막고, 다음 회차�
   assert.deepEqual(f.latest().joined,joined)
 })
 
+test('J 쓰러진 PC · 직접 조정으로 HP 0인 채 마쳐도 쓰러진 것으로 남고, HP를 올리고 마치면 묻지 않는다',async()=>{
+  const f=await fallen()
+  const adjust=(seat,amount)=>f.send('playAdjust',{session:'s01',seat,kind:'hp',amount})
+  await adjust('me',-99);await adjust('friend',-99);await adjust('friend',3)
+  assert.deepEqual([f.saved().play.state.me.hp,!!f.saved().play.state.me.down],[0,false])
+  await f.send('closeSession',{session:'s01',endQuestions:[false,false,false]})
+  const fell=f.saved().play.feed.filter(m=>m.change?.kind==='fall').map(m=>m.text)
+  assert.deepEqual(fell,['리안 · HP 0으로 회차를 마쳐 쓰러짐'])
+  assert.match((await f.send('startSession',{focus:'s02'},false)).error,/리안 · 지난 회차에 쓰러졌어요/)
+  await f.send('afterFall',{seat:'me',after:'rescue'})
+  assert.match((await f.send('afterFall',{seat:'friend',after:'rescue'},false)).error,/쓰러진 PC가 아니에요/)
+  await f.send('startSession',{focus:'s02'})
+  const s=f.stored().sessions.find(s=>s.id==='s02')
+  assert.deepEqual([s.play.state.me.hp,s.play.state.friend.hp,s.play.pending.rescued],[1,3,['리안(하늘)']])
+})
+
+test('J 쓰러진 PC · HP 0으로 마친 PC를 새 PC로 바꾸면 누구 대신인지 남는다',async()=>{
+  const f=await fallen()
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'hp',amount:-99})
+  await f.send('closeSession',{session:'s01',endQuestions:[true,true,true]})
+  await f.send('afterFall',{seat:'me',after:'new'})
+  await f.send('submit',{sheet:character(f.kit,'도적','도윤')})
+  f.answers.push({approve:true,comment:'좋아.'})
+  await f.send('review')
+  await f.send('startSession',{focus:'s02'})
+  const s=f.stored().sessions.find(s=>s.id==='s02')
+  assert.deepEqual([s.started.joined,s.play.state.me.hp],[[{pc:'도윤(하늘)',instead:'리안'}],19])
+})
+
 test('J 쓰러진 PC · 새 시트가 승인되면 레벨과 수치가 새로 시작하고, 쉬는 친구는 고르지 않아도 된다',async()=>{
   const f=await fallen('리안','서리PC')
   for(const say of ['리안이 가라앉는다.','서리도 가라앉는다.']){

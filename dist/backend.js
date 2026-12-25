@@ -1501,12 +1501,14 @@ export function growthOf(c){
   const g=c.progress
   return g&&g.pc===pcKey(c.approved)?g:null
 }
-// PCs that ended their last session fallen (마지막 숨 lost). Each needs a
+// PCs that ended their last session fallen: 마지막 숨 lost, or closed at 0 HP
+// (a value set by hand never opens 마지막 숨). Each needs a
 // choice before the next start: 'rescue' keeps the PC at 1 HP, 'new' waits
 // for another sheet. The choice sits beside the record and can be changed.
+const endedDown=kept=>!!kept?.state&&(kept.state.down||kept.state.hp===0)
 const fallRecord=(c,seat)=>{
   const [kept,sheet]=seat==='me'?[c.progress,c.approved]:[c.friendState,c.friend]
-  return sheet&&kept?.state?.down&&kept.pc===pcKey(sheet)?kept:null
+  return sheet&&endedDown(kept)&&kept.pc===pcKey(sheet)?kept:null
 }
 export const fallenPcs=c=>['me','friend'].flatMap(seat=>{
   const kept=fallRecord(c,seat)
@@ -1532,7 +1534,7 @@ export function seatRenewed(c,seat){
 // The PC that last held this seat, if it ended fallen.
 export function fellBefore(c,seat){
   const kept=seat==='me'?c.progress:c.friendState
-  return kept?.state?.down?kept.pc.slice(0,kept.pc.lastIndexOf('|')):undefined
+  return endedDown(kept)?kept.pc.slice(0,kept.pc.lastIndexOf('|')):undefined
 }
 const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
 
@@ -2092,6 +2094,7 @@ export function closeSession(c,p){
   const questions=sessionEndQuestions[family]||[]
   const answers=p.endQuestions??[]
   playCheck(Array.isArray(answers)&&answers.length<=questions.length&&answers.every(x=>typeof x==='boolean'),'마무리 질문을 다시 확인해 주세요.')
+  for(const [seat,x] of Object.entries(play.state||{}))if(x.hp===0&&!x.down)engineLine(s,seat,{kind:'fall',text:'HP 0으로 회차를 마쳐 쓰러짐'})
   const end=answers.filter(Boolean).length
   if(end)play.xp.me=(play.xp.me||0)+end
   s.status='closed'

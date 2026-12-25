@@ -233,6 +233,9 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
       const end=el('details',null,'tt-play-end')
       end.append(el('summary','회차 마치기'))
       end.open=alone
+      // 0 HP by hand is not 마지막 숨 lost, but the session cannot end standing.
+      const zero=['me','friend'].filter(seat=>play.state?.[seat]?.hp===0&&!down(seat)).map(seat=>names[seat])
+      if(zero.length)end.append(el('small',zero.join(', ')+' · HP가 0이에요. 이대로 마치면 쓰러진 것으로 남아, 다음 회차 전에 구조와 새 PC 중에서 골라야 해요. 계속 쓰려면 먼저 HP를 올려 주세요.','tt-warning'))
       const checks=play.endQuestions.map(q=>{
         const row=el('label',null,'tt-check'),box=el('input')
         box.type='checkbox';row.append(box,el('span',q));end.append(row)
