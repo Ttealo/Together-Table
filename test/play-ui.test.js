@@ -246,3 +246,25 @@ test('J 화면 · 적의 HP와 공격 대상이 보이고, 쓰러지거나 빠�
   draw({id:'a1',label:'대결',who:'me',statLabel:'근력',mod:1,stage:'roll',reason:'벤다',target:{id:'n1',name:'괴한 1'},bands:{damage:'d8'}})
   assert.equal(document.querySelector('.tt-aim').textContent,'대상 · 괴한 1 · HP 2 / 6 · 장갑 1')
 })
+
+test('J 화면 · 사격 7~9에서는 대가를 고르는 단추가 나오고, 고르기 전에는 말할 수 없다',async t=>{
+  const {playDesk,sheetKit,buildSheet}=await import('../dist/frontend.js')
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  t.after(()=>{dom.window.close();delete globalThis.document})
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+  const button=(p,label,click)=>{const n=el('button',label);n.onclick=click;p.append(n);return n}
+  const field=(p,label)=>{const n=el('select');p.append(el('label',label),n);return n}
+  const sent=[],cols=el('div'),main=el('div'),side=el('div');cols.append(main,side);document.body.append(cols)
+  const s={id:'s01',number:1,status:'live',play:{rule:'던전월드',pcs:[{seat:'me',player:'하늘',sheet:{name:'리안'},mods:{}}],feed:[],facts:[],xp:{},
+    wait:'me',effects:[],actions:[],endQuestions:[],moves:[],state:{},foes:[{id:'n1',name:'경비',hp:6,maxHp:6,armor:1}],debilities:[],
+    action:{id:'a1',label:'사격',who:'me',statLabel:'민첩성',mod:2,tier:'weak',reason:'던진다',stage:'pick',dice:[3,3],total:8,asks:0,asked:[],target:{id:'n1',name:'경비'},
+      damage:{die:'d8',roll:5},prices:[{id:'ammo',label:'탄약 소모',text:'하나 더 잃는다'},{id:'less',label:'피해 감소',text:'1d6 줄어든다'}]}}}
+  playDesk({gm:{name:'태오'},me:{name:'하늘'},sessions:[s]},sheetKit(buildSheet('dw.kr@1')),s,{},cols,main,side,{el,button,field,send:(type,data)=>sent.push([type,data]),render:()=>{},confirm:(p,label,_,go)=>button(p,label,go)})
+  const list=[...document.querySelectorAll('.tt-questions button')]
+  assert.deepEqual(list.map(b=>b.textContent),['탄약 소모 · 하나 더 잃는다','피해 감소 · 1d6 줄어든다'])
+  list[1].click()
+  assert.deepEqual(sent,[['playPick',{session:'s01',price:'less'}]])
+  assert.match(document.querySelector('.tt-play-wait').textContent,/대가를 고를 차례/)
+  assert.ok(!document.querySelector('[aria-label="내 PC의 말과 행동"]'))
+})

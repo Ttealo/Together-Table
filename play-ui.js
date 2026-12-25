@@ -161,7 +161,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }else if(play.wait==='gm'){
     compose.append(el('small',names.gm+'의 응답을 기다리고 있어요. 실패했다면 다시 받을 수 있어요.'))
     button(compose,'GM 응답 받기',()=>send('playGm',{session:s.id}),true)
-  }else if(a&&['roll','choose','deal'].includes(a.stage)){
+  }else if(a&&['roll','pick','choose','deal'].includes(a.stage)){
     // The judgment card: what the GM asked for and what each band means.
     const card=el('div',null,'tt-judge')
     const sign=a.mod<0?String(a.mod):'+'+a.mod
@@ -184,6 +184,12 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
         row.append(use,el('span','보너스 +1 쓰기 · '+forward.text));card.append(row)
       }
       button(card,'2d6 굴리기',()=>send('playRoll',{session:s.id,forward:!!use?.checked}),true).title='테이블 엔진이 서버에서 한 번만 굴려 저장해요.'
+    }else if(a.stage==='pick'){
+      card.append(el('p',a.dice.join(' + ')+rollSigned(a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total+' · 부분 성공'+(a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')),
+        el('small','명중했어요. 치를 대가를 하나 고르면 테이블이 피해를 계산하고 '+names.gm+'가 묘사해요.'))
+      const list=el('div',null,'tt-questions')
+      for(const x of a.prices)button(list,x.label+' · '+x.text,()=>send('playPick',{session:s.id,price:x.id}))
+      card.append(list)
     }else if(a.stage==='deal'){
       // Death's terms stay on the card while the table talks them over.
       card.append(el('p',a.terms,'tt-terms'),el('small','받아들이면 HP 1로 버티고, 거절하면 쓰러져요. 답하기 전까지는 HP 0이에요.'))
@@ -264,7 +270,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const box=el('section',null,'tt-play-state')
   side.append(box)
   box.append(el('h3','지금 테이블'))
-  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':!down('me')?names.me+' · 말하거나 행동할 차례':pcs.friend&&!down('friend')?names.friend+'에게 차례를 넘길 차례':'회차를 마칠 차례'
+  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='pick'?names.me+' · 대가를 고를 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':!down('me')?names.me+' · 말하거나 행동할 차례':pcs.friend&&!down('friend')?names.friend+'에게 차례를 넘길 차례':'회차를 마칠 차례'
   box.append(el('p',waiting,'tt-play-wait'))
   if(a){
     const sign=a.mod<0?String(a.mod):'+'+a.mod
@@ -272,7 +278,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     const tier={strong:'완전한 성공',weak:'부분 성공',miss:'실패 · 경험치 1'}[a.tier]
     if(a.dice&&!show)box.append(el('p',a.dice.join(' + ')+rollSigned(a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total+' · '+
       (a.asks?'질문 '+(a.asks-a.asked.length)+'개 남음':tier)+(a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')))
-    if(['roll','choose','deal'].includes(a.stage))box.append(el('small','판정 카드는 진행 칸 아래에 있어요.'))
+    if(['roll','pick','choose','deal'].includes(a.stage))box.append(el('small','판정 카드는 진행 칸 아래에 있어요.'))
   }
   if(seen.facts.length){
     box.append(el('h4','확정된 사실'))
@@ -302,7 +308,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   if(!show)diceNote(play,box,el)
   const xp=Object.entries(seen.xp||{})
   if(xp.length)box.append(el('small','경험치 · '+xp.map(([seat,n])=>names[seat]+' '+n).join(', ')))
-  pcStatePanel(seen,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','choose','deal','answer','result','miss'].includes(a.stage))&&!show})
+  pcStatePanel(seen,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','pick','choose','deal','answer','result','miss'].includes(a.stage))&&!show})
   for(const pc of play.pcs){
     const d=el('details')
     d.append(el('summary',(pc.sheet.name||'PC')+' · '+pc.player+(pc.growth?' · 레벨 '+pc.growth.level:'')))

@@ -482,7 +482,7 @@ export function setup(ctx){
     // a closed session asks for its recap. A failure leaves a retry button.
     const played=c?.sessions?.find(s=>s.id===currentPacket.session||s.id===currentPacket.focus)
     // After harm the GM is asked again to tell what the engine rolled.
-    if(['startSession','playSay','playRoll','playChoose','playDeal','playFriend','playGm'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm'){
+    if(['startSession','playSay','playRoll','playPick','playChoose','playDeal','playFriend','playGm'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm'){
       send('playGm',{session:played.id})
       // Redraw once so the table shows the GM at work, not a retry button.
       if(waiting)render()

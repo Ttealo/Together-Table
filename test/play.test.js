@@ -1175,3 +1175,91 @@ test('J 적 HP · 정정과 취소는 적의 HP를 돌려주고, 도망·재등�
   await f.send('recap',{session:'s01'})
   assert.equal(f.latest().foes[0].fallen,true)
 })
+
+// 사격 7~9의 대가: 엔진이 먼저 처리하고 GM은 그 결과를 받는다.
+const shoot=async(f,hp=8)=>{
+  await f.send('playSay',{session:'s01',text:'단검을 던진다'})
+  await f.gm('사격이야.',{move:{id:'volley',reason:'던진다',target:'경비'},foes:[{name:'경비',hp,armor:1}]})
+  f.dice.push(0.4,0.4,0.7)
+  await f.send('playRoll',{session:'s01'})
+  assert.equal(f.saved().play.action.tier,'weak')
+}
+
+test('J 사격의 대가 · 7~9면 GM을 부르기 전에 고르고, 피해 감소는 엔진이 굴려 적의 HP에 반영한다',async()=>{
+  const f=await fallen(),hp=()=>f.saved().play.foes[0].hp
+  const calls=f.prompts.length
+  await shoot(f)
+  // 고르기 전에는 적이 다치지 않고, GM도 부르지 않는다.
+  assert.deepEqual([hp(),f.saved().play.action.stage,f.saved().play.wait,f.prompts.length-calls],[8,'pick','me',1])
+  assert.deepEqual(f.session('s01').play.action.prices.map(x=>x.id),['danger','ammo','less'])
+  await f.send('playSay',{session:'s01',text:'다른 일을 한다'},false)
+  await f.send('playFriend',{session:'s01'},false)
+  for(const price of [undefined,'toString','none'])await f.send('playPick',{session:'s01',price},false)
+  f.dice.push(0.2)
+  await f.send('playPick',{session:'s01',price:'less'})
+  await f.send('playPick',{session:'s01',price:'danger'},false)
+  // d8 6 − 감소 2 − 장갑 1 = 3
+  assert.equal(f.saved().play.feed.at(-1).text,'경비 · 피해 감소 d6 → 2 · 피해 d8 → 6 − 2 − 장갑 1 = 3 · HP 8 → 5')
+  await f.gm('단검이 스친다.')
+  const {choice,outcome,damage,hit}=f.latest().action
+  assert.deepEqual([choice,damage,hit.taken,hit.hp],['피해 감소','4 (d8)',3,'8 → 5 / 8'])
+  assert.match(outcome,/플레이어가 고른 대가/)
+  assert.equal(f.prompts.length-calls,2)
+  // 다시 받아도 고른 대가와 피해는 그대로다.
+  await f.gm('단검이 얕게 박힌다.',{},{again:true})
+  assert.deepEqual([hp(),f.latest().action.choice],[5,'피해 감소'])
+  // 10+로 고치면 감소가 사라지고, 되돌리면 다시 붙는다.
+  const a=f.saved().play.actions.at(-1),fix=mod=>f.send('playCorrect',{session:'s01',action:a.id,kind:'mod',mod,reason:'확인'})
+  await fix(4);assert.deepEqual([f.saved().play.actions.at(-1).tier,hp()],['strong',3])
+  await fix(a.mod);assert.equal(hp(),5)
+  await f.send('playCorrect',{session:'s01',action:a.id,kind:'void',reason:'확인'})
+  assert.equal(hp(),8)
+})
+
+test('J 사격의 대가 · 다른 대가는 피해를 온전히 주고, 감소가 피해보다 크면 스치기만 한다',async()=>{
+  for(const price of ['danger','ammo']){
+    const f=await fallen()
+    await shoot(f)
+    await f.send('playPick',{session:'s01',price})
+    assert.equal(f.saved().play.foes[0].hp,3)
+    await f.gm('맞는다.')
+    assert.deepEqual([f.latest().action.choice,f.latest().action.hit.less],[price==='danger'?'위험한 위치로 몰리기':'탄약 소모',undefined])
+  }
+  const f=await fallen()
+  await shoot(f)
+  await f.send('playPick',{session:'s01',price:'less'})
+  assert.match(f.saved().play.feed.at(-1).text,/스치기만 함 · HP 8 그대로/)
+  await f.gm('스친다.')
+  assert.deepEqual([f.latest().action.hit.grazed,f.latest().action.hit.blocked],[true,undefined])
+})
+
+test('J 사격의 대가 · 친구는 행동할 때 미리 고르고, 호출을 늘리지 않으며, 다시 받아도 같은 값이다',async()=>{
+  const f=await fallen()
+  await f.send('playSay',{session:'s01',text:'누구냐'})
+  await f.gm('경비가 막아선다.',{foes:[{name:'경비',hp:20,armor:0}]})
+  const calls=f.prompts.length
+  f.answers.push({say:'단검을 던지려 한다.',price:'less'})
+  await f.send('playFriend',{session:'s01'})
+  assert.deepEqual(Object.keys(f.latest().price),['danger','ammo','less'])
+  const mod=f.saved().started.pcs.find(p=>p.seat==='friend').mods.dex,need=8-mod,x=Math.floor(need/2),y=need-x
+  f.dice.push(0.2,(x-.5)/6,(y-.5)/6,0.99,0.99,0.99,0.99,0.99)
+  const shot=fallenToo=>i=>({say:'얕게 박힌다.',facts:[],check:{...checked(i,{id:'volley',reason:'던진다',target:'경비'}),...(fallenToo?{fallen:true}:{})}})
+  let seen
+  f.answers.push(i=>{seen=i;return shot()(i)})
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.prompts.length-calls,2)
+  assert.deepEqual([seen.roller.price,seen.roller.less,seen.task.price,seen.task.less],['피해 감소',2,undefined,undefined])
+  const die=f.saved().play.actions.at(-1).damage.roll
+  assert.deepEqual([seen.foes[0].ifHit.taken,seen.foes[0].ifWeakVolley.taken],[die,die-2])
+  assert.equal(f.saved().play.foes[0].hp,20-die+2)
+  assert.ok(f.saved().play.feed.some(m=>m.role==='friend'&&m.text==='사격의 대가 · 피해 감소'))
+  f.answers.push(shot())
+  await f.send('playGm',{session:'s01',again:true})
+  assert.equal(f.saved().play.foes[0].hp,20-die+2)
+  // 고르지 않았거나 엉뚱한 값이면 무시하고, GM은 피해 감소를 내놓지 않는다.
+  f.answers.push({say:'또 던지려 한다.',price:'gold'})
+  await f.send('playFriend',{session:'s01'})
+  await f.gm('빗겨 난다.')
+  assert.equal(f.latest().roller.price,undefined)
+  assert.doesNotMatch(f.latest().moves.find(m=>m.id==='volley').weak,/피해 감소/)
+})

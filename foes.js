@@ -57,15 +57,19 @@ export function aimFoe(foes,name,key){
   foeCheck(foe&&foeStands(foe),(foe?foe.name+' · 이미 쓰러졌거나 자리를 떠났어요. ':name.trim().slice(0,40)+' · 등록되지 않은 적이에요. ')+hint)
   return foe
 }
-// A PC's damage on a foe: the same sum as harm on a PC.
+// A PC's damage on a foe: the same sum as harm on a PC. less is what a shot
+// gave up as its price.
 export function hitFoe(foe,damage){
-  const r=changeState(foe,{kind:'harm',die:damage.die,roll:damage.roll})
-  return {id:foe.id,name:foe.name,armor:r.armor,taken:r.taken,from:r.from,to:r.to,max:foe.maxHp,
-    text:r.text+(r.to===0?' · 쓰러짐':'')}
+  const less=damage.less||0,grazed=less>=damage.roll
+  const r=changeState(foe,{kind:'harm',die:damage.die,roll:damage.roll,bonus:-less})
+  return {id:foe.id,name:foe.name,armor:r.armor,taken:r.taken,from:r.from,to:r.to,max:foe.maxHp,...(less?{less}:{}),...(grazed?{grazed}:{}),
+    text:(less?'피해 감소 d6 → '+less+' · ':'')+(grazed?r.text.replace('장갑이 막음','스치기만 함'):r.text)+(r.to===0?' · 쓰러짐':'')}
 }
 export const hitView=h=>({name:h.name,armor:h.armor,taken:h.taken,hp:h.from+' → '+h.to+' / '+h.max,
-  ...(h.to===0?{fallen:true}:{}),...(h.taken===0?{blocked:true}:{})})
+  ...(h.to===0?{fallen:true}:{}),...(h.grazed?{grazed:true}:h.taken===0?{blocked:true}:{})})
 // What models read of the foes. damage is a hit already prepared for this
-// reply: what it would do to each one standing.
-export const foeView=(foes,damage)=>foes.map(f=>({name:f.name,hp:f.hp+'/'+f.maxHp,armor:f.armor,
-  ...(f.hp===0?{fallen:true}:f.out?{out:true}:damage?{ifHit:(({taken,hp,fallen,blocked})=>({taken,hp,...(fallen?{fallen}:{}),...(blocked?{blocked}:{})}))(hitView(hitFoe({...f},damage)))}:{})}))
+// reply: what it would do to each one standing. A shot that pays with its
+// damage has its own sum.
+const ifView=(f,damage)=>(({taken,hp,fallen,blocked,grazed})=>({taken,hp,...(fallen?{fallen}:{}),...(blocked?{blocked}:{}),...(grazed?{grazed}:{})}))(hitView(hitFoe({...f},damage)))
+export const foeView=(foes,damage,less)=>foes.map(f=>({name:f.name,hp:f.hp+'/'+f.maxHp,armor:f.armor,
+  ...(f.hp===0?{fallen:true}:f.out?{out:true}:damage?{ifHit:ifView(f,damage),...(less?{ifWeakVolley:ifView(f,{...damage,less})}:{})}:{})}))

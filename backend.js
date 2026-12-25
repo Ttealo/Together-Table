@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {playMoves,liveSession,startSession,chooseAfterFall,seatRenewed,fellBefore,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,chooseAfterFall,seatRenewed,fellBefore,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playPick,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -323,6 +323,7 @@ export function start(api,{random=Math.random}={}){
       case 'playSay':playSay(c,p);break
       case 'playRoll':playRoll(c,p,random);break
       case 'playChoose':playChoose(c,p);break
+      case 'playPick':playPick(c,p,random);break
       case 'playDeal':playDeal(c,p);break
       case 'playGm': {
         const s=liveSession(c)

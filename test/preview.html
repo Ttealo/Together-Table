@@ -60,6 +60,7 @@ function reply(messages){
       const harm=tier==='strong'?[]:[strike(actor,'d6','검표원의 곤봉')]
       return {say:(tier==='miss'?'칼이 허공을 가른다. ':'칼이 검표원의 팔을 벤다. ')+harm.map(hurt).join(' ')+' 리안, 어떻게 할래?',facts:[],check,harm,...(foe.ifHit?{}:{foes:[foe]})}
     }
+    if(/던진|쏜/.test(text)&&last.moves.length&&!last.roller)return {say:'단검을 던지는 거지? 사격이야.',facts:[],move:{id:'volley',target:aim(last).name,reason:'단검을 던진다'},...(aim(last).fresh?{foes:[(({fresh,...f})=>f)(aim(last))]}:{})}
     if(/칼|공격|휘두/.test(text)&&last.moves.length)return {say:'검표원에게 칼을 휘두르는 거지? 대결이야.',facts:[],move:{id:'hack',target:aim(last).name,reason:'검표원을 공격한다'},...(aim(last).fresh?{foes:[(({fresh,...f})=>f)(aim(last))]}:{})}
     if(/뛰|건너|피한/.test(text)&&last.moves.length)return {say:'무너지는 다리를 건너는 거지? 재빠르게라면 위험 무릅쓰기, 민첩성이야.',facts:[],move:{id:'defy',stat:'dex',reason:'무너지는 다리를 뛰어 건넌다'}}
     if(/살|비교|본다|봐/.test(text)&&last.moves.length)return {say:'꼼꼼히 살피는 거지? 상황 파악으로 볼게.',facts:[],move:{id:'discern',reason:'두 배를 비교해 살핀다'}}

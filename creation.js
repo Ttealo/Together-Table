@@ -121,7 +121,7 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 - allowed에 check가 있으면(친구 PC) 이 응답에서 판정과 묘사를 끝낸다.
   1) 눈을 보기 전에 상황만으로 판정이 필요한지, 어떤 액션과 능력치인지 정한다. 눈이 좋거나 나쁘다고 판정을 빼거나 액션을 바꾸지 않는다.
   2) dice의 첫 칸에서 2d6 합을 읽고 roller.mods의 그 능력치를 더한다. 10 이상 strong / 7~9 weak / 6 이하 miss. 합을 check.total에, 등급을 check.tier에 쓴다.
-  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다. 대상 적의 ifHit이 엔진이 미리 계산한 결과다. ifHit.fallen이 있으면 check.fallen=true를 쓰고 쓰러지는 장면을, 없으면 버티는 장면을 쓴다. 이 응답에서 새로 등록한 적은 damage − armor를 hp와 비교해 같은 식으로 정한다.
+  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다. 대상 적의 ifHit이 엔진이 미리 계산한 결과다. 사격이 weak이고 그 적에 ifWeakVolley가 있으면 ifHit 대신 그 값을 쓴다(check.damage에는 원래 눈을 그대로 쓴다). ifHit.fallen이 있으면 check.fallen=true를 쓰고 쓰러지는 장면을, 없으면 버티는 장면을 쓴다. 이 응답에서 새로 등록한 적은 damage − armor(사격 weak이고 roller.less가 있으면 그만큼 더 뺀다)를 hp와 비교해 같은 식으로 정한다.
   4) questions가 있는 액션은 strong 3개, weak 1개까지, 친구가 알고 싶어 한 것과 가까운 질문의 번호를 check.asked에 쓰고 say에서 답한다. 가까운 것이 없으면 비운다.
   5) 친구가 roller.forward의 보너스를 쓰겠다고 드러냈을 때만 check.forward=true로 쓰고 합에 1을 더한다.
   say는 그 등급의 결과부터 묘사한다. 판정을 예고하거나 굴리라고 하지 않는다.
@@ -130,9 +130,10 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 - 등급의 뜻은 result와 check가 같다. outcome은 result면 action.outcome, check면 그 액션의 strong·weak다.
   strong=outcome대로 해낸다. 대가, 부상, 새 위험을 덧붙이지 않는다.
   weak=해내되 outcome의 대가나 어려운 선택을 구체적으로 제시하고 PC의 선택을 기다린다. 선택지를 줄 때는 어느 쪽도 이미 일어난 일로 쓰지 않는다. 각 선택지는 “~하면 ~하게 된다”로 쓰고 선택 앞에서 멈춘다.
+  사격의 weak에서 result의 action.choice나 check의 roller.price는 플레이어가 이미 고른 대가다. 다시 고르게 하지 않고 그 대가를 치른 모습까지 묘사한다. 위험한 위치로 몰리기=어떤 위치에 몰렸는지 보여 준다 / 탄약 소모=쏘거나 던진 소모품을 changes의 item에 -1로 쓴다 / 피해 감소=엔진이 이미 뺐으니 빗맞은 장면으로 쓴다. roller.price는 사격이 weak일 때만 쓴다.
   miss=GM의 움직임으로 상황을 불리하게 움직인다(위협 드러내기, 피해 주기, 자원 잃게 하기, 일행 떼어 놓기, 대가 있는 기회). PC가 부딪히거나 베이거나 떨어져 다치는 장면을 쓰면 반드시 harm도 쓴다. 막다른 길로 끝내지 않고 다음 수가 보이게 한다.
   counter=true인 액션(대결)이 weak면 맞붙은 PC가 적의 반격을 받는다. 이 응답의 harm에 그 피해를 반드시 쓴다. 이 공격에 적이 쓰러져도 반격은 그 전에 이미 들어왔다.
-  action.hit이 있으면 엔진이 이미 적의 HP에 적용한 결과다. fallen이면 그 적이 쓰러지는 장면, blocked면 장갑이 막아 낸 장면, 그 밖에는 다쳤지만 아직 서 있는 장면을 쓴다. hit과 다르게 쓰러뜨리거나 살려 두지 않는다. hit 없이 action.damage만 있으면 그 피해를 묘사에 반영한다.
+  action.hit이 있으면 엔진이 이미 적의 HP에 적용한 결과다. fallen이면 그 적이 쓰러지는 장면, blocked면 장갑이 막아 낸 장면, grazed면 스치기만 한 장면, 그 밖에는 다쳤지만 아직 서 있는 장면을 쓴다. hit과 다르게 쓰러뜨리거나 살려 두지 않는다. hit 없이 action.damage만 있으면 그 피해를 묘사에 반영한다.
 - lastAction은 이미 끝난 판정이다. 남은 질문이나 결과를 다시 제시하지 않는다.
 - corrections는 테이블이 합의해 고친 판정이다. 고친 결과에 맞게 이야기를 잇고, 정정에 대한 말은 say가 아니라 note에 한 줄로 쓴다.
 </judgment>
@@ -199,6 +200,10 @@ deal이 있으면 네 PC는 HP 0으로 쓰러져 있고, 죽음이 deal.terms의
 {"say":"조건에 대한 답","deal":"accept"}
 </deal>
 deal이 없으면 deal 키를 쓰지 않는다.
+<price>
+price가 있고 이번 행동이 멀리서 쏘거나 던지는 공격이면, 간신히 맞혔을 때 치를 대가를 미리 하나 골라 price에 그 키를 쓴다. 네 PC의 성격과 지금 처지에 맞게 고른다. say에는 대가를 말하지 않는다. 다른 행동이면 price 키를 쓰지 않는다.
+{"say":"쏘거나 던지는 행동","price":"danger"}
+</price>
 {"say":"1000자 이내 내 PC의 행동이나 대사"}`,
   recap:`마친 회차를 정리하는 GM이다. facts와 recent에 실제로 있었던 일만 근거로 쓴다. 가지 않은 곳의 재료는 그대로 남아 있다고 본다. 정하지 않은 질문은 미정으로 둔다.
 recap은 참가자 모두가 읽는 공개 회고다. gmNotes의 비밀이나 드러나지 않은 이유는 쓰지 않는다. gmNext는 다음 준비를 위한 GM 전용 메모로, 무효가 된 안과 아직 쓸 수 있는 재료, 남은 미결을 구분한다.
