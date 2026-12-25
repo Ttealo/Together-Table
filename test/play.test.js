@@ -12,6 +12,25 @@ function character(kit,job,name){
   for(const g of kit.start.view(s).groups)if(g.text&&g.min>0)s.picks[g.key]=['직접 입력']
   return s
 }
+// 준비된 칸을 읽어 피해를 바르게 계산한다. from은 앞에서 이미 쓴 칸 수.
+function strikes(input,list,from=0){
+  const hp={}
+  return list.map((x,i)=>{
+    const p=input.pcs.find(p=>p.pc===x.to||p.sheet.name===x.to)
+    const roll=input.dice[from+i][x.die],before=hp[p.pc]??parseInt(p.state.hp)
+    const armor=x.ignoreArmor?0:Math.max(0,p.state.armor-(x.piercing||0)),taken=Math.max(0,roll+(x.bonus||0)-armor)
+    hp[p.pc]=Math.max(0,before-taken)
+    return {...x,roll,taken,...(before&&!hp[p.pc]?{fallen:true}:{})}
+  })
+}
+const told=(say,list,extra={})=>input=>({say,facts:[],...extra,harm:strikes(input,list)})
+// 친구 판정을 바르게 끝낸다. asked는 등급이 허락하는 만큼만 쓴다.
+function checked(input,x){
+  const move=input.moves.find(m=>m.id===x.id)
+  const total=Number(input.dice[0]['2d6'].split('= ')[1])+input.roller.mods[x.stat||move.stat]+(x.forward?1:0)
+  const tier=total>=10?'strong':total>=7?'weak':'miss'
+  return {...x,total,tier,...(move.damage&&tier!=='miss'?{damage:input.dice[1][input.roller.damage]}:{})}
+}
 const secret='GM비밀_77',adventureSecret='전체비밀_31'
 
 // 모의 호스트. 모델 응답은 answers에서 차례로 꺼내고, 모든 요청을 prompts에 남긴다.
@@ -25,7 +44,14 @@ async function playTable(rule=ruleId,form=formId){
     chats:{get:()=>({character_id:'gm',metadata:{character_ids:['gm','friend']}})},
     personas:{getActive:()=>({id:'me',name:'하늘'})},
     characters:{get:id=>cards.find(x=>x.id===id),list:()=>cards},
-    generate:{quiet:({messages})=>{prompts.push(structuredClone(messages));return JSON.stringify(answers.shift())}},
+    generate:{quiet:({messages})=>{
+      prompts.push(structuredClone(messages))
+      // 함수로 넣은 답은 GM처럼 이번 입력(준비된 눈·수치)을 읽고 답한다.
+      const a=answers.shift(),input=()=>JSON.parse(messages.findLast(m=>m.role==='user'&&m.content.startsWith('{')).content)
+      const v=typeof a==='function'?a(input()):a
+      if(v instanceof Error)throw v
+      return JSON.stringify(v)
+    }},
     onFrontendMessage:f=>{receive=f},registerInterceptor:f=>{recall=f},
     sendToFrontend:msg=>replies.set(msg.requestId,structuredClone(msg))
   },{random:()=>dice.length?dice.shift():0.99})
@@ -421,9 +447,13 @@ test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사�
   assert.deepEqual(friendSaw.recent.map(x=>x.who),['태오(GM)','리안(하늘)','태오(GM)'])
   assert.match(f.prompts.at(-1)[0].content,/who가 you\.pc와 같은 줄만 네가 쓴 것이다/)
   // GM은 친구 줄에 답할 때 그 줄이 친구 것임을 안다.
-  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'경비에게 달려든다'}})
+  // 판정을 move로 요청하면 돌려보내고, 준비된 눈으로 한 응답에서 끝낸다.
+  f.dice.push(0.99,0.99,...Array(5).fill(0.5),...Array(7).fill(0.5))
+  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'경비에게 달려든다'}},
+    x=>({say:'경비가 쓰러진다.',facts:[],check:checked(x,{id:'hack',reason:'경비에게 달려든다'})}))
   await f.send('playGm',{session:'s01'})
-  const gmSaw=f.latest()
+  assert.match(f.prompts.at(-1).at(-1).content,/check로 이 응답에서 끝내요/)
+  const gmSaw=JSON.parse(f.prompts.at(-1).at(-2).content)
   assert.equal(gmSaw.task.from,'서리PC(서리)')
   assert.deepEqual(gmSaw.pcs.map(p=>[p.pc,p.seat]),[['리안(하늘)',undefined],['서리PC(서리)',undefined]])
   assert.deepEqual(gmSaw.recent.map(x=>x.who).slice(-2),['태오(GM)','서리PC(서리)'])
@@ -436,16 +466,12 @@ test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사�
   let play=saved().play
   const friend=saved().started.pcs.find(p=>p.seat==='friend')
   assert.ok(friend.damage)
-  assert.deepEqual([play.action.who,play.action.mod],['friend',friend.mods.str])
-  f.dice.push(0.99,0.99,0.5)
-  await f.send('playRoll',{session:'s01'})
+  assert.deepEqual([play.action,play.wait,play.actions.at(-1).who,play.actions.at(-1).mod],[null,'me','friend',friend.mods.str])
   play=f.session('s01').play
-  assert.equal(play.feed.at(-1).roll.damage.die,friend.damage)
-  assert.equal(play.feed.at(-1).roll.pc,friend.sheet.name)
-  assert.ok(play.feed.at(-1).text.startsWith(friend.sheet.name+' · 대결'))
-  f.answers.push({say:'경비가 쓰러진다.',facts:[]})
-  await f.send('playGm',{session:'s01'})
-  assert.equal(f.latest().action.who,'서리PC(서리)')
+  // 굴림이 먼저, GM의 묘사가 그 뒤에 놓인다.
+  const [rolled,said]=play.feed.slice(-2)
+  assert.deepEqual([rolled.roll.dice,rolled.roll.damage,rolled.roll.pc,said.text],[[6,6],{die:friend.damage,roll:6},friend.sheet.name,'경비가 쓰러진다.'])
+  assert.ok(rolled.text.startsWith(friend.sheet.name+' · 대결'))
   // 내 발언에 붙은 판정은 그대로 내 것이다.
   await f.send('playSay',{session:'s01',text:'주변을 살핀다'})
   f.answers.push({say:'상황 파악.',facts:[],move:{id:'discern',reason:'살핀다'}})
@@ -473,9 +499,8 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
 
   // GM이 피해 주사위를 고르면 엔진이 굴리고 장갑을 뺀다. 소지금이 모자라는 변화는 돌려보낸다.
   await f.send('playSay',{session:'s01',text:'경비에게 다가간다'})
-  f.answers.push({say:'경비가 곤봉을 휘두른다.',facts:[],harm:[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],changes:[{to:'리안',kind:'coin',amount:-999,reason:'벌금'}]},
-    {say:'경비가 곤봉을 휘두른다.',facts:[],harm:[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],changes:[{to:'리안',kind:'coin',amount:-2,reason:'벌금'},{to:'리안(하늘)',kind:'debility',debility:'weak',reason:'어깨를 맞음'}]})
-  f.dice.push(0.99)
+  f.answers.push(told('곤봉이 어깨를 스친다.',[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],{changes:[{to:'리안',kind:'coin',amount:-999,reason:'벌금'}]}),
+    told('곤봉이 어깨를 스친다.',[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],{changes:[{to:'리안',kind:'coin',amount:-2,reason:'벌금'},{to:'리안(하늘)',kind:'debility',debility:'weak',reason:'어깨를 맞음'}]}))
   await f.send('playGm',{session:'s01'})
   assert.match(f.prompts.at(-1).at(-1).content,/소지금이 모자라요/)
   st=saved().play.state
@@ -490,28 +515,23 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   assert.equal(changeState(guard,{kind:'harm',die:'d6',roll:2}).text,'피해 d6 → 2 − 장갑 2 = 0 · 장갑이 막음 · HP 10 그대로')
   assert.match(lines[1].text,/소지금 -2/)
 
-  // 엔진이 먼저 굴리고, GM은 그 값을 받은 다음 차례에 묘사한다.
-  assert.deepEqual([saved().play.wait,saved().play.pending.kind,f.session('s01').play.canRedo],['gm','harm',false])
-  f.answers.push({say:'곤봉이 또 날아온다.',facts:[],harm:[{to:'리안(하늘)',die:'d4',reason:'두 번째'}]},
-    {say:'곤봉이 어깨를 스친다. 어떻게 할래?',facts:[]})
-  await f.send('playGm',{session:'s01'})
-  assert.match(f.prompts.at(-1).at(-1).content,/엔진이 굴린 피해를 이야기로 옮길 차례/)
-  const told=f.prompts.at(-1).at(-2).content
-  assert.match(told,/"kind":"harm"/)
-  assert.match(told,new RegExp('"pc":"리안\\(하늘\\)","die":"d6","roll":6,"armor":'+armor+',"taken":'+(6-armor)+',"hp":"19 → '+(13+armor)+' / 19"'))
-  assert.match(f.prompts.at(-1)[0].content,/공격이 닥치는 순간에서 멈춘다/)
-  assert.equal(saved().play.wait,'me')
-  // 다시 받기는 묘사만 새로 받고, 굴린 피해는 그대로 둔다.
-  assert.equal(f.session('s01').play.canRedo,true)
-  f.answers.push({say:'곤봉이 어깨에 박힌다.',facts:[]})
+  // 눈은 GM을 부르기 전에 정해졌고, 한 응답에서 묘사까지 끝난다.
+  assert.deepEqual([saved().play.wait,saved().play.pending,f.session('s01').play.canRedo],['me',null,true])
+  const input=JSON.parse(f.prompts.at(-1).at(-2).content)
+  assert.deepEqual([input.dice.length,input.dice[0].d6,input.dice[0]['2d6'],input.roller],[2,6,undefined,undefined])
+  assert.deepEqual(input.task.allowed,['say','facts','move','harm','changes','note'])
+  assert.match(f.prompts.at(-1)[0].content,/먼저 값을 확인하고 그 값대로 묘사한다/)
+  // 다시 받아도 같은 눈이라 피해가 그대로다.
+  f.answers.push(told('곤봉이 어깨에 박힌다.',[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],{changes:[{to:'리안',kind:'coin',amount:-2,reason:'벌금'},{to:'리안(하늘)',kind:'debility',debility:'weak',reason:'어깨를 맞음'}]}))
   await f.send('playGm',{session:'s01',again:true})
   st=saved().play.state
-  assert.deepEqual([st.me.hp,st.me.coin,saved().play.feed.filter(m=>m.change).length,saved().play.feed.at(-1).text],[13+armor,view.coins-2,3,'곤봉이 어깨에 박힌다.'])
-  // 피해를 요청하면서 판정을 함께 요청할 수는 없다.
+  assert.deepEqual([st.me.hp,st.me.coin,saved().play.feed.filter(m=>m.change).length],[13+armor,view.coins-2,3])
+  assert.equal(saved().play.feed.filter(m=>m.role==='gm').at(-1).text,'곤봉이 어깨에 박힌다.')
+  // 내 판정을 요청하면서 피해를 함께 쓸 수는 없다.
   await f.send('playSay',{session:'s01',text:'물러선다'})
-  f.answers.push({say:'곤봉이 온다.',facts:[],move:{id:'defy',stat:'dex',reason:'피하기'},harm:[{to:'리안(하늘)',die:'d4',reason:'곤봉'}]},{say:'경비가 지켜본다.',facts:[]})
+  f.answers.push(told('곤봉이 온다.',[{to:'리안(하늘)',die:'d4',reason:'곤봉'}],{move:{id:'defy',stat:'dex',reason:'피하기'}}),{say:'경비가 지켜본다.',facts:[]})
   await f.send('playGm',{session:'s01'})
-  assert.match(f.prompts.at(-1).at(-1).content,/판정을 함께 요청하지 않아요/)
+  assert.match(f.prompts.at(-1).at(-1).content,/피해를 함께 쓰지 않아요/)
   await f.send('playAdjust',{session:'s01',seat:'me',kind:'hp',amount:6-armor})
   await f.send('playAdjust',{session:'s01',seat:'me',kind:'coin',amount:2})
 
@@ -526,13 +546,9 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   await f.send('playRoll',{session:'s01'})
 
   // HP가 0이 되면 엔진이 마지막 숨을 연다.
-  f.answers.push({say:'뒤에서 거대한 바위가 떨어진다.',facts:[],harm:[{to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true,reason:'바위'},{to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true,reason:'두 번째 바위'}]})
-  f.dice.push(0.99,0.99)
+  const rock={to:'리안(하늘)',die:'d12',bonus:6,ignoreArmor:true}
+  f.answers.push(told('바위에 깔려 숨이 멎어 간다.',[{...rock,reason:'바위'},{...rock,reason:'두 번째 바위'}]))
   await f.send('playGm',{session:'s01'})
-  assert.deepEqual([saved().play.state.me.hp,saved().play.action,saved().play.pending.harm.at(-1).to],[0,null,0])
-  f.answers.push({say:'바위에 깔려 숨이 멎어 간다.',facts:[]})
-  await f.send('playGm',{session:'s01'})
-  assert.match(JSON.stringify(f.latest()),/"fallen":true/)
   let a=saved().play.action
   assert.deepEqual([saved().play.state.me.hp,a.move,a.who,a.stage,saved().play.wait],[0,'lastBreath','me','roll','me'])
   assert.equal(f.session('s01').play.action.bands.miss,'죽음이 데려간다')
@@ -573,17 +589,13 @@ async function fallen(...names){
   await f.gm('다리가 보인다.')
   if(names.length){
     await f.send('playSay',{session:'s01',text:'다리를 건넌다'})
-    f.dice.push(...names.map(()=>0.99))
-    await f.gm('바위가 쏟아진다.',{harm:names.map(to=>({to,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))})
-    // 최대 HP보다 약하면 한 번 더 맞는다.
-    if(names.some(n=>f.saved().play.state[n==='리안'?'me':'friend'].hp>0)){
-      await f.gm('바위가 멎는다.')
-      if(f.saved().play.action)throw Error('이미 열린 판정')
-      await f.send('playSay',{session:'s01',text:'버틴다'})
-      f.dice.push(...names.map(()=>0.99))
-      await f.gm('또 쏟아진다.',{harm:names.map(to=>({to,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))})
-    }
-    await f.gm('숨이 멎어 간다.')
+    const rocks=names.map(to=>({to,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))
+    f.answers.push(told('바위가 쏟아진다.',rocks))
+    await f.send('playGm',{session:'s01'})
+    // 한 번에 18이라 두 번 맞아야 쓰러진다.
+    await f.send('playSay',{session:'s01',text:'버틴다'})
+    f.answers.push(told('또 쏟아져 숨이 멎어 간다.',rocks))
+    await f.send('playGm',{session:'s01'})
   }
   return f
 }
@@ -722,4 +734,130 @@ test('J 옛 원고 · 0.9.0 형식의 재료 연결도 시작한 회차와 회�
   f.answers.push({recap:'끝.',gmNext:'다음.',checks:[]})
   await f.send('recap',{session:'s01'})
   assert.deepEqual(f.latest().next[0].materials.map(m=>m.text),['검표소'])
+})
+
+// 준비된 칸 하나를 눈으로 지정한다. 적지 않은 눈은 가장 큰 값.
+const row=x=>[...(x['2d6']||[6,6]).map(v=>(v-1)/6+.01),...[4,6,8,10,12].map(n=>((x['d'+n]||n)-1)/n+.001)]
+
+test('J 호출 수 · 친구 판정·적의 피해는 한 응답에서 끝나고, 내 판정만 결과를 받아 한 번 더 부른다',async()=>{
+  const f=await fallen()
+  const {saved}=f
+  let from=0
+  const calls=()=>{const n=f.prompts.length-from;from=f.prompts.length;return n}
+  const say=async text=>f.send('playSay',{session:'s01',text})
+  const gm=async answer=>{f.answers.push(answer);await f.send('playGm',{session:'s01'})}
+  const club={to:'리안(하늘)',die:'d6',reason:'곤봉'}
+  const mine=async id=>{
+    await gm({say:'판정이야.',facts:[],move:{id,...(id==='defy'?{stat:'dex'}:{}),reason:'시도'}})
+    f.dice.push(0.5,0.5,0.5)
+    await f.send('playRoll',{session:'s01'})
+  }
+  const friend=async(answer,...rows)=>{
+    f.answers.push({say:'나도 해 볼게.'})
+    await f.send('playFriend',{session:'s01'})
+    f.dice.push(...rows.flatMap(row))
+    await gm(answer)
+    assert.deepEqual([saved().play.wait,saved().play.action],['me',null])
+  }
+  calls()
+  await say('안녕');await gm({say:'응.',facts:[]})
+  assert.equal(calls(),1)
+  await say('건넌다');await mine('defy');await gm({say:'건넜지만 등불이 기운다.',facts:[]})
+  assert.equal(calls(),2)
+  await say('벤다');await mine('hack');await gm(told('베었지만 곤봉이 온다.',[club]))
+  assert.equal(calls(),2)
+  await say('지나간다');await gm(told('곤봉이 날아든다.',[club]))
+  assert.equal(calls(),1)
+  await friend(x=>({say:'뛰어넘는다.',facts:[],check:checked(x,{id:'defy',stat:'dex',reason:'뛴다'})}))
+  assert.equal(calls(),2)
+  // 친구의 대결 5+3, 피해, 반격까지. 칸은 순서대로 하나씩 쓴다.
+  const pc=saved().started.pcs.find(p=>p.seat==='friend'),hp=saved().play.state.friend.hp,armor=saved().play.state.friend.armor
+  const base=8+pc.mods.str,tier=base>=10?'strong':'weak'
+  await friend(x=>({say:'베고, 스친다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),harm:strikes(x,[{to:'서리PC(서리)',die:'d6',reason:'반격'}],2)}),
+    {'2d6':[5,3]},{[pc.damage]:7},{d6:5})
+  assert.equal(calls(),2)
+  const done=saved().play.actions.at(-1)
+  assert.deepEqual([done.dice,done.total,done.tier,done.damage.roll,saved().play.state.friend.hp],[[5,3],base,tier,7,hp-Math.max(0,5-armor)])
+  assert.deepEqual(saved().play.dice.log.map(x=>[x.slot,x.formula]),[[0,'2d6'],[1,pc.damage],[2,'d6']])
+  // 친구의 상황 파악은 가까운 질문의 답까지. +1은 친구에게 남고, 쓰면 합에 들어간다.
+  await friend(x=>({say:'무언가 온다.',facts:[],check:checked(x,{id:'discern',reason:'살핀다',asked:[1]})}),{'2d6':[6,6]})
+  assert.equal(calls(),2)
+  assert.deepEqual([saved().play.effects.map(e=>e.seat),saved().play.actions.at(-1).unused],[['friend'],2])
+  assert.match(saved().play.feed.at(-2).text,/질문 · 곧 무슨 일이/)
+  await friend(x=>({say:'미끄러진다.',facts:[],check:checked(x,{id:'defy',stat:'dex',reason:'뛴다',forward:true})}),{'2d6':[1,1]})
+  assert.deepEqual([saved().play.actions.at(-1).bonus,saved().play.effects.filter(e=>!e.used).length,saved().play.xp.friend],[1,0,1])
+  // 다시 받으면 쓴 +1과 경험치도 되돌아갔다가 같은 눈으로 다시 정해진다.
+  f.answers.push(x=>({say:'또 미끄러진다.',facts:[],check:checked(x,{id:'defy',stat:'dex',reason:'뛴다'})}))
+  await f.send('playGm',{session:'s01',again:true})
+  assert.deepEqual([saved().play.actions.at(-1).dice,saved().play.effects.filter(e=>!e.used).length,saved().play.xp.friend],[[1,1],1,1])
+  assert.equal(saved().play.feed.filter(m=>m.roll?.pc&&m.roll.total<=5).length,1)
+})
+
+test('J 준비한 주사위 · 틀린 값은 저장하지 않고 맞는 값을 알려 주며, 실패해도 같은 눈이 남고 내 눈은 미리 보이지 않는다',async()=>{
+  const f=await fallen()
+  const {saved}=f
+  f.answers.push({say:'벤다.'})
+  await f.send('playFriend',{session:'s01'})
+  f.dice.push(...[{'2d6':[5,3]},{d10:7},{d6:5}].flatMap(row))
+  const good=x=>({say:'벤다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),harm:strikes(x,[{to:'서리PC',die:'d6',reason:'반격'}],2)})
+  const bad=change=>x=>{const v=good(x);change(v);return v}
+  // 공급자 오류여도 눈은 이미 저장돼 있다.
+  f.answers.push(Error('429 rate limit'))
+  const limited=await f.send('playGm',{session:'s01'},false)
+  assert.match(limited.error,/요청 한도/)
+  const rows=saved().play.dice.rows
+  assert.deepEqual([rows.length,rows[0]['2d6'],rows[2].d6],[8,[5,3],5])
+  const still=()=>[saved().play.state,saved().play.xp,saved().play.dice,saved().play.feed.length,saved().play.wait]
+  const before=still()
+  for(const [change,why] of [[v=>v.check.total++,/total=\d+, tier=/],[v=>{v.check.tier='miss'},/tier=/],[v=>v.check.damage--,/damage=7/],
+    [v=>{v.harm[0].roll=6},/roll=5/],[v=>v.harm[0].taken++,/taken=/],[v=>{v.harm[0].fallen=true},/fallen 없음/]]){
+    f.answers.push(bad(change),bad(change))
+    const no=await f.send('playGm',{session:'s01'},false)
+    assert.match(no.error,why)
+    assert.match(f.prompts.at(-1).at(-1).content,why)
+    assert.deepEqual(still(),before)
+  }
+  // 알려 준 값으로 고치면 그대로 통과한다.
+  f.answers.push(bad(v=>v.harm[0].taken++),good)
+  await f.send('playGm',{session:'s01'})
+  assert.deepEqual([saved().play.dice.used,saved().play.dice.rows],[3,rows])
+  // 차례가 끝난 뒤에만 준비한 칸이 화면에 간다. 친구와 회고에는 가지 않는다.
+  assert.equal(f.session('s01').play.dice.log.length,3)
+  f.answers.push({say:'숨을 고른다.'})
+  await f.send('playFriend',{session:'s01'})
+  assert.ok(!/"dice"|"d12"/.test(f.prompts.at(-1).at(-1).content))
+  assert.equal(f.session('s01').play.dice,undefined)
+  f.answers.push({say:'고요하다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  // 새 행동은 새 묶음. 내 차례의 GM 입력에는 2d6이 없고 check도 쓸 수 없다.
+  await f.send('playSay',{session:'s01',text:'벤다'})
+  assert.equal(saved().play.dice,undefined)
+  f.answers.push({say:'대결이야.',facts:[],check:{id:'hack',reason:'벤다',total:9,tier:'weak'}},{say:'대결이야.',facts:[],move:{id:'hack',reason:'벤다'}})
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.prompts.at(-1).at(-1).content,/친구 PC의 발언에 답할 때만/)
+  assert.ok(!/"2d6"/.test(f.prompts.at(-1).at(-2).content))
+  assert.equal(f.session('s01').play.dice,undefined)
+  f.dice.push(0,0)
+  await f.send('playRoll',{session:'s01'})
+  const kept=saved().play.dice.rows
+  f.answers.push(told('넘어진다.',[{to:'리안',die:'d4',reason:'돌바닥'}]))
+  await f.send('playGm',{session:'s01'})
+  assert.deepEqual([saved().play.dice.rows,saved().play.dice.used],[kept,1])
+})
+
+test('J 옛 회차 · 0.12에서 멈춘 친구 판정과 피해 묘사는 그 방식으로 끝난다',async()=>{
+  const f=await fallen()
+  const {saved}=f
+  // 친구 판정 카드가 열린 채 저장된 회차.
+  f.edit(c=>{const p=c.sessions[0].play;delete p.dice;p.action={id:'a900',move:'hack',label:'대결',who:'friend',stat:'str',statLabel:'근력',mod:1,reason:'벤다',stage:'roll'}})
+  f.dice.push(0.5,0.5,0.5)
+  await f.send('playRoll',{session:'s01'})
+  await f.gm('베었다.')
+  assert.equal(saved().play.actions.at(-1).who,'friend')
+  // 엔진이 이미 뺀 피해를 묘사할 차례인 회차.
+  f.edit(c=>{const p=c.sessions[0].play;p.state.me.hp=0;p.wait='gm';p.pending={kind:'harm',from:'me',harm:[{seat:'me',die:'d6',roll:4,bonus:0,armor:1,taken:3,from:3,to:0,max:19,reason:'곤봉'}]}})
+  f.answers.push({say:'곤봉이 또 온다.',facts:[],harm:[{to:'리안',die:'d4',roll:1,taken:0,reason:'곤봉'}]},{say:'리안이 쓰러진다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.prompts.at(-1).at(-2).content,/"fallen":true/)
+  assert.deepEqual([saved().play.state.me.hp,saved().play.action.move],[0,'lastBreath'])
 })

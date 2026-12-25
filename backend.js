@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {playMoves,liveSession,startSession,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -329,8 +329,11 @@ export function start(api,{random=Math.random}={}){
         pausedCheck(s)
         if(p.again===true)undoGm(s)
         check(s.play.wait==='gm','GM이 답할 차례가 아니에요.')
+        // Dice are on file before the request leaves. An undone reply is not
+        // saved here: if the new one fails, the old one must stay.
+        if(readyDice(s,random)&&p.again!==true)await api.userStorage.setJson(path(id),db,{userId:user,indent:0})
         const reply=await model('play',c.gm,gmInput(c,s),data=>parseGm(c,s,data))
-        applyGm(c,s,reply,random)
+        applyGm(c,s,reply)
         break
       }
       case 'playFriend': {

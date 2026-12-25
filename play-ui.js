@@ -38,6 +38,8 @@ export const playCss=`
 .tt-table .tt-judge{padding:10px 12px;border:1px solid #947244;border-radius:12px;background:#22362e}
 .tt-table .tt-judge h4{margin:0 0 4px;color:#f4ce89}
 .tt-table .tt-judge .tt-terms{margin:6px 0;padding:6px 10px;border-left:3px solid #efce8e;white-space:pre-wrap}
+.tt-table .tt-play-dice ol{margin:4px 0;padding-left:22px;font-size:13px;font-variant-numeric:tabular-nums}
+.tt-table .tt-play-dice .tt-unused{opacity:.6}
 .tt-table .tt-judge ul{margin:6px 0;padding-left:18px}
 .tt-table .tt-judge li{margin:2px 0}
 @keyframes tt-tumble{0%{transform:rotate(-14deg) translateY(0)}50%{transform:rotate(9deg) translateY(-6px)}100%{transform:rotate(16deg) translateY(0)}}
@@ -240,6 +242,10 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   main.append(chat)
   feed.scrollTop=feed.scrollHeight
 
+  // A friend's roll arrives with all that came of it. The numbers beside the
+  // record stay as they were until the dice have landed.
+  if(!show)state.settled={id:s.id,state:play.state,xp:play.xp,facts:play.facts,effects:play.effects}
+  const seen=show&&state.settled?.id===s.id?{...play,...state.settled}:play
   const box=el('section',null,'tt-play-state')
   side.append(box)
   box.append(el('h3','지금 테이블'))
@@ -253,16 +259,16 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
       (a.asks?'질문 '+(a.asks-a.asked.length)+'개 남음':tier)+(a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')))
     if(['roll','choose','deal'].includes(a.stage))box.append(el('small','판정 카드는 진행 칸 아래에 있어요.'))
   }
-  if(play.facts.length){
+  if(seen.facts.length){
     box.append(el('h4','확정된 사실'))
     const ul=el('ul',null,'tt-facts')
-    for(const f of play.facts)ul.append(el('li',f.text))
+    for(const f of seen.facts)ul.append(el('li',f.text))
     box.append(ul)
   }
-  if(play.effects.length&&!a)box.append(el('small','남은 보너스 · '+play.effects.map(e=>names[e.seat]+' '+e.text).join(', ')))
+  if(seen.effects.length&&!a)box.append(el('small','남은 보너스 · '+seen.effects.map(e=>names[e.seat]+' '+e.text).join(', ')))
   // Corrections keep the dice: fix a modifier or void a move, with a reason.
   const fixable=[...play.actions,...(a?.stage==='choose'?[a]:[])]
-  if(fixable.length&&play.wait==='me'&&!play.paused){
+  if(fixable.length&&play.wait==='me'&&!play.paused&&!show){
     const d=el('details',null,'tt-play-fix')
     d.open=!!state.fixing
     d.ontoggle=()=>{state.fixing=d.open}
@@ -278,9 +284,10 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     d.append(el('small','결과는 테이블 기록에 이유와 함께 남고 GM에게도 전해져요. 다시 굴리지 않아요.'))
     box.append(d)
   }
-  const xp=Object.entries(play.xp||{})
+  if(!show)diceNote(play,box,el)
+  const xp=Object.entries(seen.xp||{})
   if(xp.length)box.append(el('small','경험치 · '+xp.map(([seat,n])=>names[seat]+' '+n).join(', ')))
-  pcStatePanel(play,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','choose','deal','answer','result','miss'].includes(a.stage))&&!show})
+  pcStatePanel(seen,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','choose','deal','answer','result','miss'].includes(a.stage))&&!show})
   for(const pc of play.pcs){
     const d=el('details')
     d.append(el('summary',(pc.sheet.name||'PC')+' · '+pc.player+(pc.growth?' · 레벨 '+pc.growth.level:'')))
@@ -291,6 +298,21 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     box.append(d)
   }
   box.append(el('small','시작할 때의 시트예요. 그 뒤 고친 시트는 다음 회차에 쓰여요.'))
+}
+
+// The dice prepared for the last reply, spent or not, so the table can see
+// that a roll was neither skipped nor swapped. Shown after the turn only.
+function diceNote(play,box,el){
+  if(!play.dice?.rows.length)return
+  const d=el('details',null,'tt-play-dice'),{rows,log}=play.dice
+  d.append(el('summary','미리 굴린 주사위 · '+rows.length+'칸 중 '+log.length+'칸 씀'))
+  const list=el('ol')
+  for(const [i,row] of rows.entries()){
+    const used=log.find(x=>x.slot===i),face=k=>k==='2d6'?row[k].join(' + '):row[k]
+    list.append(el('li',used?used.formula+' → '+face(used.formula)+' · '+used.label:'쓰지 않음 · '+Object.keys(row).map(k=>k+' '+face(k)).join(', '),used?'':'tt-unused'))
+  }
+  d.append(list,el('small','친구 PC의 판정과 PC가 받는 피해에 앞 칸부터 써요. 내 판정은 여기서 쓰지 않아요. 다음 행동 때 새로 굴려요.'))
+  box.append(d)
 }
 
 // The sheet values the engine keeps, always in view: HP, armor, damage,

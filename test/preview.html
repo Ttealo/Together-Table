@@ -22,6 +22,14 @@ function reply(messages){
   // 가짜 진행: 첫 발언 → 살피면 상황 파악 → 질문 답 → 테이블 이야기 → 회고.
   if(sys.includes('이번 회차를 진행하는 GM이다.')){
     const k=last.task.kind
+    // 준비된 눈을 앞에서부터 읽어 피해를 계산한다.
+    let slot=0
+    const strike=(p,die,reason,x={})=>{
+      const roll=last.dice[slot++][die],taken=Math.max(0,roll+(x.bonus||0)-(x.ignoreArmor?0:p.state.armor))
+      return {to:p.pc,die,roll,taken,reason,...x,...(taken>=parseInt(p.state.hp)?{fallen:true}:{})}
+    }
+    const hurt=h=>h.fallen?h.to+'가 쓰러진다.':h.taken?h.reason+'가 '+h.to+'의 어깨를 스친다.':h.reason+'가 '+h.to+'의 갑옷에 막힌다.'
+    const actor=last.pcs.find(p=>p.pc===(last.task.from||last.action?.who))||last.pcs[0]
     if(k==='opening')return {say:'두 번째 막배가 나루에 닿는다. '+(last.firstQuestion||'무엇이 보여?'),facts:['막배가 두 번 나루에 닿았다.']}
     if(k==='harm')return {say:last.task.harm.map(h=>h.blocked?'검표원의 곤봉이 '+h.pc+'의 갑옷에 막혀 튕겨 나간다.':h.fallen?h.pc+'가 쓰러진다.':'검표원의 곤봉이 '+h.pc+'의 어깨를 스친다.').join(' ')+' 어떻게 할래?',facts:[]}
     if(k==='table')return {say:'그건 진행자로서 답할게. 판정은 그대로야.',facts:[]}
@@ -31,16 +39,27 @@ function reply(messages){
     if(last.action?.move==='마지막 숨')return {say:last.action.outcome||'숨이 멎는다.',facts:[]}
     if(k==='result'&&last.action?.tier==='miss')return {say:'물이 발목까지 차오른다. 어떻게 할래?',facts:['나루에 물이 차오른다.']}
     if(k==='result')return {say:(last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome)+(last.action.damage?' 피해 '+last.action.damage+'.':''),facts:[],
-      ...(last.action.tier==='weak'?{say:'해내긴 했는데 검표원이 곤봉을 치켜든다.',harm:[{to:last.task.from||last.pcs[0].pc,die:'d6',reason:'검표원의 반격'}],changes:[{to:last.pcs[0].pc,kind:'coin',amount:-3,reason:'떨어뜨린 동전'}]}:{}),
+      ...(last.action.tier==='weak'?(h=>({say:'해내긴 했는데 검표원이 곤봉을 휘두른다. '+hurt(h)+' 어떻게 할래?',harm:[h]}))(strike(actor,'d6','검표원의 곤봉')):{}),
+      ...(last.action.tier==='weak'?{changes:[{to:last.pcs[0].pc,kind:'coin',amount:-3,reason:'떨어뜨린 동전'}]}:{}),
       ...(last.action.damage?{note:'엔진이 굴린 피해 '+last.action.damage+'를 반영했어요.'}:{})}
     const text=last.recent.at(-1)?.text||''
-    if(/바위/.test(text)&&last.moves.length)return {say:'머리 위에서 바위가 무너져 내린다.',facts:[],harm:last.pcs.slice(0,2).map(p=>({to:p.pc,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))}
+    if(/바위/.test(text)&&last.moves.length){
+      const harm=last.pcs.slice(0,2).map(p=>strike(p,'d12','바위',{bonus:6,ignoreArmor:true}))
+      return {say:'머리 위에서 바위가 무너져 내린다. '+harm.map(hurt).join(' '),facts:[],harm}
+    }
+    // 친구의 공격은 판정·피해·반격까지 한 번에 끝낸다.
+    if(last.roller&&/칼|공격|휘두/.test(text)){
+      const [x,y]=last.dice[slot++]['2d6'].match(/\d+/g).map(Number),total=x+y+last.roller.mods.str,tier=total>=10?'strong':total>=7?'weak':'miss'
+      const check={id:'hack',reason:'검표원을 공격한다',total,tier,...(tier==='miss'?{}:{damage:last.dice[slot++][last.roller.damage]})}
+      const harm=tier==='strong'?[]:[strike(actor,'d6','검표원의 곤봉')]
+      return {say:(tier==='miss'?'칼이 허공을 가른다. ':'칼이 검표원의 팔을 벤다. ')+harm.map(hurt).join(' ')+' 리안, 어떻게 할래?',facts:[],check,harm}
+    }
     if(/칼|공격|휘두/.test(text)&&last.moves.length)return {say:'검표원에게 칼을 휘두르는 거지? 대결이야.',facts:[],move:{id:'hack',reason:'검표원을 공격한다'}}
     if(/뛰|건너|피한/.test(text)&&last.moves.length)return {say:'무너지는 다리를 건너는 거지? 재빠르게라면 위험 무릅쓰기, 민첩성이야.',facts:[],move:{id:'defy',stat:'dex',reason:'무너지는 다리를 뛰어 건넌다'}}
     if(/살|비교|본다|봐/.test(text)&&last.moves.length)return {say:'꼼꼼히 살피는 거지? 상황 파악으로 볼게.',facts:[],move:{id:'discern',reason:'두 배를 비교해 살핀다'}}
     return {say:'낯선 아이가 표를 꼭 쥐고 너를 본다. 어떻게 할래?',facts:['낯선 아이가 표를 쥐고 있다.']}
   }
-  if(sys.includes('이번 회차에서 you.sheet의 PC를 연기한다'))return last.deal?{say:'이름쯤은 줄게. 돌려보내 줘.',deal:'accept'}: {say:last.recent.some(x=>x.role==='me'&&/칼|검표원/.test(x.text))?'서리PC도 검표원에게 칼을 휘두르려 한다.':'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
+  if(sys.includes('이번 회차에서 you.sheet의 PC를 연기한다'))return last.deal?{say:'이름쯤은 줄게. 돌려보내 줘.',deal:'accept'}: {say:last.recent.some(x=>/칼|검표원/.test(x.text))?'서리PC도 검표원에게 칼을 휘두르려 한다.':'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
   if(sys.includes('마친 회차를 정리하는 GM이다.'))return {recap:'리안은 낯선 아이를 만났고 두 번째 배에 난간이 없음을 알았다.',gmNext:'구출안 보류',
     checks:last.next.filter(x=>/언니|구하/.test(x.opening)).map(x=>({target:'session.'+x.id+'.opening',why:'1회차에서 언니 대신 낯선 아이를 만났어요.'}))}
   if(sys.includes('이번 모임의 GM이다.'))return {text:'잠긴 서고의 안쪽에서 종이 울린다. 종을 조사할 때만 관리인이 숨긴 편지를 꺼낸다.'}
