@@ -960,15 +960,20 @@ test('J 쓰러진 PC · 말하기와 차례 넘기기를 막고, 다음 회차�
 
   // 친구는 새 PC로. 이름과 직업이 같아도 새 수치로 시작한다.
   await f.send('afterFall',{seat:'friend',after:'new'})
+  f.edit(c=>Object.assign(c.sessions[0].close,{recap:'다리에서 둘이 쓰러졌다.',gmNext:secret}))
   f.answers.push({...f.kit.visible(character(f.kit,'전사','서리PC')),reason:'쌍둥이가 왔어.'})
   await f.send('friend',{again:true})
+  // 친구는 공개 회고와 쓰러진 이전 PC를 알고, GM 메모는 받지 않는다.
+  const asked=JSON.stringify(f.prompts.at(-1))
+  assert.deepEqual([f.latest().instead,f.latest().previous[0].recap,asked.includes(secret)],['서리PC','다리에서 둘이 쓰러졌다.',false])
   assert.equal(f.stored().friendState,undefined)
   await f.send('startSession',{focus:'s02'})
   const s=f.stored().sessions.find(s=>s.id==='s02'),{me,friend}=s.play.state
   assert.deepEqual([me.hp,me.down,friend.hp,friend.down],[1,false,friend.maxHp,false])
   assert.deepEqual([me.coin,me.items,f.stored().progress.xp],[before.state.coin,before.state.items,before.xp])
   assert.equal(f.stored().progress.after,undefined)
-  assert.equal(s.play.feed.filter(m=>m.change).map(m=>m.text).join(),'리안 · 지난 회차에 쓰러졌다가 구조됨 · HP 1로 시작')
+  assert.equal(s.play.feed.filter(m=>m.change).map(m=>m.text).join(),'리안 · 지난 회차에 쓰러졌다가 구조됨 · HP 1로 시작,서리PC · 쓰러진 서리PC 대신 새로 합류함')
+  assert.deepEqual(f.stored().joined,{})
   // GM은 첫 장면에서 구조된 PC를 안다. 다시 받아도 같다.
   f.answers.push({say:'눈을 뜨니 검표소야.',facts:[]},{say:'누가 널 업고 왔어.',facts:[]})
   await f.send('playGm',{session:'s02'})
@@ -976,6 +981,15 @@ test('J 쓰러진 PC · 말하기와 차례 넘기기를 막고, 다음 회차�
   await f.send('playGm',{session:'s02',again:true})
   assert.deepEqual(f.latest().task.rescued,['리안(하늘)'])
   assert.equal(f.latest().pcs[0].state.hp,'1/19')
+  // 누구 대신 합류했는지는 회차 내내 GM과 친구에게 간다.
+  const joined=[{pc:'서리PC(서리)',instead:'서리PC'}]
+  assert.deepEqual(f.latest().joined,joined)
+  await f.send('playSay',{session:'s02',text:'넌 누구야?'})
+  f.answers.push({say:'다들 널 본다.',facts:[]},{say:'새로 왔어.'})
+  await f.send('playGm',{session:'s02'})
+  assert.deepEqual([f.latest().joined,f.latest().task.rescued],[joined,undefined])
+  await f.send('playFriend',{session:'s02'})
+  assert.deepEqual(f.latest().joined,joined)
 })
 
 test('J 쓰러진 PC · 새 시트가 승인되면 레벨과 수치가 새로 시작하고, 쉬는 친구는 고르지 않아도 된다',async()=>{
@@ -998,6 +1012,6 @@ test('J 쓰러진 PC · 새 시트가 승인되면 레벨과 수치가 새로 �
   assert.equal(f.stored().progress,undefined)
   await f.send('startSession',{focus:'s02',friend:false})
   const s=f.stored().sessions.find(s=>s.id==='s02')
-  assert.deepEqual([s.play.state.me.hp,s.play.state.me.down,s.play.pending,s.play.feed],[19,false,{kind:'opening'},[]])
+  assert.deepEqual([s.play.state.me.hp,s.play.state.me.down,s.play.pending,s.play.feed.map(m=>m.text)],[19,false,{kind:'opening'},['리안 · 쓰러진 리안 대신 새로 합류함']])
   assert.equal(f.stored().friendState.state.down,true)
 })

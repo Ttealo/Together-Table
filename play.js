@@ -91,10 +91,19 @@ export function chooseAfterFall(c,p){
   kept.after=p.after
 }
 // A new sheet took the seat: the fallen PC's level, HP and goods end here,
-// even when the new PC has the same name and job.
+// even when the new PC has the same name and job. Whose place it takes waits
+// in c.joined for the next session, where the GM introduces the new PC.
 export function seatRenewed(c,seat){
-  const key=seat==='me'?'progress':'friendState'
-  if(c[key]?.after==='new')delete c[key]
+  const key=seat==='me'?'progress':'friendState',kept=c[key],name=fellBefore(c,seat)
+  if(!kept)return
+  if(name&&(kept.after==='new'||kept.pc!==pcKey(seat==='me'?c.approved:c.friend)))c.joined={...c.joined,[seat]:name}
+  else if(c.joined)delete c.joined[seat]
+  if(kept.after==='new')delete c[key]
+}
+// The PC that last held this seat, if it ended fallen.
+export function fellBefore(c,seat){
+  const kept=seat==='me'?c.progress:c.friendState
+  return kept?.state?.down?kept.pc.slice(0,kept.pc.lastIndexOf('|')):undefined
 }
 const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
 
@@ -151,6 +160,13 @@ export function startSession(c,focus,withFriend=true){
     delete fallRecord(c,seat).after
   }
   if(fell.length)s.play.pending.rescued=fell.map(x=>pcLabel(pcs.find(p=>p.seat===x.seat)))
+  // The replaced PC stays named for the whole session, so nobody forgets it.
+  const joined=pcs.filter(p=>c.joined?.[p.seat])
+  if(joined.length)s.started.joined=joined.map(p=>({pc:pcLabel(p),instead:c.joined[p.seat]}))
+  for(const {seat} of joined){
+    engineLine(s,seat,{kind:'join',text:'쓰러진 '+c.joined[seat]+' 대신 새로 합류함'})
+    delete c.joined[seat]
+  }
   return s
 }
 // Sessions started before the engine kept state get one from the sheets.
@@ -383,7 +399,7 @@ export function gmInput(c,s){
   // After harm, the GM gets what the engine rolled and tells it from there.
   if(harm)task.harm=harm.map(({seat,die,roll,bonus,armor,taken,from:hpFrom,to,max,reason})=>({pc:who[seat],die,roll,
     ...(bonus?{bonus}:{}),armor,taken,hp:hpFrom+' → '+to+' / '+max,...(to===0?{fallen:true}:{}),...(taken===0?{blocked:true}:{}),reason}))
-  return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),opening:started.opening,firstQuestion:started.firstQuestion,
+  return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),...(started.joined?{joined:started.joined}:{}),opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
     task:{...task,...(['reply','table','harm'].includes(task.kind)?{from:who[from||'me']}:{}),allowed:gmKeys(s)},moves:play.pending.kind==='reply'?moves:[],
@@ -609,7 +625,7 @@ export function friendInput(c,s){
   const {play,started}=s
   const pcs=namedPcs(s),mine=pcLabel(started.pcs.find(p=>p.seat==='friend'))
   return {session:focusLabel(c,s.id),rule:started.rule,you:pcs.find(p=>p.pc===mine),
-    party:pcs.filter(p=>p.pc!==mine),opening:started.opening,previous:previousSessions(c,s.id,false),
+    party:pcs.filter(p=>p.pc!==mine),...(started.joined?{joined:started.joined}:{}),opening:started.opening,previous:previousSessions(c,s.id,false),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
     ...(friendDeal(play)?{deal:{move:play.action.label,terms:play.action.terms,accept:'HP 1로 버틴다',refuse:'쓰러진다'}}:{})}
 }

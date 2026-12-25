@@ -1520,10 +1520,19 @@ export function chooseAfterFall(c,p){
   kept.after=p.after
 }
 // A new sheet took the seat: the fallen PC's level, HP and goods end here,
-// even when the new PC has the same name and job.
+// even when the new PC has the same name and job. Whose place it takes waits
+// in c.joined for the next session, where the GM introduces the new PC.
 export function seatRenewed(c,seat){
-  const key=seat==='me'?'progress':'friendState'
-  if(c[key]?.after==='new')delete c[key]
+  const key=seat==='me'?'progress':'friendState',kept=c[key],name=fellBefore(c,seat)
+  if(!kept)return
+  if(name&&(kept.after==='new'||kept.pc!==pcKey(seat==='me'?c.approved:c.friend)))c.joined={...c.joined,[seat]:name}
+  else if(c.joined)delete c.joined[seat]
+  if(kept.after==='new')delete c[key]
+}
+// The PC that last held this seat, if it ended fallen.
+export function fellBefore(c,seat){
+  const kept=seat==='me'?c.progress:c.friendState
+  return kept?.state?.down?kept.pc.slice(0,kept.pc.lastIndexOf('|')):undefined
 }
 const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
 
@@ -1580,6 +1589,13 @@ export function startSession(c,focus,withFriend=true){
     delete fallRecord(c,seat).after
   }
   if(fell.length)s.play.pending.rescued=fell.map(x=>pcLabel(pcs.find(p=>p.seat===x.seat)))
+  // The replaced PC stays named for the whole session, so nobody forgets it.
+  const joined=pcs.filter(p=>c.joined?.[p.seat])
+  if(joined.length)s.started.joined=joined.map(p=>({pc:pcLabel(p),instead:c.joined[p.seat]}))
+  for(const {seat} of joined){
+    engineLine(s,seat,{kind:'join',text:'쓰러진 '+c.joined[seat]+' 대신 새로 합류함'})
+    delete c.joined[seat]
+  }
   return s
 }
 // Sessions started before the engine kept state get one from the sheets.
@@ -1812,7 +1828,7 @@ export function gmInput(c,s){
   // After harm, the GM gets what the engine rolled and tells it from there.
   if(harm)task.harm=harm.map(({seat,die,roll,bonus,armor,taken,from:hpFrom,to,max,reason})=>({pc:who[seat],die,roll,
     ...(bonus?{bonus}:{}),armor,taken,hp:hpFrom+' → '+to+' / '+max,...(to===0?{fallen:true}:{}),...(taken===0?{blocked:true}:{}),reason}))
-  return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),opening:started.opening,firstQuestion:started.firstQuestion,
+  return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),...(started.joined?{joined:started.joined}:{}),opening:started.opening,firstQuestion:started.firstQuestion,
     materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
     task:{...task,...(['reply','table','harm'].includes(task.kind)?{from:who[from||'me']}:{}),allowed:gmKeys(s)},moves:play.pending.kind==='reply'?moves:[],
@@ -2038,7 +2054,7 @@ export function friendInput(c,s){
   const {play,started}=s
   const pcs=namedPcs(s),mine=pcLabel(started.pcs.find(p=>p.seat==='friend'))
   return {session:focusLabel(c,s.id),rule:started.rule,you:pcs.find(p=>p.pc===mine),
-    party:pcs.filter(p=>p.pc!==mine),opening:started.opening,previous:previousSessions(c,s.id,false),
+    party:pcs.filter(p=>p.pc!==mine),...(started.joined?{joined:started.joined}:{}),opening:started.opening,previous:previousSessions(c,s.id,false),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
     ...(friendDeal(play)?{deal:{move:play.action.label,terms:play.action.terms,accept:'HP 1로 버틴다',refuse:'쓰러진다'}}:{})}
 }
@@ -3229,6 +3245,7 @@ GM=NPC + 세계 + 환경 + 사건 + 정보 + 행동의 바깥 결과
 흐름=최신 입력 → 대상 확인 → 그 행동·말의 즉시 결과 → 장면 갱신 → 관련 있을 때만 세계 진행
 opening=opening의 장면을 보여 주고 firstQuestion을 너의 말투로 묻는다. 판정을 요청하지 않는다. firstQuestion이 비었으면 지금 보이는 상황부터 묻는다.
   task.rescued의 PC는 지난 회차에 쓰러졌다가 구조되어 살아 있다. 누가 어떻게 구했는지 첫 장면에 짧게 담는다. 몸은 겨우 버티는 상태다. 다 나았거나 죽었다고 쓰지 않는다.
+  joined의 pc는 이번 회차에 처음 합류한 다른 인물이고, instead는 지난 회차에 쓰러져 더는 함께하지 않는 PC다. 첫 장면에서 pc가 왜 이 자리에 있는지 sheet에 맞게 짧게 소개한다. pc의 대사나 행동은 쓰지 않는다. instead는 쓰러졌다는 것까지만 말하고, 지금 어디 있는지, 살았는지는 아직 모르는 일로 둔다(치료소로 옮겨졌다, 숨졌다 같은 말을 쓰지 않는다).
 reply=방금 발언에 반응한다. 행동 → 바깥 결과 / 대사 → 듣는 NPC의 반응 / 관찰 → 지각할 수 있는 정보 / 이동 → 도착과 환경 / 질문 → 알 수 있는 답이나 단서. 의도가 불분명하면 한 가지만 되묻는다.
 answer=action에서 고른 질문 task.question에 장면 안의 정보로 정직하게 답한다.
 result=엔진이 굴린 결과를 이야기로 옮긴다. <judgment>를 따른다.
@@ -3274,6 +3291,7 @@ pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armo
 - hp가 0이 되면 엔진이 마지막 숨을 연다. 너는 그 판정을 요청하지 않고, 결과가 오면 그대로 이야기로 옮긴다. 두 PC가 함께 쓰러졌으면 엔진이 한 명씩 연다. 아직 굴리지 않은 PC의 생사는 쓰지 않는다.
   action.deal=조건 제시 → 죽음이 내미는 거래의 조건 하나를 구체적으로 말하고 답을 기다린다. 살아났다고도 죽었다고도 쓰지 않는다. harm과 changes를 쓰지 않는다.
   action.deal=받아들임 → 조건을 치르고 HP 1로 돌아오는 장면. HP는 이미 엔진이 올렸다. / action.deal=거절 → 거래를 물리치고 쓰러지는 장면. 조건은 치르지 않는다.
+- joined의 instead는 previous에 나온 대로 실제로 함께했던 PC다. 없던 사람처럼 쓰지 않는다. 그 뒤의 생사와 행방은 facts로 확정되기 전까지 단정하지 않는다.
 - down이 있는 PC는 쓰러져 말하거나 행동하지 못한다. 그 PC에게 묻지 않고 서 있는 PC에게 묻는다. 모든 PC가 down이면 아무에게도 묻지 않고, 쓰러진 자리에서 장면을 닫는다.
 </state>
 
@@ -3361,6 +3379,7 @@ drop_if=이 안을 버릴 조건
 {"text":"3000자 이내 GM 원고"}`,
   friend:`너는 이번 모임에서 PC를 직접 만들 참가자다. 네가 연기해 보고 싶은 인물을 골라라. 평소 너와 달라도 된다.
 공개된 동료와 어울릴 지점을 찾되 동료가 이미 동의했다고 쓰지 않는다. 공개해도 되는 설정만 쓴다.
+previous가 있으면 이미 진행 중인 모험에 새로 합류하는 PC다. previous의 사실을 바탕으로, 소개·동기·인연을 지금 시점에 맞춘다. 동기(motive)는 가장 최근 회차의 recap과 facts에 나온 구체적인 사건·장소·물건 하나를 짚어, 그 뒤에 남은 일을 좇는 이유로 쓴다. campaign의 첫 소문이나 이미 밝혀진 일을 이제 확인하러 왔다고 쓰지 않는다. 그 자리에 있었거나 비밀을 안다고 쓰지 않는다. instead는 지난 회차에 쓰러진 네 이전 PC다. 이름과 성격이 다른 새 인물로 만들고, instead의 생사는 정하지 않는다.
 제공된 룰과 시트의 output에 적힌 키만 사용한다. required는 필수다. scores가 있으면 조건에 맞춰 모두 배분하고, options가 있으면 제시된 조합만 쓴다.
 중복 금지 항목에서 unavailable에 있는 값은 피한다. 선택하지 않은 글 칸에는 빈 문자열을 넣는다. 계산 결과는 출력하지 않는다.
 start가 있으면 고른 직업의 start.jobs에 맞춰 picks를 완성한다. 직접 입력하는 필수 값도 빠뜨리지 않는다. 자동 지급은 적지 않는다.
@@ -3884,6 +3903,11 @@ export function start(api,{random=Math.random}={}){
         const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
         const unavailable=Object.fromEntries(kit.rule.unique.map(k=>[k,occupied.map(s=>s[k])]))
         const context={other:visible(c.approved),unavailable}
+        // A PC made mid-campaign knows what the table knows: public recaps
+        // and facts, and whose place it takes.
+        const previous=previousSessions(c,undefined,false),instead=fellBefore(c,'friend')||c.joined?.friend
+        if(previous.length)context.previous=previous
+        if(instead)context.instead=instead
         if(kit.start&&context.other)context.otherStarting=kit.start.lines(context.other)
         const r=await model('friend',c.player,context,data=>{
           let pc=read(visible(data))

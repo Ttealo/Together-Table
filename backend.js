@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {playMoves,liveSession,startSession,chooseAfterFall,seatRenewed,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,chooseAfterFall,seatRenewed,fellBefore,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -456,6 +456,11 @@ export function start(api,{random=Math.random}={}){
         const occupied=[c.approved,...(['제출','보완 요청'].includes(c.status)?[c.draft]:[])].filter(Boolean)
         const unavailable=Object.fromEntries(kit.rule.unique.map(k=>[k,occupied.map(s=>s[k])]))
         const context={other:visible(c.approved),unavailable}
+        // A PC made mid-campaign knows what the table knows: public recaps
+        // and facts, and whose place it takes.
+        const previous=previousSessions(c,undefined,false),instead=fellBefore(c,'friend')||c.joined?.friend
+        if(previous.length)context.previous=previous
+        if(instead)context.instead=instead
         if(kit.start&&context.other)context.otherStarting=kit.start.lines(context.other)
         const r=await model('friend',c.player,context,data=>{
           let pc=read(visible(data))
