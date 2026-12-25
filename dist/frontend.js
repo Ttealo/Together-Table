@@ -1501,6 +1501,30 @@ export function growthOf(c){
   const g=c.progress
   return g&&g.pc===pcKey(c.approved)?g:null
 }
+// PCs that ended their last session fallen (마지막 숨 lost). Each needs a
+// choice before the next start: 'rescue' keeps the PC at 1 HP, 'new' waits
+// for another sheet. The choice sits beside the record and can be changed.
+const fallRecord=(c,seat)=>{
+  const [kept,sheet]=seat==='me'?[c.progress,c.approved]:[c.friendState,c.friend]
+  return sheet&&kept?.state?.down&&kept.pc===pcKey(sheet)?kept:null
+}
+export const fallenPcs=c=>['me','friend'].flatMap(seat=>{
+  const kept=fallRecord(c,seat)
+  return kept?[{seat,name:(seat==='me'?c.approved:c.friend).name,after:kept.after||null}]:[]
+})
+export function chooseAfterFall(c,p){
+  playCheck(!liveSession(c),'진행 중인 회차를 마친 뒤 고를 수 있어요.')
+  playCheck(['rescue','new'].includes(p.after),'구조와 새 PC 중에서 골라 주세요.')
+  const kept=['me','friend'].includes(p.seat)&&fallRecord(c,p.seat)
+  playCheck(kept,'쓰러진 PC가 아니에요.')
+  kept.after=p.after
+}
+// A new sheet took the seat: the fallen PC's level, HP and goods end here,
+// even when the new PC has the same name and job.
+export function seatRenewed(c,seat){
+  const key=seat==='me'?'progress':'friendState'
+  if(c[key]?.after==='new')delete c[key]
+}
 const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
 
 // What the session used when it started. Later sheet, friend or manuscript
@@ -1514,6 +1538,11 @@ export function startSession(c,focus,withFriend=true){
   const kit=sheetKit(c.build)
   const pcs=[{seat:'me',player:c.me.name,sheet:kit.visible(c.approved)}]
   if(c.player&&c.friend&&withFriend!==false)pcs.push({seat:'friend',player:c.player.name,sheet:kit.visible(c.friend)})
+  const fell=fallenPcs(c).filter(x=>pcs.some(p=>p.seat===x.seat))
+  for(const x of fell){
+    playCheck(x.after,x.name+' · 지난 회차에 쓰러졌어요. 구조할지 새 PC로 바꿀지 먼저 골라 주세요.')
+    playCheck(x.after==='rescue',x.name+' · 대신 나올 새 PC의 시트가 아직 없어요. 새 시트를 '+(x.seat==='me'?'승인받거나':'받거나')+' 구조로 바꿔 주세요.')
+  }
   const growth=growthOf(c)
   for(const pc of pcs){
     const g=pc.seat==='me'?growth:null
@@ -1542,6 +1571,15 @@ export function startSession(c,focus,withFriend=true){
     const g=pc.seat==='me'?growth:null
     return [pc.seat,carryState(pcStateFrom(kit,pc.sheet,statBonus(g,'con'),statBonus(g,'str')),saved[pc.seat])]
   }).filter(([,v])=>v))
+  // The rescue itself is the GM's to tell, in the opening it was going to write.
+  for(const {seat} of fell){
+    const st=s.play.state[seat]
+    st.hp=Math.max(1,st.hp)
+    st.down=false
+    engineLine(s,seat,{kind:'rescue',text:'지난 회차에 쓰러졌다가 구조됨 · HP '+st.hp+'로 시작'})
+    delete fallRecord(c,seat).after
+  }
+  if(fell.length)s.play.pending.rescued=fell.map(x=>pcLabel(pcs.find(p=>p.seat===x.seat)))
   return s
 }
 // Sessions started before the engine kept state get one from the sheets.
@@ -1573,6 +1611,7 @@ export function playSay(c,p){
   const s=playSession(c,p.session),{play}=s
   playCheck(play.wait==='me','GM의 응답을 기다리는 중이에요.')
   const table=p.table===true
+  playCheck(table||!stateOf(s).me?.down,'내 PC가 쓰러져 있어 말하거나 행동할 수 없어요. 테이블 이야기는 할 수 있어요.')
   playCheck(table||!['roll','choose','deal'].includes(play.action?.stage),'판정을 먼저 마무리해 주세요. 테이블 이야기는 할 수 있어요.')
   addFeed(play,{role:'me',text:playText(p.text,1000,'발언'),...(table?{table:true}:{})})
   play.wait='gm'
@@ -2024,6 +2063,7 @@ export function friendTurn(c,s,{say,deal}){
 export function friendCheck(s){
   playCheck(s.play.wait==='me'&&(!actionOpen(s.play.action)||friendDeal(s.play)),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
+  playCheck(!stateOf(s).friend?.down,'친구 PC가 쓰러져 있어 차례를 넘길 수 없어요.')
 }
 
 // Closing keeps the facts and settlement whether or not a recap follows.
@@ -3809,11 +3849,14 @@ export const scenarioCss=`
 .tt-table .tt-story .tt-lead{font-size:14px;padding:9px 12px;border-left:2px solid #8fba99;background:#162e26;margin:10px 0}
 .tt-table .tt-story .tt-gm{padding:12px;border:1px solid #796545;border-radius:9px;background:#242d24}
 .tt-table .tt-story .tt-gm textarea{min-height:145px}
+.tt-table .tt-story .tt-fallen{margin:10px 0;padding:10px 12px;border:1px solid #8a5a4e;border-radius:9px;background:#2d2624}
+.tt-table .tt-story .tt-fallen h4{margin:0 0 4px;color:#f39a8a}
+.tt-table .tt-story .tt-fallen small{display:block}
 `
 
 // Public inputs keep just the changed fields across page/room renders. The
 // separate GM editor is never collected by a public save or reflection.
-export function storyDocument(c,state,side,{el,field,button,send,render,confirm}){
+export function storyDocument(c,state,side,{el,field,button,send,render,confirm,openPage}){
   const {sessions,scenario}=c.sessions?c:storyView(c)
   // A deleted or started session falls back to the first draft.
   if(state.focus!=='adventure'&&!sessions.some(s=>s.id===state.focus&&s.status==='draft'))state.focus=firstFocus(c)
@@ -3849,7 +3892,7 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
   const edits=new Map((state.storyDraft?.changes||[]).map(x=>[x.target,x]))
   const blank=Object.keys(fields).find(t=>t.startsWith('scenario.new.')&&edits.has(t))
   const local={},removers=[]
-  let generate,regenerate,starter
+  let generate,regenerate,starter,waiting=()=>false
   function update(target,value,locked,force=false){
     const f=fields[target],old=edits.get(target)
     const base=old?.base??f.value,wasLocked=old?.wasLocked??f.locked
@@ -3922,6 +3965,32 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
       const row=el('label',null,'tt-check');join=el('input');join.type='checkbox';join.checked=true;join.dataset.seat='friend'
       row.append(join,el('span',c.player.name+'의 PC '+c.friend.name+'도 이번 회차에 참여'));box.append(row)
     }
+    // A fallen PC in this session needs a choice first; the server checks too.
+    const fell=live?[]:fallenPcs(c)
+    const cards=fell.map(x=>{
+      const card=el('div',null,'tt-fallen')
+      card.dataset.seat=x.seat
+      card.append(el('h4',x.name+' · 지난 회차에 쓰러졌어요'),el('small','다음 회차를 어떻게 시작할지 골라 주세요. 시작하기 전까지 바꿀 수 있어요.'))
+      const row=el('div',null,'tt-row')
+      card.append(row)
+      for(const [after,label] of [['rescue','구조됨'],['new','새 PC로 교체']]){
+        const on=x.after===after
+        const b=button(row,(on?'✓ ':'')+label,()=>{if(!on)send('afterFall',{seat:x.seat,after})})
+        b.classList.toggle('on',on)
+        b.setAttribute('aria-pressed',String(on))
+      }
+      if(x.after==='rescue')card.append(el('small','같은 PC가 HP 1로 시작해요. 레벨·경험치·소지품은 그대로예요. 구조된 이야기는 '+c.gm.name+'가 첫 장면에 넣어요.'))
+      if(x.after==='new'){
+        const mine=x.seat==='me'
+        card.append(el('small',(mine?'내 시트를 새로 써서 GM 승인을 받으면':'친구 PC를 다시 받거나 보관한 판을 고르면')+' 레벨 1, 새 HP와 소지품으로 시작해요. 이름과 직업이 같아도 새 PC예요. 그때 '+x.name+'의 레벨과 수치는 사라져요.'))
+        button(card,mine?'내 시트 열기':'친구 PC 열기',()=>openPage(mine?'내 시트':'친구 PC'),true)
+      }
+      box.append(card)
+      return [x,card]
+    })
+    const joins=x=>x.seat==='me'||!!join?.checked
+    waiting=()=>cards.some(([x])=>joins(x)&&x.after!=='rescue')
+    if(join)join.onchange=()=>{for(const [x,card] of cards)card.hidden=!joins(x);sync()}
     starter=confirm(box,session.number+'회차 시작','지금의 승인 시트·룰·원고로 이 회차를 고정하고 플레이를 시작해요.',()=>send('startSession',{focus,friend:join?join.checked:false}))
     starter.classList.add('on')
     const recheck=Object.values(fields).filter(f=>f.check).length
@@ -3985,7 +4054,7 @@ export function storyDocument(c,state,side,{el,field,button,send,render,confirm}
     save.disabled=!dirty;discard.hidden=!dirty
     status.textContent=dirty?'다른 회차로 가거나 대화를 반영하기 전에 원고를 저장하거나 취소해 주세요.':''
     for(const n of [generate,regenerate,...removers])if(n)n.disabled=dirty||!!state.planDraft
-    if(starter)starter.disabled=dirty||!c.approved||sessions.some(s=>s.status==='live')
+    if(starter)starter.disabled=dirty||!c.approved||waiting()||sessions.some(s=>s.status==='live')
     local.update?.()
   }
   sync()
@@ -4011,6 +4080,7 @@ export const playCss=`
 .tt-table .tt-pc-card .tt-chips{display:flex;flex-wrap:wrap;gap:4px}
 .tt-table .tt-pc-card .tt-chip{padding:1px 6px;border-radius:8px;background:#5b3434;color:#f3d6d0;font-size:12px}
 .tt-table .tt-pc-card .tt-down{color:#f39a8a;font-weight:600}
+.tt-table .tt-fall-note{margin:0 0 8px;padding:8px 10px;border-left:3px solid #f39a8a;background:#2d2624;border-radius:6px}
 .tt-table .tt-pc-card ul{margin:0;padding-left:16px;font-size:13px}
 .tt-table .tt-roll{margin:6px 0;padding:10px 12px;border:1px solid #947244;border-radius:12px;background:radial-gradient(ellipse at top,#2c4a3f,#18302a 85%);color:#ffefce;text-align:center;font-variant-numeric:tabular-nums}
 .tt-table .tt-roll>small{display:block;letter-spacing:1px;color:#e8c681}
@@ -4091,6 +4161,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const {play}=s
   const title=focusLabel(c,s.id)
   const pcs=Object.fromEntries(play.pcs.map(p=>[p.seat,p]))
+  const down=seat=>!!play.state?.[seat]?.down
   const names={gm:c.gm.name,me:(pcs.me?.sheet.name||c.me.name),friend:pcs.friend?.sheet.name||c.player?.name,table:'테이블'}
   const rail=el('div',null,'tt-rail'),tabs=el('div',null,'tt-mobile-tabs')
   cols.classList.add('tt-desk')
@@ -4196,28 +4267,33 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
     compose.append(foot)
   }else{
+    // A fallen PC neither speaks nor acts; its player still talks at the table.
+    const alone=down('me')&&(!pcs.friend||down('friend'))
+    if(down('me'))compose.append(el('p',alone?(pcs.friend?'두 PC가 모두 쓰러졌어요.':names.me+' · 쓰러졌어요.')+' 회차를 마치면, 다음 회차를 시작할 때 구조와 새 PC 중에서 고를 수 있어요.':
+      names.me+' · 쓰러져서 말하거나 행동할 수 없어요. '+names.friend+'에게 차례를 넘겨 이어 가거나 회차를 마칠 수 있어요.','tt-fall-note'))
     const input=el('textarea',null,'tt-text')
     input.rows=2;input.maxLength=1000;input.value=local
     input.setAttribute('aria-label','내 PC의 말과 행동')
-    input.placeholder=names.me+'의 말이나 행동   ·   Shift + Enter로 줄바꿈'
+    input.placeholder=down('me')?'테이블 이야기 (플레이 밖 질문이나 이의)':names.me+'의 말이나 행동   ·   Shift + Enter로 줄바꿈'
     const actions=el('div',null,'tt-chat-actions')
     const say=button(actions,'말하기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value})},true)
     const table=button(actions,'테이블 이야기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value,table:true})})
     table.title='플레이 밖의 질문이나 이의예요. 판정이나 질문을 쓰지 않아요.'
-    input.oninput=()=>{state.playText=input.value;say.disabled=!input.value.trim();table.disabled=!input.value.trim()}
+    input.oninput=()=>{state.playText=input.value;say.disabled=down('me')||!input.value.trim();table.disabled=!input.value.trim()}
     input.oninput()
-    input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say.click()}}
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();(down('me')?table:say).click()}}
     actions.prepend(input)
     compose.append(actions)
     const foot=el('div',null,'tt-reflect')
-    if(pcs.friend&&!a){
-      button(foot,names.friend+'에게 차례 넘기기',()=>send('playFriend',{session:s.id})).title=c.player.name+'가 자기 PC의 행동 하나를 정해요. 최대 2회 호출.'
+    if(pcs.friend&&!a&&!down('friend')){
+      button(foot,names.friend+'에게 차례 넘기기',()=>send('playFriend',{session:s.id}),down('me')).title=c.player.name+'가 자기 PC의 행동 하나를 정해요. 최대 2회 호출.'
     }
     button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
     if(!a){
       // End-of-session questions: each yes is 1 XP for my PC.
       const end=el('details',null,'tt-play-end')
       end.append(el('summary','회차 마치기'))
+      end.open=alone
       const checks=play.endQuestions.map(q=>{
         const row=el('label',null,'tt-check'),box=el('input')
         box.type='checkbox';row.append(box,el('span',q));end.append(row)
@@ -4241,7 +4317,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const box=el('section',null,'tt-play-state')
   side.append(box)
   box.append(el('h3','지금 테이블'))
-  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':names.me+' · 말하거나 행동할 차례'
+  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':!down('me')?names.me+' · 말하거나 행동할 차례':pcs.friend&&!down('friend')?names.friend+'에게 차례를 넘길 차례':'회차를 마칠 차례'
   box.append(el('p',waiting,'tt-play-wait'))
   if(a){
     const sign=a.mod<0?String(a.mod):'+'+a.mod
@@ -5213,7 +5289,7 @@ export function setup(ctx){
     })
     return n
   }
-  const ui={el,button,field,send,render,confirm,busy:()=>!!waiting,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
+  const ui={el,button,field,send,render,confirm,openPage:next=>{page=next;render()},busy:()=>!!waiting,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
   const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])

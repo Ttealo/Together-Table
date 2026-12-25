@@ -1501,6 +1501,30 @@ export function growthOf(c){
   const g=c.progress
   return g&&g.pc===pcKey(c.approved)?g:null
 }
+// PCs that ended their last session fallen (마지막 숨 lost). Each needs a
+// choice before the next start: 'rescue' keeps the PC at 1 HP, 'new' waits
+// for another sheet. The choice sits beside the record and can be changed.
+const fallRecord=(c,seat)=>{
+  const [kept,sheet]=seat==='me'?[c.progress,c.approved]:[c.friendState,c.friend]
+  return sheet&&kept?.state?.down&&kept.pc===pcKey(sheet)?kept:null
+}
+export const fallenPcs=c=>['me','friend'].flatMap(seat=>{
+  const kept=fallRecord(c,seat)
+  return kept?[{seat,name:(seat==='me'?c.approved:c.friend).name,after:kept.after||null}]:[]
+})
+export function chooseAfterFall(c,p){
+  playCheck(!liveSession(c),'진행 중인 회차를 마친 뒤 고를 수 있어요.')
+  playCheck(['rescue','new'].includes(p.after),'구조와 새 PC 중에서 골라 주세요.')
+  const kept=['me','friend'].includes(p.seat)&&fallRecord(c,p.seat)
+  playCheck(kept,'쓰러진 PC가 아니에요.')
+  kept.after=p.after
+}
+// A new sheet took the seat: the fallen PC's level, HP and goods end here,
+// even when the new PC has the same name and job.
+export function seatRenewed(c,seat){
+  const key=seat==='me'?'progress':'friendState'
+  if(c[key]?.after==='new')delete c[key]
+}
 const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
 
 // What the session used when it started. Later sheet, friend or manuscript
@@ -1514,6 +1538,11 @@ export function startSession(c,focus,withFriend=true){
   const kit=sheetKit(c.build)
   const pcs=[{seat:'me',player:c.me.name,sheet:kit.visible(c.approved)}]
   if(c.player&&c.friend&&withFriend!==false)pcs.push({seat:'friend',player:c.player.name,sheet:kit.visible(c.friend)})
+  const fell=fallenPcs(c).filter(x=>pcs.some(p=>p.seat===x.seat))
+  for(const x of fell){
+    playCheck(x.after,x.name+' · 지난 회차에 쓰러졌어요. 구조할지 새 PC로 바꿀지 먼저 골라 주세요.')
+    playCheck(x.after==='rescue',x.name+' · 대신 나올 새 PC의 시트가 아직 없어요. 새 시트를 '+(x.seat==='me'?'승인받거나':'받거나')+' 구조로 바꿔 주세요.')
+  }
   const growth=growthOf(c)
   for(const pc of pcs){
     const g=pc.seat==='me'?growth:null
@@ -1542,6 +1571,15 @@ export function startSession(c,focus,withFriend=true){
     const g=pc.seat==='me'?growth:null
     return [pc.seat,carryState(pcStateFrom(kit,pc.sheet,statBonus(g,'con'),statBonus(g,'str')),saved[pc.seat])]
   }).filter(([,v])=>v))
+  // The rescue itself is the GM's to tell, in the opening it was going to write.
+  for(const {seat} of fell){
+    const st=s.play.state[seat]
+    st.hp=Math.max(1,st.hp)
+    st.down=false
+    engineLine(s,seat,{kind:'rescue',text:'지난 회차에 쓰러졌다가 구조됨 · HP '+st.hp+'로 시작'})
+    delete fallRecord(c,seat).after
+  }
+  if(fell.length)s.play.pending.rescued=fell.map(x=>pcLabel(pcs.find(p=>p.seat===x.seat)))
   return s
 }
 // Sessions started before the engine kept state get one from the sheets.
@@ -1573,6 +1611,7 @@ export function playSay(c,p){
   const s=playSession(c,p.session),{play}=s
   playCheck(play.wait==='me','GM의 응답을 기다리는 중이에요.')
   const table=p.table===true
+  playCheck(table||!stateOf(s).me?.down,'내 PC가 쓰러져 있어 말하거나 행동할 수 없어요. 테이블 이야기는 할 수 있어요.')
   playCheck(table||!['roll','choose','deal'].includes(play.action?.stage),'판정을 먼저 마무리해 주세요. 테이블 이야기는 할 수 있어요.')
   addFeed(play,{role:'me',text:playText(p.text,1000,'발언'),...(table?{table:true}:{})})
   play.wait='gm'
@@ -2024,6 +2063,7 @@ export function friendTurn(c,s,{say,deal}){
 export function friendCheck(s){
   playCheck(s.play.wait==='me'&&(!actionOpen(s.play.action)||friendDeal(s.play)),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
+  playCheck(!stateOf(s).friend?.down,'친구 PC가 쓰러져 있어 차례를 넘길 수 없어요.')
 }
 
 // Closing keeps the facts and settlement whether or not a recap follows.
@@ -3188,6 +3228,7 @@ GM=NPC + 세계 + 환경 + 사건 + 정보 + 행동의 바깥 결과
 <routing>
 흐름=최신 입력 → 대상 확인 → 그 행동·말의 즉시 결과 → 장면 갱신 → 관련 있을 때만 세계 진행
 opening=opening의 장면을 보여 주고 firstQuestion을 너의 말투로 묻는다. 판정을 요청하지 않는다. firstQuestion이 비었으면 지금 보이는 상황부터 묻는다.
+  task.rescued의 PC는 지난 회차에 쓰러졌다가 구조되어 살아 있다. 누가 어떻게 구했는지 첫 장면에 짧게 담는다. 몸은 겨우 버티는 상태다. 다 나았거나 죽었다고 쓰지 않는다.
 reply=방금 발언에 반응한다. 행동 → 바깥 결과 / 대사 → 듣는 NPC의 반응 / 관찰 → 지각할 수 있는 정보 / 이동 → 도착과 환경 / 질문 → 알 수 있는 답이나 단서. 의도가 불분명하면 한 가지만 되묻는다.
 answer=action에서 고른 질문 task.question에 장면 안의 정보로 정직하게 답한다.
 result=엔진이 굴린 결과를 이야기로 옮긴다. <judgment>를 따른다.
@@ -3233,7 +3274,7 @@ pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armo
 - hp가 0이 되면 엔진이 마지막 숨을 연다. 너는 그 판정을 요청하지 않고, 결과가 오면 그대로 이야기로 옮긴다. 두 PC가 함께 쓰러졌으면 엔진이 한 명씩 연다. 아직 굴리지 않은 PC의 생사는 쓰지 않는다.
   action.deal=조건 제시 → 죽음이 내미는 거래의 조건 하나를 구체적으로 말하고 답을 기다린다. 살아났다고도 죽었다고도 쓰지 않는다. harm과 changes를 쓰지 않는다.
   action.deal=받아들임 → 조건을 치르고 HP 1로 돌아오는 장면. HP는 이미 엔진이 올렸다. / action.deal=거절 → 거래를 물리치고 쓰러지는 장면. 조건은 치르지 않는다.
-- down이 있는 PC는 쓰러진 상태다.
+- down이 있는 PC는 쓰러져 말하거나 행동하지 못한다. 그 PC에게 묻지 않고 서 있는 PC에게 묻는다. 모든 PC가 down이면 아무에게도 묻지 않고, 쓰러진 자리에서 장면을 닫는다.
 </state>
 
 <voice>
@@ -3706,6 +3747,7 @@ export function start(api,{random=Math.random}={}){
         log(s.number+'회차 시작')
         break
       }
+      case 'afterFall':chooseAfterFall(c,p);break
       case 'playSay':playSay(c,p);break
       case 'playRoll':playRoll(c,p,random);break
       case 'playChoose':playChoose(c,p);break
@@ -3789,7 +3831,7 @@ export function start(api,{random=Math.random}={}){
           return {approve:data.approve,comment:clean(data.comment)}
         })
         c.status=r.approve?'승인':'보완 요청'
-        if(r.approve) c.approved={...c.draft}
+        if(r.approve){c.approved={...c.draft};seatRenewed(c,'me')}
         log(c.gm.name+' · '+c.status+' — '+r.comment,true)
         break
       }
@@ -3825,6 +3867,7 @@ export function start(api,{random=Math.random}={}){
             c.friend=pc
           }
           c.reason=v.reason
+          seatRenewed(c,'friend')
         }
         log({sheet:'내 시트',plan:'캠페인',guides:'응답 지침',friend:'친구 PC'}[kind]+' · '+found.id+'번 판 사용')
         break
@@ -3851,6 +3894,7 @@ export function start(api,{random=Math.random}={}){
           return {pc,reason:clean(data.reason)}
         })
         c.friend=r.pc
+        seatRenewed(c,'friend')
         c.reason=r.reason
         log(c.player.name+'의 PC '+(again?'다시 작성':'공개')+' · '+r.pc.name)
         break

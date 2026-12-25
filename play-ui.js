@@ -19,6 +19,7 @@ export const playCss=`
 .tt-table .tt-pc-card .tt-chips{display:flex;flex-wrap:wrap;gap:4px}
 .tt-table .tt-pc-card .tt-chip{padding:1px 6px;border-radius:8px;background:#5b3434;color:#f3d6d0;font-size:12px}
 .tt-table .tt-pc-card .tt-down{color:#f39a8a;font-weight:600}
+.tt-table .tt-fall-note{margin:0 0 8px;padding:8px 10px;border-left:3px solid #f39a8a;background:#2d2624;border-radius:6px}
 .tt-table .tt-pc-card ul{margin:0;padding-left:16px;font-size:13px}
 .tt-table .tt-roll{margin:6px 0;padding:10px 12px;border:1px solid #947244;border-radius:12px;background:radial-gradient(ellipse at top,#2c4a3f,#18302a 85%);color:#ffefce;text-align:center;font-variant-numeric:tabular-nums}
 .tt-table .tt-roll>small{display:block;letter-spacing:1px;color:#e8c681}
@@ -99,6 +100,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const {play}=s
   const title=focusLabel(c,s.id)
   const pcs=Object.fromEntries(play.pcs.map(p=>[p.seat,p]))
+  const down=seat=>!!play.state?.[seat]?.down
   const names={gm:c.gm.name,me:(pcs.me?.sheet.name||c.me.name),friend:pcs.friend?.sheet.name||c.player?.name,table:'테이블'}
   const rail=el('div',null,'tt-rail'),tabs=el('div',null,'tt-mobile-tabs')
   cols.classList.add('tt-desk')
@@ -204,28 +206,33 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
     compose.append(foot)
   }else{
+    // A fallen PC neither speaks nor acts; its player still talks at the table.
+    const alone=down('me')&&(!pcs.friend||down('friend'))
+    if(down('me'))compose.append(el('p',alone?(pcs.friend?'두 PC가 모두 쓰러졌어요.':names.me+' · 쓰러졌어요.')+' 회차를 마치면, 다음 회차를 시작할 때 구조와 새 PC 중에서 고를 수 있어요.':
+      names.me+' · 쓰러져서 말하거나 행동할 수 없어요. '+names.friend+'에게 차례를 넘겨 이어 가거나 회차를 마칠 수 있어요.','tt-fall-note'))
     const input=el('textarea',null,'tt-text')
     input.rows=2;input.maxLength=1000;input.value=local
     input.setAttribute('aria-label','내 PC의 말과 행동')
-    input.placeholder=names.me+'의 말이나 행동   ·   Shift + Enter로 줄바꿈'
+    input.placeholder=down('me')?'테이블 이야기 (플레이 밖 질문이나 이의)':names.me+'의 말이나 행동   ·   Shift + Enter로 줄바꿈'
     const actions=el('div',null,'tt-chat-actions')
     const say=button(actions,'말하기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value})},true)
     const table=button(actions,'테이블 이야기',()=>{if(input.value.trim())send('playSay',{session:s.id,text:input.value,table:true})})
     table.title='플레이 밖의 질문이나 이의예요. 판정이나 질문을 쓰지 않아요.'
-    input.oninput=()=>{state.playText=input.value;say.disabled=!input.value.trim();table.disabled=!input.value.trim()}
+    input.oninput=()=>{state.playText=input.value;say.disabled=down('me')||!input.value.trim();table.disabled=!input.value.trim()}
     input.oninput()
-    input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();say.click()}}
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();(down('me')?table:say).click()}}
     actions.prepend(input)
     compose.append(actions)
     const foot=el('div',null,'tt-reflect')
-    if(pcs.friend&&!a){
-      button(foot,names.friend+'에게 차례 넘기기',()=>send('playFriend',{session:s.id})).title=c.player.name+'가 자기 PC의 행동 하나를 정해요. 최대 2회 호출.'
+    if(pcs.friend&&!a&&!down('friend')){
+      button(foot,names.friend+'에게 차례 넘기기',()=>send('playFriend',{session:s.id}),down('me')).title=c.player.name+'가 자기 PC의 행동 하나를 정해요. 최대 2회 호출.'
     }
     button(foot,'잠시 중단',()=>send('pauseSession',{session:s.id})).title='차례와 남은 선택을 저장해 둬요. 준비방은 계속 쓸 수 있어요.'
     if(!a){
       // End-of-session questions: each yes is 1 XP for my PC.
       const end=el('details',null,'tt-play-end')
       end.append(el('summary','회차 마치기'))
+      end.open=alone
       const checks=play.endQuestions.map(q=>{
         const row=el('label',null,'tt-check'),box=el('input')
         box.type='checkbox';row.append(box,el('span',q));end.append(row)
@@ -249,7 +256,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const box=el('section',null,'tt-play-state')
   side.append(box)
   box.append(el('h3','지금 테이블'))
-  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':names.me+' · 말하거나 행동할 차례'
+  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':!down('me')?names.me+' · 말하거나 행동할 차례':pcs.friend&&!down('friend')?names.friend+'에게 차례를 넘길 차례':'회차를 마칠 차례'
   box.append(el('p',waiting,'tt-play-wait'))
   if(a){
     const sign=a.mod<0?String(a.mod):'+'+a.mod

@@ -72,6 +72,30 @@ export function growthOf(c){
   const g=c.progress
   return g&&g.pc===pcKey(c.approved)?g:null
 }
+// PCs that ended their last session fallen (마지막 숨 lost). Each needs a
+// choice before the next start: 'rescue' keeps the PC at 1 HP, 'new' waits
+// for another sheet. The choice sits beside the record and can be changed.
+const fallRecord=(c,seat)=>{
+  const [kept,sheet]=seat==='me'?[c.progress,c.approved]:[c.friendState,c.friend]
+  return sheet&&kept?.state?.down&&kept.pc===pcKey(sheet)?kept:null
+}
+export const fallenPcs=c=>['me','friend'].flatMap(seat=>{
+  const kept=fallRecord(c,seat)
+  return kept?[{seat,name:(seat==='me'?c.approved:c.friend).name,after:kept.after||null}]:[]
+})
+export function chooseAfterFall(c,p){
+  playCheck(!liveSession(c),'진행 중인 회차를 마친 뒤 고를 수 있어요.')
+  playCheck(['rescue','new'].includes(p.after),'구조와 새 PC 중에서 골라 주세요.')
+  const kept=['me','friend'].includes(p.seat)&&fallRecord(c,p.seat)
+  playCheck(kept,'쓰러진 PC가 아니에요.')
+  kept.after=p.after
+}
+// A new sheet took the seat: the fallen PC's level, HP and goods end here,
+// even when the new PC has the same name and job.
+export function seatRenewed(c,seat){
+  const key=seat==='me'?'progress':'friendState'
+  if(c[key]?.after==='new')delete c[key]
+}
 const statBonus=(g,key)=>(g?.advances||[]).filter(a=>a.stat===key).length
 
 // What the session used when it started. Later sheet, friend or manuscript
@@ -85,6 +109,11 @@ export function startSession(c,focus,withFriend=true){
   const kit=sheetKit(c.build)
   const pcs=[{seat:'me',player:c.me.name,sheet:kit.visible(c.approved)}]
   if(c.player&&c.friend&&withFriend!==false)pcs.push({seat:'friend',player:c.player.name,sheet:kit.visible(c.friend)})
+  const fell=fallenPcs(c).filter(x=>pcs.some(p=>p.seat===x.seat))
+  for(const x of fell){
+    playCheck(x.after,x.name+' · 지난 회차에 쓰러졌어요. 구조할지 새 PC로 바꿀지 먼저 골라 주세요.')
+    playCheck(x.after==='rescue',x.name+' · 대신 나올 새 PC의 시트가 아직 없어요. 새 시트를 '+(x.seat==='me'?'승인받거나':'받거나')+' 구조로 바꿔 주세요.')
+  }
   const growth=growthOf(c)
   for(const pc of pcs){
     const g=pc.seat==='me'?growth:null
@@ -113,6 +142,15 @@ export function startSession(c,focus,withFriend=true){
     const g=pc.seat==='me'?growth:null
     return [pc.seat,carryState(pcStateFrom(kit,pc.sheet,statBonus(g,'con'),statBonus(g,'str')),saved[pc.seat])]
   }).filter(([,v])=>v))
+  // The rescue itself is the GM's to tell, in the opening it was going to write.
+  for(const {seat} of fell){
+    const st=s.play.state[seat]
+    st.hp=Math.max(1,st.hp)
+    st.down=false
+    engineLine(s,seat,{kind:'rescue',text:'지난 회차에 쓰러졌다가 구조됨 · HP '+st.hp+'로 시작'})
+    delete fallRecord(c,seat).after
+  }
+  if(fell.length)s.play.pending.rescued=fell.map(x=>pcLabel(pcs.find(p=>p.seat===x.seat)))
   return s
 }
 // Sessions started before the engine kept state get one from the sheets.
@@ -144,6 +182,7 @@ export function playSay(c,p){
   const s=playSession(c,p.session),{play}=s
   playCheck(play.wait==='me','GM의 응답을 기다리는 중이에요.')
   const table=p.table===true
+  playCheck(table||!stateOf(s).me?.down,'내 PC가 쓰러져 있어 말하거나 행동할 수 없어요. 테이블 이야기는 할 수 있어요.')
   playCheck(table||!['roll','choose','deal'].includes(play.action?.stage),'판정을 먼저 마무리해 주세요. 테이블 이야기는 할 수 있어요.')
   addFeed(play,{role:'me',text:playText(p.text,1000,'발언'),...(table?{table:true}:{})})
   play.wait='gm'
@@ -595,6 +634,7 @@ export function friendTurn(c,s,{say,deal}){
 export function friendCheck(s){
   playCheck(s.play.wait==='me'&&(!actionOpen(s.play.action)||friendDeal(s.play)),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
+  playCheck(!stateOf(s).friend?.down,'친구 PC가 쓰러져 있어 차례를 넘길 수 없어요.')
 }
 
 // Closing keeps the facts and settlement whether or not a recap follows.

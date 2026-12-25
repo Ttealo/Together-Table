@@ -153,3 +153,56 @@ test('J 화면 · 마지막 숨 거래는 내 PC면 받아들이기·거절하�
   assert.deepEqual(show('me'),[['거래 받아들이기','거래 거절하기'],[['playDeal',{session:'s01',accept:true}],['playDeal',{session:'s01',accept:false}]]])
   assert.deepEqual(show('friend'),[['서리PC에게 물어보기'],[['playFriend',{session:'s01'}]]])
 })
+
+test('J 화면 · 쓰러진 PC는 말할 수 없고, 다음 회차 칸에서 구조와 새 PC 중 하나를 골라야 시작 단추가 열린다',async t=>{
+  const {playDesk,storyDocument,sheetKit,buildSheet}=await import('../dist/frontend.js')
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  t.after(()=>{dom.window.close();delete globalThis.document})
+  const kit=sheetKit(buildSheet('dw.kr@1'))
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+  const button=(p,label,click)=>{const n=el('button',label);n.onclick=click;p.append(n);return n}
+  const field=(p,label,value,options,area)=>{const n=el(area?'textarea':options?'select':'input');p.append(el('label',label),n);return n}
+  const confirm=(p,label,_,action)=>button(p,label,action)
+  const find=label=>[...document.querySelectorAll('button')].find(b=>b.textContent===label)
+  const st=down=>({hp:down?0:9,maxHp:19,armor:0,coin:0,weight:0,load:9,items:[],debilities:[],down})
+  const pc=(seat,name)=>({seat,player:seat,sheet:{name},mods:{}})
+  const table=(me,friend)=>{
+    document.body.replaceChildren()
+    const cols=el('div'),main=el('div'),side=el('div')
+    cols.append(main,side);document.body.append(cols)
+    const s={id:'s01',number:1,status:'live',play:{rule:'던전월드',pcs:[pc('me','리안'),pc('friend','서리PC')],feed:[],facts:[],xp:{},
+      wait:'me',effects:[],actions:[],endQuestions:[],moves:[],state:{me:st(me),friend:st(friend)},debilities:[{id:'weak',label:'약함'}],action:null}}
+    playDesk({gm:{name:'태오'},me:{name:'하늘'},player:{name:'서리'},sessions:[s]},kit,s,{playText:'일어난다'},cols,main,side,{el,button,field,send:()=>{},render:()=>{},confirm})
+    return [find('말하기').disabled,find('테이블 이야기').disabled,!!find('서리PC에게 차례 넘기기'),document.querySelector('.tt-play-end').open,document.querySelector('.tt-play-wait').textContent]
+  }
+  assert.deepEqual(table(false,false),[false,false,true,false,'리안 · 말하거나 행동할 차례'])
+  assert.deepEqual(table(true,false),[true,false,true,false,'서리PC에게 차례를 넘길 차례'])
+  assert.deepEqual(table(false,true),[false,false,false,false,'리안 · 말하거나 행동할 차례'])
+  assert.deepEqual(table(true,true),[true,false,false,true,'회차를 마칠 차례'])
+
+  const start=(mine,theirs)=>{
+    document.body.replaceChildren()
+    const sent=[],pages=[],side=el('div');document.body.append(side)
+    const c={gm:{name:'태오'},me:{name:'하늘'},player:{name:'서리'},approved:{name:'리안',job:'도적'},friend:{name:'서리PC',job:'전사'},
+      progress:{pc:'리안|도적',level:1,xp:0,advances:[],state:st(true),after:mine},friendState:{pc:'서리PC|전사',state:st(true),after:theirs},
+      scenario:{parts:[],locks:[]},sessions:[{id:'s02',number:2,status:'draft',opening:'',firstQuestion:'',links:[],locks:[]}]}
+    storyDocument(c,{focus:'s02'},side,{el,button,field,send:(type,data)=>sent.push([type,data]),render:()=>{},confirm,openPage:p=>pages.push(p)})
+    return {sent,pages,go:()=>!find('2회차 시작').disabled}
+  }
+  let v=start()
+  assert.equal(document.querySelectorAll('.tt-fallen').length,2)
+  assert.equal(v.go(),false)
+  find('구조됨').click()
+  assert.deepEqual(v.sent,[['afterFall',{seat:'me',after:'rescue'}]])
+  assert.equal(start('rescue','rescue').go(),true)
+  v=start('rescue','new')
+  assert.equal(v.go(),false)
+  find('친구 PC 열기').click()
+  assert.deepEqual(v.pages,['친구 PC'])
+  // 친구가 이번 회차를 쉬면 친구 몫은 고르지 않아도 된다.
+  const join=document.querySelector('[data-seat=friend]')
+  join.checked=false;join.onchange()
+  assert.equal(v.go(),true)
+  assert.equal(document.querySelector('.tt-fallen[data-seat=friend]').hidden,true)
+})

@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {playMoves,liveSession,startSession,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,chooseAfterFall,seatRenewed,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,readyDice,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -319,6 +319,7 @@ export function start(api,{random=Math.random}={}){
         log(s.number+'회차 시작')
         break
       }
+      case 'afterFall':chooseAfterFall(c,p);break
       case 'playSay':playSay(c,p);break
       case 'playRoll':playRoll(c,p,random);break
       case 'playChoose':playChoose(c,p);break
@@ -402,7 +403,7 @@ export function start(api,{random=Math.random}={}){
           return {approve:data.approve,comment:clean(data.comment)}
         })
         c.status=r.approve?'승인':'보완 요청'
-        if(r.approve) c.approved={...c.draft}
+        if(r.approve){c.approved={...c.draft};seatRenewed(c,'me')}
         log(c.gm.name+' · '+c.status+' — '+r.comment,true)
         break
       }
@@ -438,6 +439,7 @@ export function start(api,{random=Math.random}={}){
             c.friend=pc
           }
           c.reason=v.reason
+          seatRenewed(c,'friend')
         }
         log({sheet:'내 시트',plan:'캠페인',guides:'응답 지침',friend:'친구 PC'}[kind]+' · '+found.id+'번 판 사용')
         break
@@ -464,6 +466,7 @@ export function start(api,{random=Math.random}={}){
           return {pc,reason:clean(data.reason)}
         })
         c.friend=r.pc
+        seatRenewed(c,'friend')
         c.reason=r.reason
         log(c.player.name+'의 PC '+(again?'다시 작성':'공개')+' · '+r.pc.name)
         break

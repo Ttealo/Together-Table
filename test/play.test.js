@@ -925,3 +925,79 @@ test('J 대결의 반격 · 부분 성공이면 적이 쓰러져도 반격 피�
   await turn(x=>({say:'보인다.',facts:[],check:checked(x,{id:'discern',reason:'살핀다',asked:['1','2']})}))
   assert.deepEqual(saved().play.actions.at(-1).asked,[1,2])
 })
+
+test('J 쓰러진 PC · 말하기와 차례 넘기기를 막고, 다음 회차는 구조와 새 PC 중에서 고른 뒤에만 시작한다',async()=>{
+  const f=await fallen('리안','서리PC')
+  const {saved}=f
+  f.dice.push(0,0)
+  await f.send('playRoll',{session:'s01'})
+  await f.gm('리안이 가라앉는다.')
+  // 친구의 마지막 숨이 열려 있다. 10+로 버티면 친구만 남는다.
+  f.dice.push(0.99,0.99)
+  await f.send('playRoll',{session:'s01'})
+  await f.gm('서리가 숨을 들이켠다.')
+  assert.deepEqual([saved().play.state.me.down,saved().play.state.friend.down],[true,false])
+  assert.match((await f.send('playSay',{session:'s01',text:'일어난다'},false)).error,/쓰러져 있어/)
+  await f.send('playSay',{session:'s01',text:'이제 어떻게 돼?',table:true})
+  await f.gm('서리의 차례야.')
+  f.answers.push({say:'리안을 끌어낸다.'})
+  await f.send('playFriend',{session:'s01'})
+  await f.gm('서리가 리안을 끌어낸다.')
+  // 친구도 쓰러지면 차례를 넘길 수 없다.
+  f.edit(c=>Object.assign(c.sessions[0].play.state.friend,{hp:0,down:true}))
+  assert.match((await f.send('playFriend',{session:'s01'},false)).error,/쓰러져 있어/)
+  assert.match((await f.send('afterFall',{seat:'me',after:'rescue'},false)).error,/마친 뒤/)
+  await f.send('closeSession',{session:'s01',endQuestions:[true,false,false]})
+  const before=structuredClone(f.stored().progress)
+
+  // 고르기 전에는 시작할 수 없고, 고른 값은 시작 전까지 바꿀 수 있다.
+  assert.match((await f.send('startSession',{focus:'s02'},false)).error,/리안 · 지난 회차에 쓰러졌어요/)
+  await f.send('afterFall',{seat:'me',after:'살림'},false)
+  await f.send('afterFall',{seat:'me',after:'new'})
+  assert.match((await f.send('startSession',{focus:'s02'},false)).error,/새 PC의 시트가 아직 없어요/)
+  await f.send('afterFall',{seat:'me',after:'rescue'})
+  assert.match((await f.send('startSession',{focus:'s02'},false)).error,/서리PC · 지난 회차에 쓰러졌어요/)
+
+  // 친구는 새 PC로. 이름과 직업이 같아도 새 수치로 시작한다.
+  await f.send('afterFall',{seat:'friend',after:'new'})
+  f.answers.push({...f.kit.visible(character(f.kit,'전사','서리PC')),reason:'쌍둥이가 왔어.'})
+  await f.send('friend',{again:true})
+  assert.equal(f.stored().friendState,undefined)
+  await f.send('startSession',{focus:'s02'})
+  const s=f.stored().sessions.find(s=>s.id==='s02'),{me,friend}=s.play.state
+  assert.deepEqual([me.hp,me.down,friend.hp,friend.down],[1,false,friend.maxHp,false])
+  assert.deepEqual([me.coin,me.items,f.stored().progress.xp],[before.state.coin,before.state.items,before.xp])
+  assert.equal(f.stored().progress.after,undefined)
+  assert.equal(s.play.feed.filter(m=>m.change).map(m=>m.text).join(),'리안 · 지난 회차에 쓰러졌다가 구조됨 · HP 1로 시작')
+  // GM은 첫 장면에서 구조된 PC를 안다. 다시 받아도 같다.
+  f.answers.push({say:'눈을 뜨니 검표소야.',facts:[]},{say:'누가 널 업고 왔어.',facts:[]})
+  await f.send('playGm',{session:'s02'})
+  assert.deepEqual(f.latest().task.rescued,['리안(하늘)'])
+  await f.send('playGm',{session:'s02',again:true})
+  assert.deepEqual(f.latest().task.rescued,['리안(하늘)'])
+  assert.equal(f.latest().pcs[0].state.hp,'1/19')
+})
+
+test('J 쓰러진 PC · 새 시트가 승인되면 레벨과 수치가 새로 시작하고, 쉬는 친구는 고르지 않아도 된다',async()=>{
+  const f=await fallen('리안','서리PC')
+  for(const say of ['리안이 가라앉는다.','서리도 가라앉는다.']){
+    f.dice.push(0,0)
+    await f.send('playRoll',{session:'s01'})
+    await f.gm(say)
+  }
+  await f.send('closeSession',{session:'s01',endQuestions:[true,true,true]})
+  await f.send('afterFall',{seat:'me',after:'new'})
+  const next=character(f.kit,'도적','리안')
+  next.intro='언니를 찾으러 온 다른 리안.'
+  await f.send('submit',{sheet:next})
+  // 승인 전에는 옛 기록을 지우지 않는다.
+  assert.equal(f.stored().progress.state.down,true)
+  await f.send('startSession',{focus:'s02',friend:false},false)
+  f.answers.push({approve:true,comment:'좋아.'})
+  await f.send('review')
+  assert.equal(f.stored().progress,undefined)
+  await f.send('startSession',{focus:'s02',friend:false})
+  const s=f.stored().sessions.find(s=>s.id==='s02')
+  assert.deepEqual([s.play.state.me.hp,s.play.state.me.down,s.play.pending,s.play.feed],[19,false,{kind:'opening'},[]])
+  assert.equal(f.stored().friendState.state.down,true)
+})

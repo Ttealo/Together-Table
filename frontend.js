@@ -303,7 +303,7 @@ export function setup(ctx){
     })
     return n
   }
-  const ui={el,button,field,send,render,confirm,busy:()=>!!waiting,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
+  const ui={el,button,field,send,render,confirm,openPage:next=>{page=next;render()},busy:()=>!!waiting,hasLocalSheet:()=>Object.values(drafts.get(key())?.values||{}).some(Boolean)}
   const current=()=>ctx.getActiveChat?.()?.chatId||''
   const key=()=>chat+'|'+active
   const aiRequests=new Set(['talk','regenerate','reflect','review','friend','gmPrep','playGm','playFriend','recap'])
