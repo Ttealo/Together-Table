@@ -9,7 +9,7 @@ const numbered=(prefix,n)=>prefix+String(n).padStart(2,'0')
 const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],rev:1})
 // A draft links material by ID only and always reads its latest text. 0.9.0
 // stored {id,rev}; the text a session used is frozen when play starts.
-const linkIds=s=>(s.links||[]).map(l=>typeof l==='string'?l:l.id)
+export const linkIds=s=>(s.links||[]).map(l=>typeof l==='string'?l:l.id)
 const draftsOf=c=>c.sessions?.length?c.sessions:[newSession(c,'s01',1)]
 export const sessionsOf=draftsOf
 const partsOf=c=>c.scenario?.parts||[]

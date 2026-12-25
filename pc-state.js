@@ -74,7 +74,7 @@ export function changeState(state,change){
     stateCheck(Number.isInteger(change.amount)&&change.amount!==0,'HP 변화량을 확인해 주세요.')
     const from=state.hp
     state.hp=Math.min(state.maxHp,Math.max(0,from+change.amount))
-    if(state.hp>0)state.down=false
+    if(state.hp>0){state.down=false;delete state.falling}
     return {from,to:state.hp,text:(change.amount>0?'회복 +':'HP ')+change.amount+' · HP '+from+' → '+state.hp}
   }
   if(kind==='coin'){

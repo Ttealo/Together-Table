@@ -26,17 +26,21 @@ function reply(messages){
     if(k==='harm')return {say:last.task.harm.map(h=>h.blocked?'검표원의 곤봉이 '+h.pc+'의 갑옷에 막혀 튕겨 나간다.':h.fallen?h.pc+'가 쓰러진다.':'검표원의 곤봉이 '+h.pc+'의 어깨를 스친다.').join(' ')+' 어떻게 할래?',facts:[]}
     if(k==='table')return {say:'그건 진행자로서 답할게. 판정은 그대로야.',facts:[]}
     if(k==='answer')return {say:'두 번째 배의 그림자에는 난간이 없어. 검표소 지붕에서 똑똑 소리가 나.',facts:['두 번째 배의 그림자에는 난간이 없다.']}
+    if(last.action?.deal==='조건 제시')return {say:'죽음이 속삭인다. 네 이름을 두고 가면 돌려보내 주지.',facts:[]}
+    if(last.action?.deal)return {say:last.action.deal==='받아들임'?'이름이 흐려지고, 숨이 돌아온다.':'고개를 젓는다. 물소리가 멀어진다.',facts:[]}
+    if(last.action?.move==='마지막 숨')return {say:last.action.outcome||'숨이 멎는다.',facts:[]}
     if(k==='result'&&last.action?.tier==='miss')return {say:'물이 발목까지 차오른다. 어떻게 할래?',facts:['나루에 물이 차오른다.']}
     if(k==='result')return {say:(last.action.tier==='strong'?'해냈어. '+last.action.outcome:'해내긴 했는데 대가가 있어. '+last.action.outcome)+(last.action.damage?' 피해 '+last.action.damage+'.':''),facts:[],
       ...(last.action.tier==='weak'?{say:'해내긴 했는데 검표원이 곤봉을 치켜든다.',harm:[{to:last.task.from||last.pcs[0].pc,die:'d6',reason:'검표원의 반격'}],changes:[{to:last.pcs[0].pc,kind:'coin',amount:-3,reason:'떨어뜨린 동전'}]}:{}),
       ...(last.action.damage?{note:'엔진이 굴린 피해 '+last.action.damage+'를 반영했어요.'}:{})}
     const text=last.recent.at(-1)?.text||''
+    if(/바위/.test(text)&&last.moves.length)return {say:'머리 위에서 바위가 무너져 내린다.',facts:[],harm:last.pcs.slice(0,2).map(p=>({to:p.pc,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))}
     if(/칼|공격|휘두/.test(text)&&last.moves.length)return {say:'검표원에게 칼을 휘두르는 거지? 대결이야.',facts:[],move:{id:'hack',reason:'검표원을 공격한다'}}
     if(/뛰|건너|피한/.test(text)&&last.moves.length)return {say:'무너지는 다리를 건너는 거지? 재빠르게라면 위험 무릅쓰기, 민첩성이야.',facts:[],move:{id:'defy',stat:'dex',reason:'무너지는 다리를 뛰어 건넌다'}}
     if(/살|비교|본다|봐/.test(text)&&last.moves.length)return {say:'꼼꼼히 살피는 거지? 상황 파악으로 볼게.',facts:[],move:{id:'discern',reason:'두 배를 비교해 살핀다'}}
     return {say:'낯선 아이가 표를 꼭 쥐고 너를 본다. 어떻게 할래?',facts:['낯선 아이가 표를 쥐고 있다.']}
   }
-  if(sys.includes('PC를 연기하는 플레이어다'))return {say:last.recent.some(x=>x.role==='me'&&/칼|검표원/.test(x.text))?'서리PC도 검표원에게 칼을 휘두르려 한다.':'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
+  if(sys.includes('이번 회차에서 you.sheet의 PC를 연기한다'))return last.deal?{say:'이름쯤은 줄게. 돌려보내 줘.',deal:'accept'}: {say:last.recent.some(x=>x.role==='me'&&/칼|검표원/.test(x.text))?'서리PC도 검표원에게 칼을 휘두르려 한다.':'서리PC가 아이 옆에 쪼그려 앉아 표를 보여 달라고 한다.'}
   if(sys.includes('마친 회차를 정리하는 GM이다.'))return {recap:'리안은 낯선 아이를 만났고 두 번째 배에 난간이 없음을 알았다.',gmNext:'구출안 보류',
     checks:last.next.filter(x=>/언니|구하/.test(x.opening)).map(x=>({target:'session.'+x.id+'.opening',why:'1회차에서 언니 대신 낯선 아이를 만났어요.'}))}
   if(sys.includes('이번 모임의 GM이다.'))return {text:'잠긴 서고의 안쪽에서 종이 울린다. 종을 조사할 때만 관리인이 숨긴 편지를 꺼낸다.'}
@@ -65,7 +69,8 @@ const api={
   onFrontendMessage:f=>{receive=f},registerInterceptor:()=>()=>{},
   sendToFrontend:msg=>front?.(msg)
 }
-start(api)
+// 콘솔에서 Math.random을 바꾸면 눈을 고정해 볼 수 있다.
+start(api,{random:()=>Math.random()})
 const root=document.getElementById('app')
 // ?window 로 열면 넓은 화면의 떠 있는 창(열마다 따로 스크롤)을 흉내 낸다.
 const float=new URLSearchParams(location.search).has('window')?{createFloatWidget:()=>{

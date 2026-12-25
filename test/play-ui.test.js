@@ -123,3 +123,33 @@ test('J 화면 · 경험치가 차면 성장 칸에서 능력치와 고급 액�
   growthPanel({...c,approved:{...c.approved,name:'새 PC'}},kit,document.body,ui)
   assert.equal(document.body.textContent,'')
 })
+
+test('J 화면 · 마지막 숨 거래는 내 PC면 받아들이기·거절하기, 친구 PC면 친구에게 물어보기만 보인다',async t=>{
+  const {playDesk,sheetKit,buildSheet}=await import('../dist/frontend.js')
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  t.after(()=>{dom.window.close();delete globalThis.document})
+  const kit=sheetKit(buildSheet('dw.kr@1'))
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+  const button=(p,label,click)=>{const n=el('button',label);n.onclick=click;p.append(n);return n}
+  const field=(p,label)=>{const n=el('select');p.append(el('label',label),n);return n}
+  const pc=(seat,name)=>({seat,player:seat,sheet:{name},mods:{}})
+  const st={hp:0,maxHp:19,armor:0,coin:0,weight:0,load:9,items:[],debilities:[],down:false}
+  const show=who=>{
+    document.body.replaceChildren()
+    const sent=[],cols=el('div'),main=el('div'),side=el('div')
+    cols.append(main,side);document.body.append(cols)
+    const s={id:'s01',number:1,status:'live',play:{rule:'던전월드',pcs:[pc('me','리안'),pc('friend','서리PC')],feed:[],facts:[],xp:{},
+      wait:'me',effects:[],actions:[],endQuestions:[],moves:[],state:{me:st,friend:st},debilities:[],
+      action:{id:'a1',label:'마지막 숨',who,statLabel:'능력치 없음',mod:0,tier:'weak',reason:'HP가 0이 됐어요.',stage:'deal',dice:[4,4],total:8,asks:0,asked:[],terms:'이름을 두고 갈래?'}}}
+    playDesk({gm:{name:'태오'},me:{name:'하늘'},player:{name:'서리'},sessions:[s]},kit,s,{},cols,main,side,
+      {el,button,field,send:(type,data)=>sent.push([type,data]),render:()=>{},confirm:(p,label,_,action)=>button(p,label,action)})
+    const buttons=[...document.querySelectorAll('.tt-judge button')]
+    assert.match(document.querySelector('.tt-judge').textContent,/이름을 두고 갈래\?/)
+    assert.ok(!document.querySelector('.tt-play-fix')&&!document.querySelector('.tt-play-end'))
+    for(const b of buttons)b.click()
+    return [buttons.map(b=>b.textContent),sent]
+  }
+  assert.deepEqual(show('me'),[['거래 받아들이기','거래 거절하기'],[['playDeal',{session:'s01',accept:true}],['playDeal',{session:'s01',accept:false}]]])
+  assert.deepEqual(show('friend'),[['서리PC에게 물어보기'],[['playFriend',{session:'s01'}]]])
+})

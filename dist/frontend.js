@@ -1047,7 +1047,7 @@ const numbered=(prefix,n)=>prefix+String(n).padStart(2,'0')
 const newSession=(c,id,number)=>({id,number,status:'draft',opening:'',firstQuestion:'',locks:[],links:[],rev:1})
 // A draft links material by ID only and always reads its latest text. 0.9.0
 // stored {id,rev}; the text a session used is frozen when play starts.
-const linkIds=s=>(s.links||[]).map(l=>typeof l==='string'?l:l.id)
+export const linkIds=s=>(s.links||[]).map(l=>typeof l==='string'?l:l.id)
 const draftsOf=c=>c.sessions?.length?c.sessions:[newSession(c,'s01',1)]
 export const sessionsOf=draftsOf
 const partsOf=c=>c.scenario?.parts||[]
@@ -1345,7 +1345,7 @@ export function changeState(state,change){
     stateCheck(Number.isInteger(change.amount)&&change.amount!==0,'HP 변화량을 확인해 주세요.')
     const from=state.hp
     state.hp=Math.min(state.maxHp,Math.max(0,from+change.amount))
-    if(state.hp>0)state.down=false
+    if(state.hp>0){state.down=false;delete state.falling}
     return {from,to:state.hp,text:(change.amount>0?'회복 +':'HP ')+change.amount+' · HP '+from+' → '+state.hp}
   }
   if(kind==='coin'){
@@ -1478,7 +1478,7 @@ export function startSession(c,focus,withFriend=true){
   s.status='live'
   s.started={at:Date.now(),version:c.version,build:structuredClone(c.build),rule:kit.rule.name,
     pcs,opening:s.opening||c.plan?.opening||'',firstQuestion:s.firstQuestion,
-    materials:s.links.map(id=>parts.find(p=>p.id===id&&p.audience==='public')).filter(Boolean)
+    materials:linkIds(s).map(id=>parts.find(p=>p.id===id&&p.audience==='public')).filter(Boolean)
       .map(({id,kind,text})=>({id,kind,text})),
     gm:{adventure:privateText(c,'adventure'),session:privateText(c,s.id)}}
   s.play={seq:0,feed:[],facts:[],actions:[],effects:[],corrections:[],xp:{},wait:'gm',pending:{kind:'opening'},action:null}
@@ -1512,7 +1512,7 @@ const rollSum=a=>a.dice.join(' + ')+(a.mod<0?' − '+(-a.mod):' + '+a.mod)+(a.bo
 // What the table shows of one engine roll, step by step.
 const rollView=a=>({label:a.label,statLabel:a.statLabel,dice:[...a.dice],mod:a.mod,bonus:a.bonus||0,total:a.total,tier:a.tier,
   result:tierText(a),...(a.damage?{damage:{...a.damage}}:{})})
-const actionOpen=a=>a&&['roll','choose','answer','result','miss'].includes(a.stage)
+const actionOpen=a=>a&&['roll','choose','deal','answer','result','miss'].includes(a.stage)
 const forwardFor=(play,seat)=>(play.effects||[]).find(e=>e.seat===seat&&!e.used)
 
 // The user's line. Table talk is out of character: it never spends a roll
@@ -1521,7 +1521,7 @@ export function playSay(c,p){
   const s=playSession(c,p.session),{play}=s
   playCheck(play.wait==='me','GM의 응답을 기다리는 중이에요.')
   const table=p.table===true
-  playCheck(table||!['roll','choose'].includes(play.action?.stage),'판정을 먼저 마무리해 주세요. 테이블 이야기는 할 수 있어요.')
+  playCheck(table||!['roll','choose','deal'].includes(play.action?.stage),'판정을 먼저 마무리해 주세요. 테이블 이야기는 할 수 있어요.')
   addFeed(play,{role:'me',text:playText(p.text,1000,'발언'),...(table?{table:true}:{})})
   play.wait='gm'
   play.pending={kind:table?'table':'reply'}
@@ -1553,13 +1553,37 @@ export function playRoll(c,p,random=Math.random){
   if(a.move==='lastBreath')breathAfter(s,a)
   nextAfterRoll(s,a)
 }
-// The table settles a last breath at once: back on 1 HP, or down.
+// A last breath ends at once on 10+ or a miss. On 7~9 Death offers a deal,
+// and the PC stays at 0 HP until its player answers.
 function breathAfter(s,a){
+  if(a.tier==='weak')return
+  breathEnd(s,a,a.tier!=='miss',a.tier==='miss'?'마지막 숨 실패 · 쓰러짐':'마지막 숨 · HP 1로 버팀')
+}
+function breathEnd(s,a,lives,text){
   const st=stateOf(s)[a.who]
   if(!st)return
-  if(a.tier==='miss')st.down=true
-  else{st.hp=Math.max(st.hp,1);st.down=false}
-  engineLine(s,a.who,{kind:'breath',text:a.tier==='miss'?'마지막 숨 실패 · 쓰러짐':'마지막 숨 · HP 1로 버팀'})
+  if(lives)st.hp=Math.max(st.hp,1)
+  st.down=!lives
+  delete st.falling
+  engineLine(s,a.who,{kind:'breath',text})
+}
+// Sessions from before 0.12.3 already gave the 1 HP back, so they have none.
+const dealOpen=(s,a)=>a?.move==='lastBreath'&&a.tier==='weak'&&!a.deal&&stateOf(s)[a.who]?.hp===0
+function settleDeal(s,accept){
+  const {play}=s,a=play.action
+  a.deal=accept?'accept':'refuse'
+  breathEnd(s,a,accept,accept?'거래를 받아들임 · HP 1로 버팀':'거래를 거절함 · 쓰러짐')
+  a.stage='result'
+  play.wait='gm'
+  play.pending={kind:'result',tier:a.tier}
+}
+// The user answers for their own PC only; the friend answers in their turn.
+export function playDeal(c,p){
+  const s=playSession(c,p.session),{play}=s,a=play.action
+  playCheck(play.wait==='me'&&a?.stage==='deal','답할 거래가 없어요.')
+  playCheck(a.who==='me','친구 PC의 거래는 친구에게 물어봐 주세요.')
+  playCheck(typeof p.accept==='boolean','거래를 받아들일지 골라 주세요.')
+  settleDeal(s,p.accept)
 }
 // One engine line in the record, named by the PC it changed.
 function engineLine(s,seat,change){
@@ -1567,10 +1591,11 @@ function engineLine(s,seat,change){
   const name=pc?.sheet?.name||'PC'
   return addFeed(s.play,{role:'table',change:{seat,kind:change.kind},text:name+' · '+change.text})
 }
-// Opens 마지막 숨 for the first PC whose HP reached 0, unless a move is open.
-function breathCheck(s,seats){
+// Opens 마지막 숨 for the next PC that harm brought to 0 HP, unless a move is
+// open. seats covers harm saved before the engine marked who was falling.
+function breathCheck(s,seats=[]){
   const {play}=s,st=stateOf(s)
-  const seat=seats.find(x=>st[x]&&st[x].hp===0&&!st[x].down)
+  const seat=Object.keys(st).find(x=>st[x].hp===0&&!st[x].down&&(st[x].falling||seats.includes(x)))
   if(!seat||actionOpen(play.action))return false
   const found=movesFor({build:s.started.build}).find(m=>m.id==='lastBreath')
   if(!found)return false
@@ -1600,9 +1625,10 @@ function nextAfterRoll(s,a){
 export function playChoose(c,p){
   const s=playSession(c,p.session),{play}=s,a=play.action
   playCheck(play.wait==='me'&&a?.stage==='choose','고를 질문이 없어요.')
+  playCheck(p.question===null||a.asked.length<a.asks,'이 판정의 질문을 모두 썼어요. 질문 그만하기로 마쳐 주세요.')
   const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
   if(p.question===null){
-    a.unused=a.asks-a.asked.length
+    a.unused=Math.max(0,a.asks-a.asked.length)
     addFeed(play,{role:'table',action:a.id,text:a.label+' · 남은 질문 '+a.unused+'개를 쓰지 않았어요.'})
     finishAction(play,move)
     return
@@ -1648,6 +1674,7 @@ function recentLines(c,s){
   return s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({who:who[role]||role,text,...(table?{table}:{})}))
 }
 
+const dealText={accept:'받아들임',refuse:'거절'}
 // What the GM model reads. GM notes are its own; the friend never gets them.
 export function gmInput(c,s){
   const {play,started}=s
@@ -1670,10 +1697,11 @@ export function gmInput(c,s){
     task:{...task,...(['reply','table','harm'].includes(task.kind)?{from:who[from||'me']}:{})},moves:play.pending.kind==='reply'?moves:[],
     ...(a?{action:{move:a.label,stat:a.statLabel,who:who[a.who],reason:a.reason,
       ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
-      outcome:a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
+      outcome:a.deal?(a.deal==='accept'?'거래를 받아들여 HP 1로 버틴다':'거래를 거절하고 쓰러진다'):a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
+      ...(dealOpen(s,a)||a.deal?{deal:a.deal?dealText[a.deal]:a.stage==='deal'?'답을 기다리는 중':'조건 제시'}:{}),
       ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
       ...(a.asks?{asked:a.asked.map(i=>def(a).questions[i]),questionsLeft:a.asks-a.asked.length}:{})}}:{}),
-    ...(recentDone?{lastAction:{move:last.label,result:tierText(last),status:'끝난 판정',
+    ...(recentDone?{lastAction:{move:last.label,result:tierText(last),...(last.deal?{deal:dealText[last.deal]}:{}),status:'끝난 판정',
       ...(last.asks?{asked:last.asked.map(i=>def(last).questions[i]),questionsUnused:last.unused||0}:{})}}:{}),
     ...(play.corrections?.length?{corrections:play.corrections.slice(-5).map(({label,reason,text})=>({label,reason,text}))}:{})}
 }
@@ -1716,6 +1744,7 @@ function parseStateChanges(c,s,data,kind){
   playCheck(Array.isArray(harm)&&harm.length<=harmLimit&&Array.isArray(changes)&&changes.length<=changeLimit,'피해·변화 목록 오류')
   if(!harm.length&&!changes.length)return {harm:[],changes:[]}
   playCheck(['reply','result','miss','harm'].includes(kind),'지금은 피해나 수치 변화를 요청할 수 없어요.')
+  playCheck(!dealOpen(s,s.play.action),'거래에 답하기 전에는 피해나 수치 변화를 요청할 수 없어요. 조건만 제시해 주세요.')
   playCheck(kind!=='harm'||!harm.length,'엔진이 굴린 피해를 이야기로 옮길 차례예요. 새 피해는 다음 장면에서 요청해요.')
   const states=structuredClone(stateOf(s))
   const int=(v,lo,hi)=>v==null?0:(playCheck(Number.isInteger(v)&&v>=lo&&v<=hi,'수치 범위를 확인해 주세요.'),v)
@@ -1772,13 +1801,18 @@ export function applyGm(c,s,reply,random=Math.random){
     const a=play.action
     a.stage='choose'
     if(a.asked.length>=a.asks)finishAction(play,movesFor({build:s.started.build}).find(m=>m.id===a.move))
-  }else if(kind==='result'||kind==='miss')finishAction(play)
+  }else if(kind==='result'||kind==='miss'){
+    // The GM has named Death's terms; now the PC's player decides.
+    if(dealOpen(s,play.action)){play.action.stage='deal';play.action.terms=reply.say}
+    else finishAction(play)
+  }
   // The engine rolls the GM's harm and applies the other changes after the
   // GM's words, each on its own line.
   const st=stateOf(s),hit=[]
   for(const h of reply.harm||[]){
     const n=Number(h.die.slice(1)),roll=1+Math.floor(random()*n)
     const r=changeState(st[h.seat],{kind:'harm',die:h.die,roll,bonus:h.bonus,piercing:h.piercing,ignoreArmor:h.ignoreArmor})
+    if(r.to===0&&!st[h.seat].down)st[h.seat].falling=true
     engineLine(s,h.seat,{kind:'harm',text:r.text+' · '+h.reason})
     hit.push({seat:h.seat,die:h.die,roll,bonus:h.bonus,armor:r.armor,taken:r.taken,from:r.from,to:r.to,max:st[h.seat].maxHp,reason:h.reason})
   }
@@ -1791,6 +1825,8 @@ export function applyGm(c,s,reply,random=Math.random){
     return
   }
   if(kind==='harm')breathCheck(s,play.undo.pending.harm.map(h=>h.seat))
+  // Two PCs can fall together: the second rolls once the first is settled.
+  else if(before.action?.move==='lastBreath'&&!play.action)breathCheck(s)
 }
 // The last GM reply can be asked again while only engine lines follow it.
 function redoOpen(play){
@@ -1822,19 +1858,28 @@ export function friendInput(c,s){
   const pcs=namedPcs(s),mine=pcLabel(started.pcs.find(p=>p.seat==='friend'))
   return {session:focusLabel(c,s.id),rule:started.rule,you:pcs.find(p=>p.pc===mine),
     party:pcs.filter(p=>p.pc!==mine),opening:started.opening,previous:previousSessions(c,s.id,false),
-    facts:play.facts.map(f=>f.text),recent:recentLines(c,s)}
+    facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
+    ...(friendDeal(play)?{deal:{move:play.action.label,terms:play.action.terms,accept:'HP 1로 버틴다',refuse:'쓰러진다'}}:{})}
 }
-export function friendTurn(c,s,text){
+const friendDeal=play=>play.action?.stage==='deal'&&play.action.who==='friend'
+// A friend's line, and its answer when Death is waiting for one.
+export function parseFriend(s,data){
+  const deal=friendDeal(s.play)
+  playCheck(Object.keys(data||{}).sort().join()===(deal?'deal,say':'say')&&typeof data.say==='string'&&data.say.trim()&&data.say.length<=1000,'친구 발언 형식 오류')
+  playCheck(!deal||['accept','refuse'].includes(data.deal),'거래에 대한 답은 accept나 refuse예요.')
+  return data
+}
+export function friendTurn(c,s,{say,deal}){
   const {play}=s
-  playCheck(play.wait==='me'&&!actionOpen(play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
-  playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
-  addFeed(play,{role:'friend',text:playText(plainText(text),1000,'친구 발언')})
+  friendCheck(s)
+  addFeed(play,{role:'friend',text:playText(plainText(say),1000,'친구 발언')})
+  if(friendDeal(play)){settleDeal(s,deal==='accept');return}
   play.wait='gm'
   // A judgment asked for in reply to this line is the friend's PC's own.
   play.pending={kind:'reply',from:'friend'}
 }
 export function friendCheck(s){
-  playCheck(s.play.wait==='me'&&!actionOpen(s.play.action),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
+  playCheck(s.play.wait==='me'&&(!actionOpen(s.play.action)||friendDeal(s.play)),'판정 중에는 친구에게 차례를 넘길 수 없어요.')
   playCheck(s.started.pcs.some(p=>p.seat==='friend'),'이 회차에 함께한 친구 PC가 없어요.')
 }
 
@@ -1903,14 +1948,17 @@ export function levelUp(c,p){
 }
 
 // Corrections never reroll. They change a modifier or void a move and keep
-// the reason next to the original roll.
-export function playCorrect(c,p){
+// the reason next to the original roll. Only damage a corrected hit never had
+// is rolled, once. What was already spent stays, and the line says so.
+export function playCorrect(c,p,random=Math.random){
   const s=playSession(c,p.session),{play}=s
   playCheck(play.wait==='me','GM의 응답이 끝난 뒤 정정할 수 있어요.')
   const reason=playText(p.reason,300,'정정 이유')
   const current=play.action?.id===p.action
   const a=current?play.action:play.actions.find(x=>x.id===p.action&&!x.void)
   playCheck(a,'정정할 판정을 찾지 못했어요.')
+  playCheck(a.move!=='lastBreath','마지막 숨은 정정할 수 없어요. 결과가 정해진 뒤 HP를 ‘수치 직접 조정’에서 고쳐 주세요.')
+  const move=movesFor({build:s.started.build}).find(m=>m.id===a.move)
   const wasMiss=a.tier==='miss'
   play.corrections??=[]
   let text
@@ -1924,19 +1972,47 @@ export function playCorrect(c,p){
   }else{
     playCheck(p.kind==='mod'&&Number.isInteger(p.mod)&&p.mod>=-3&&p.mod<=4&&a.dice,'고칠 수정치를 확인해 주세요.')
     playCheck(!current||a.stage==='choose','진행 중인 판정은 질문을 고를 때만 수정치를 고칠 수 있어요.')
-    const before={mod:a.mod,total:a.total,tier:a.tier}
+    const before={mod:a.mod,total:a.total,tier:a.tier,asks:a.asks}
     a.mod=p.mod
     settleRoll(s,a)
     if(current&&a.asks<a.asked.length){a.mod=before.mod;settleRoll(s,a);playCheck(false,'이미 고른 질문보다 줄일 수 없어요.')}
     if(wasMiss!==(a.tier==='miss'))play.xp[a.who]=Math.max(0,(play.xp[a.who]||0)+(a.tier==='miss'?1:-1))
-    if(a.tier==='miss')delete a.damage
+    const notes=[]
+    // A roll of damage is kept aside on a miss, so it is never rolled twice.
+    if(a.tier==='miss'){if(a.damage){a.heldDamage=a.damage;delete a.damage}}
+    else if(move.damage&&!a.damage){
+      const die=s.started.pcs.find(p=>p.seat===a.who)?.damage
+      a.damage=a.heldDamage||(die?{die,roll:1+Math.floor(random()*Number(die.slice(1)))}:undefined)
+      if(a.damage)notes.push('피해 '+a.damage.die+' → '+a.damage.roll)
+      else delete a.damage
+    }
     // A current roll that drops to a miss now waits for the GM's move.
     if(current&&a.tier==='miss'){a.stage='result';play.wait='gm';play.pending={kind:'result',tier:'miss'}}
-    text=a.label+' · 수정치 '+before.mod+' → '+a.mod+' · '+before.total+' → '+a.total+(before.tier!==a.tier?' ('+tierText(a)+')':'')
+    else if(current&&a.asked.length>=a.asks){finishAction(play,move);notes.push('질문을 모두 써서 판정을 마침')}
+    else if(!current&&move.asks)notes.push(...settleAsked(play,a,move,before.asks))
+    text=a.label+' · 수정치 '+before.mod+' → '+a.mod+' · '+before.total+' → '+a.total+(before.tier!==a.tier?' ('+tierText(a)+')':'')+notes.map(n=>' · '+n).join('')
   }
   play.corrections.push({id:nextId(play,'c'),action:a.id,label:a.label,kind:p.kind,reason,text,at:Date.now()})
   addFeed(play,{role:'table',action:a.id,text:'정정 · '+text+' — '+reason})
   delete play.undo
+}
+
+// A finished 상황 파악 whose result changed: its unspent +1 follows the new
+// result, while answers and a spent +1 stay as they happened.
+function settleAsked(play,a,move,asksBefore){
+  const notes=[],mine=(play.effects??=[]).filter(e=>e.from===a.id)
+  a.unused=Math.max(0,a.asks-a.asked.length)
+  if(a.tier==='miss'){
+    if(mine.some(e=>!e.used)){play.effects=play.effects.filter(e=>e.from!==a.id||e.used);notes.push('쓰지 않은 보너스 +1을 거둠')}
+    else if(mine.length)notes.push('이미 쓴 +1은 그대로 둠')
+  }else if(a.asked.length&&!mine.length){
+    play.effects.push({id:nextId(play,'e'),seat:a.who,text:move.after,from:a.id})
+    notes.push('보너스 +1을 돌려줌')
+  }
+  if(a.asked.length>a.asks)notes.push('이미 받은 답은 그대로 둠')
+  const more=a.asks-Math.max(asksBefore,a.asked.length)
+  if(more>0)notes.push('끝난 판정이라 늘어난 질문 '+more+'개는 쓰지 않음')
+  return notes
 }
 
 export function pauseSession(c,p,paused){
@@ -1955,7 +2031,7 @@ export function recapInput(c,s){
   return {session:focusLabel(c,s.id),pcs:namedPcs(s),opening:s.started.opening,materials:s.started.materials,
     gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:recentLines(c,s),
     next:drafts.map(x=>({id:x.id,title:focusLabel(c,x.id),opening:x.opening,firstQuestion:x.firstQuestion,
-      materials:x.links.map(id=>c.scenario?.parts.find(p=>p.id===id)).filter(Boolean).map(({id,text})=>({id,text}))})),
+      materials:linkIds(x).map(id=>c.scenario?.parts.find(p=>p.id===id)).filter(Boolean).map(({id,text})=>({id,text}))})),
     targets:recapTargets(c)}
 }
 function recapTargets(c){
@@ -2017,12 +2093,12 @@ export function playView(s){
   return {play:{rule:started.rule,pcs:started.pcs,opening:started.opening,materials:started.materials,
     feed:play.feed,facts:play.facts,xp:play.xp,wait:play.wait,pending:play.pending?{kind:play.pending.kind}:null,
     paused:!!play.paused,effects:(play.effects||[]).filter(e=>!e.used).map(({id,seat,text})=>({id,seat,text})),
-    actions:play.actions.filter(x=>x.dice&&!x.void).slice(-8).map(({id,label,statLabel,mod,dice,total,tier})=>({id,label,statLabel,mod,dice,total,tier})),
+    actions:play.actions.filter(x=>x.dice&&!x.void&&x.move!=='lastBreath').slice(-8).map(({id,label,statLabel,mod,dice,total,tier})=>({id,label,statLabel,mod,dice,total,tier})),
     endQuestions:sessionEndQuestions[familyOf(started.build)]||[],
     moves:movesFor({build:started.build}).map(({id,label})=>({id,label})),
     canRedo:redoOpen(play),
     state:stateOf(s,false),debilities:debilityList.map(({id,label,stat})=>({id,label,stat})),
-    action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,
+    action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,terms:a.terms,
       damage:a.damage,bands:(({strong,weak,miss,damage})=>({strong,weak,...(miss?{miss}:{}),...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
       asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
     ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
@@ -3807,6 +3883,7 @@ export const playCss=`
 .tt-table .tt-roll.compact>small{letter-spacing:0}
 .tt-table .tt-judge{padding:10px 12px;border:1px solid #947244;border-radius:12px;background:#22362e}
 .tt-table .tt-judge h4{margin:0 0 4px;color:#f4ce89}
+.tt-table .tt-judge .tt-terms{margin:6px 0;padding:6px 10px;border-left:3px solid #efce8e;white-space:pre-wrap}
 .tt-table .tt-judge ul{margin:6px 0;padding-left:18px}
 .tt-table .tt-judge li{margin:2px 0}
 @keyframes tt-tumble{0%{transform:rotate(-14deg) translateY(0)}50%{transform:rotate(9deg) translateY(-6px)}100%{transform:rotate(16deg) translateY(0)}}
@@ -3923,14 +4000,14 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }else if(play.wait==='gm'){
     compose.append(el('small',names.gm+'의 응답을 기다리고 있어요. 실패했다면 다시 받을 수 있어요.'))
     button(compose,'GM 응답 받기',()=>send('playGm',{session:s.id}),true)
-  }else if(a&&['roll','choose'].includes(a.stage)){
+  }else if(a&&['roll','choose','deal'].includes(a.stage)){
     // The judgment card: what the GM asked for and what each band means.
     const card=el('div',null,'tt-judge')
     const sign=a.mod<0?String(a.mod):'+'+a.mod
     const forFriend=a.who==='friend'
     card.append(el('h4','판정 요청 · '+(forFriend?names.friend+' · ':'')+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
     // The friend's PC rolls with its own sheet; the table presses the button and picks with them.
-    if(forFriend)card.append(el('p',names.friend+'의 판정이에요. '+(a.stage==='roll'?names.friend+'의 능력치로 테이블이 굴려요.':'남은 질문은 '+names.friend+'와 함께 골라요.')))
+    if(forFriend)card.append(el('p',names.friend+'의 판정이에요. '+(a.stage==='roll'?names.friend+'의 능력치로 테이블이 굴려요.':a.stage==='deal'?'거래에는 '+names.friend+'가 직접 답해요.':'남은 질문은 '+names.friend+'와 함께 골라요.')))
     if(a.stage==='roll'){
       const bands=el('ul')
       bands.append(el('li','10+ · '+(a.bands?.strong||'완전한 성공')),el('li','7~9 · '+(a.bands?.weak||'부분 성공')),
@@ -3944,6 +4021,14 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
         row.append(use,el('span','보너스 +1 쓰기 · '+forward.text));card.append(row)
       }
       button(card,'2d6 굴리기',()=>send('playRoll',{session:s.id,forward:!!use?.checked}),true).title='테이블 엔진이 서버에서 한 번만 굴려 저장해요.'
+    }else if(a.stage==='deal'){
+      // Death's terms stay on the card while the table talks them over.
+      card.append(el('p',a.terms,'tt-terms'),el('small','받아들이면 HP 1로 버티고, 거절하면 쓰러져요. 답하기 전까지는 HP 0이에요.'))
+      if(forFriend)button(card,names.friend+'에게 물어보기',()=>send('playFriend',{session:s.id}),true).title=c.player.name+'가 받아들일지 거절할지 정해요. 최대 2회 호출.'
+      else{
+        confirm(card,'거래 받아들이기','조건을 치르고 HP 1로 돌아와요. 되돌릴 수 없어요.',()=>send('playDeal',{session:s.id,accept:true}))
+        confirm(card,'거래 거절하기','조건을 물리치고 쓰러져요. 되돌릴 수 없어요.',()=>send('playDeal',{session:s.id,accept:false}))
+      }
     }else{
       card.append(el('p',a.dice.join(' + ')+rollSigned(a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total+' · 질문 '+(a.asks-a.asked.length)+'개 남음'))
       const list=el('div',null,'tt-questions')
@@ -4004,7 +4089,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   const box=el('section',null,'tt-play-state')
   side.append(box)
   box.append(el('h3','지금 테이블'))
-  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':names.me+' · 말하거나 행동할 차례'
+  const waiting=show?'테이블 · 판정 굴림':play.wait==='gm'?names.gm+' · 응답 차례':a?.stage==='roll'?names.me+' · 판정 굴림 차례':a?.stage==='choose'?names.me+' · 질문을 고를 차례':a?.stage==='deal'?names[a.who]+' · 거래에 답할 차례':names.me+' · 말하거나 행동할 차례'
   box.append(el('p',waiting,'tt-play-wait'))
   if(a){
     const sign=a.mod<0?String(a.mod):'+'+a.mod
@@ -4012,7 +4097,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     const tier={strong:'완전한 성공',weak:'부분 성공',miss:'실패 · 경험치 1'}[a.tier]
     if(a.dice&&!show)box.append(el('p',a.dice.join(' + ')+rollSigned(a.mod)+(a.bonus?' + '+a.bonus:'')+' = '+a.total+' · '+
       (a.asks?'질문 '+(a.asks-a.asked.length)+'개 남음':tier)+(a.damage?' · 피해 '+a.damage.die+' → '+a.damage.roll:'')))
-    if(['roll','choose'].includes(a.stage))box.append(el('small','판정 카드는 진행 칸 아래에 있어요.'))
+    if(['roll','choose','deal'].includes(a.stage))box.append(el('small','판정 카드는 진행 칸 아래에 있어요.'))
   }
   if(play.facts.length){
     box.append(el('h4','확정된 사실'))
@@ -4022,7 +4107,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }
   if(play.effects.length&&!a)box.append(el('small','남은 보너스 · '+play.effects.map(e=>names[e.seat]+' '+e.text).join(', ')))
   // Corrections keep the dice: fix a modifier or void a move, with a reason.
-  const fixable=[...play.actions,...(a?.dice?[a]:[])]
+  const fixable=[...play.actions,...(a?.stage==='choose'?[a]:[])]
   if(fixable.length&&play.wait==='me'&&!play.paused){
     const d=el('details',null,'tt-play-fix')
     d.open=!!state.fixing
@@ -4041,7 +4126,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
   }
   const xp=Object.entries(play.xp||{})
   if(xp.length)box.append(el('small','경험치 · '+xp.map(([seat,n])=>names[seat]+' '+n).join(', ')))
-  pcStatePanel(play,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','choose','answer','result','miss'].includes(a.stage))&&!show})
+  pcStatePanel(play,names,box,{el,field,button,send,state,s,open:play.wait==='me'&&!play.paused&&!(a&&['roll','choose','deal','answer','result','miss'].includes(a.stage))&&!show})
   for(const pc of play.pcs){
     const d=el('details')
     d.append(el('summary',(pc.sheet.name||'PC')+' · '+pc.player+(pc.growth?' · 레벨 '+pc.growth.level:'')))
@@ -5139,7 +5224,7 @@ export function setup(ctx){
     // a closed session asks for its recap. A failure leaves a retry button.
     const played=c?.sessions?.find(s=>s.id===currentPacket.session||s.id===currentPacket.focus)
     // After harm the GM is asked again to tell what the engine rolled.
-    if(['startSession','playSay','playRoll','playChoose','playFriend','playGm'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm'){
+    if(['startSession','playSay','playRoll','playChoose','playDeal','playFriend','playGm'].includes(pending)&&played?.status==='live'&&played.play.wait==='gm'){
       send('playGm',{session:played.id})
       // Redraw once so the table shows the GM at work, not a retry button.
       if(waiting)render()

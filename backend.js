@@ -5,7 +5,7 @@ import { listPresets, readBlocks, presetInfo, configure, lockList, compose } fro
 import {buildSheet,sheetKit,normalizeBuild,retiredNotes} from './rules.js'
 import {trackVersions,findVersion,versionFits} from './versions.js'
 import {storyView,storyScope,addSession,deleteSession,deletePart,editStory,gmNote,writeGmNote} from './scenario.js'
-import {playMoves,liveSession,startSession,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
+import {playMoves,liveSession,startSession,pausedCheck,playCorrect,playAdjust,pauseSession,levelUp,playSay,playRoll,playChoose,playDeal,gmInput,parseGm,applyGm,undoGm,friendInput,friendCheck,parseFriend,friendTurn,closeSession,recapInput,parseRecap,applyRecap,clearChecks,previousSessions,playStoryView} from './play.js'
 import {roomAction,roomOptions,updatePreparation,normalizeRoom,canChangeRules,changeBlankBuild,savePlan} from './rooms.js'
 const check = (ok, message) => { if (!ok) throw Error(message) }
 const clean = (s, n = 600) => typeof s === 'string' ? s.trim().slice(0,n) : ''
@@ -322,6 +322,7 @@ export function start(api,{random=Math.random}={}){
       case 'playSay':playSay(c,p);break
       case 'playRoll':playRoll(c,p,random);break
       case 'playChoose':playChoose(c,p);break
+      case 'playDeal':playDeal(c,p);break
       case 'playGm': {
         const s=liveSession(c)
         check(s&&s.id===p.session,'진행 중인 회차가 아니에요.')
@@ -337,14 +338,10 @@ export function start(api,{random=Math.random}={}){
         check(s&&s.id===p.session&&c.player,'진행 중인 회차가 아니에요.')
         pausedCheck(s)
         friendCheck(s)
-        const text=await model('playFriend',c.player,friendInput(c,s),data=>{
-          check(Object.keys(data||{}).join()==='say'&&typeof data.say==='string'&&data.say.trim()&&data.say.length<=1000,'친구 발언 형식 오류')
-          return data.say
-        })
-        friendTurn(c,s,text)
+        friendTurn(c,s,await model('playFriend',c.player,friendInput(c,s),data=>parseFriend(s,data)))
         break
       }
-      case 'playCorrect':playCorrect(c,p);break
+      case 'playCorrect':playCorrect(c,p,random);break
       case 'playAdjust':playAdjust(c,p);break
       case 'pauseSession':pauseSession(c,p,true);break
       case 'resumeSession':pauseSession(c,p,false);break

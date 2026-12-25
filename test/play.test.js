@@ -38,7 +38,7 @@ async function playTable(rule=ruleId,form=formId){
     return r
   }
   await send('create',{ruleId:rule,formId:form,title:'두 번 오는 막배',gm:'gm',player:'friend'})
-  return {kit,send,answers,prompts,dice,get c(){return c},stored:()=>storage.list[0],
+  return {kit,send,answers,prompts,dice,get c(){return c},stored:()=>storage.list[0],edit:f=>f(storage.list[0]),
     latest:()=>JSON.parse(prompts.at(-1).at(-1).content),
     recall:()=>recall([],{userId:'owner',chatId:'room',generationType:'normal'}),
     session:id=>c.sessions.find(s=>s.id===id)}
@@ -562,4 +562,164 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   await f.send('startSession',{focus:'s02'})
   st=f.stored().sessions.find(s=>s.id==='s02').play.state.me
   assert.deepEqual([st.hp,st.coin,st.debilities,st.items.find(i=>i.name==='던전용 식량').left],[5,view.coins+5,['weak'],4])
+})
+
+// 회차를 시작해 첫 발언까지 받은 상태에서, HP를 정해 두고 한 번에 쓰러뜨린다.
+async function fallen(...names){
+  const f=await preparedTable()
+  await f.send('startSession',{focus:'s01'})
+  f.saved=()=>f.stored().sessions.find(s=>s.id==='s01')
+  f.gm=async(say,extra={},packet={})=>{f.answers.push({say,facts:[],...extra});await f.send('playGm',{session:'s01',...packet})}
+  await f.gm('다리가 보인다.')
+  if(names.length){
+    await f.send('playSay',{session:'s01',text:'다리를 건넌다'})
+    f.dice.push(...names.map(()=>0.99))
+    await f.gm('바위가 쏟아진다.',{harm:names.map(to=>({to,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))})
+    // 최대 HP보다 약하면 한 번 더 맞는다.
+    if(names.some(n=>f.saved().play.state[n==='리안'?'me':'friend'].hp>0)){
+      await f.gm('바위가 멎는다.')
+      if(f.saved().play.action)throw Error('이미 열린 판정')
+      await f.send('playSay',{session:'s01',text:'버틴다'})
+      f.dice.push(...names.map(()=>0.99))
+      await f.gm('또 쏟아진다.',{harm:names.map(to=>({to,die:'d12',bonus:6,ignoreArmor:true,reason:'바위'}))})
+    }
+    await f.gm('숨이 멎어 간다.')
+  }
+  return f
+}
+
+test('J 마지막 숨 · 7~9는 거래에 답할 때까지 HP 0으로 기다리고, 받아들여야 HP 1, 거절하면 쓰러진다',async()=>{
+  for(const accept of [true,false]){
+    const f=await fallen('리안')
+    const {saved}=f
+    f.dice.push(0.5,0.5)
+    await f.send('playRoll',{session:'s01'})
+    assert.deepEqual([saved().play.action.tier,saved().play.state.me.hp,saved().play.state.me.down],['weak',0,false])
+    // 조건을 내미는 응답에서는 수치를 바꿀 수 없다.
+    f.answers.push({say:'살려 주마.',facts:[],changes:[{to:'리안',kind:'hp',amount:3,reason:'거래'}]})
+    await f.gm('죽음이 묻는다. 네 이름을 두고 가면 돌려보내 주지.')
+    assert.match(f.prompts.at(-1).at(-1).content,/거래에 답하기 전/)
+    assert.match(f.prompts.at(-1).at(-2).content,/"deal":"조건 제시"/)
+    const open=f.session('s01').play
+    assert.deepEqual([open.action.stage,open.wait,open.state.me.hp],['deal','me',0])
+    // 답하기 전에는 마치거나 말하거나 손으로 고칠 수 없다. 테이블 이야기는 된다.
+    await f.send('closeSession',{session:'s01',endQuestions:[]},false)
+    await f.send('playSay',{session:'s01',text:'일어선다'},false)
+    await f.send('playAdjust',{session:'s01',seat:'me',kind:'hp',amount:3},false)
+    await f.send('playCorrect',{session:'s01',action:open.action.id,kind:'void',reason:'취소'},false)
+    await f.send('playSay',{session:'s01',text:'이름을 잃으면 어떻게 돼?',table:true})
+    await f.gm('아무도 너를 부르지 못해.')
+    assert.equal(f.session('s01').play.action.stage,'deal')
+    // 조건을 다시 받아도 판정과 거래는 그대로다.
+    await f.gm('이름의 뜻만 잊게 될 거야.',{},{again:true})
+    assert.deepEqual([saved().play.action.stage,saved().play.action.total],['deal',8])
+    await f.send('pauseSession',{session:'s01'})
+    await f.send('playDeal',{session:'s01',accept},false)
+    await f.send('resumeSession',{session:'s01'})
+    await f.send('playDeal',{session:'s01'},false)
+    await f.send('playDeal',{session:'s01',accept})
+    assert.deepEqual([saved().play.state.me.hp,saved().play.state.me.down,saved().play.wait],accept?[1,false,'gm']:[0,true,'gm'])
+    await f.send('playDeal',{session:'s01',accept},false)
+    await f.gm(accept?'숨이 돌아온다.':'리안이 눈을 감는다.')
+    assert.match(f.prompts.at(-1).at(-1).content,accept?/"deal":"받아들임"/:/"deal":"거절"/)
+    assert.equal(saved().play.action,null)
+    await f.gm('다시 쓴 묘사.',{},{again:true})
+    assert.deepEqual([saved().play.state.me.hp,saved().play.feed.filter(m=>m.change?.kind==='breath').length],[accept?1:0,1])
+    await f.send('closeSession',{session:'s01',endQuestions:[]})
+  }
+})
+
+test('J 마지막 숨 · 두 PC가 함께 쓰러지면 차례로 굴리고, 친구의 거래는 친구가 답한다',async()=>{
+  const f=await fallen('리안','서리PC')
+  const {saved}=f
+  assert.equal(saved().play.action.who,'me')
+  f.dice.push(0.99,0.99)
+  await f.send('playRoll',{session:'s01'})
+  await f.gm('리안의 숨이 돌아온다.')
+  assert.deepEqual([saved().play.action?.move,saved().play.action?.who,saved().play.wait],['lastBreath','friend','me'])
+  await f.send('closeSession',{session:'s01',endQuestions:[]},false)
+  f.dice.push(0.5,0.5)
+  await f.send('playRoll',{session:'s01'})
+  await f.gm('죽음이 서리에게 묻는다. 검을 두고 갈래?')
+  await f.send('playDeal',{session:'s01',accept:true},false)
+  // 답이 빠지면 다시 묻고, 친구가 고른 대로 한 번만 적용한다.
+  f.answers.push({say:'검은 가져가.'},{say:'검은 가져가.',deal:'accept'})
+  await f.send('playFriend',{session:'s01'})
+  assert.match(f.prompts.at(-1)[0].content,/deal/)
+  assert.equal(JSON.parse(f.prompts.at(-1).at(-2).content).deal.move,'마지막 숨')
+  assert.deepEqual([saved().play.state.friend.hp,saved().play.state.friend.down,saved().play.wait],[1,false,'gm'])
+  await f.gm('서리도 숨을 들이켠다.')
+  assert.deepEqual([saved().play.action,saved().play.wait],[null,'me'])
+  // 손으로 0에 맞춘 HP는 마지막 숨을 열지 않는다.
+  await f.send('playAdjust',{session:'s01',seat:'me',kind:'hp',amount:-1})
+  await f.send('playSay',{session:'s01',text:'주위를 본다'})
+  await f.gm('조용하다.')
+  assert.equal(saved().play.action,null)
+  await f.send('closeSession',{session:'s01',endQuestions:[]})
+})
+
+test('J 판정 정정 · 질문 수·미사용 +1·명중 피해가 고친 결과와 맞고, 이미 쓴 것은 되돌리지 않는다',async()=>{
+  const f=await fallen()
+  const {saved}=f
+  const move=async(id,...dice)=>{
+    await f.send('playSay',{session:'s01',text:'해 본다'})
+    await f.gm('판정이야.',{move:{id,reason:'시도'}})
+    f.dice.push(...dice)
+    await f.send('playRoll',{session:'s01'})
+    return saved().play.action.id
+  }
+  const fix=(action,mod,ok=true)=>f.send('playCorrect',{session:'s01',action,kind:'mod',mod,reason:'수정치 확인'},ok)
+  const seen=async q=>{await f.send('playChoose',{session:'s01',question:q});await f.gm('답이야.')}
+  // 4+4+2=10에서 질문 하나를 쓴 뒤 9로 고치면 거기서 끝난다.
+  const look=await move('discern',0.5,0.5)
+  await seen(0)
+  await fix(look,1)
+  assert.equal(saved().play.action,null)
+  assert.deepEqual([saved().play.actions.at(-1).asks,saved().play.actions.at(-1).unused||0,saved().play.effects.length],[1,0,1])
+  await f.send('playChoose',{session:'s01',question:1},false)
+  // 끝난 판정이 실패가 되면 안 쓴 +1을 거두고, 되돌리면 돌려준다.
+  await fix(look,-2)
+  assert.deepEqual([saved().play.effects.length,saved().play.xp.me],[0,1])
+  await fix(look,2)
+  assert.deepEqual([saved().play.effects.length,saved().play.xp.me],[1,0])
+  assert.match(saved().play.feed.at(-1).text,/늘어난 질문/)
+  // 대결 3+3+0=6 → 7. 2d6은 그대로, 피해만 새로 한 번 굴린다.
+  const hack=await move('hack',0.4,0.4)
+  assert.equal(saved().play.action.tier,'miss')
+  await f.gm('칼이 빗나간다.')
+  f.dice.push(0.5)
+  await fix(hack,1)
+  let a=saved().play.actions.at(-1)
+  assert.deepEqual([a.dice,a.total,a.damage],[[3,3],7,{die:'d8',roll:5}])
+  assert.match(saved().play.feed.at(-1).text,/피해 d8 → 5/)
+  await fix(hack,0)
+  assert.equal(saved().play.actions.at(-1).damage,undefined)
+  await fix(hack,1)
+  assert.deepEqual(saved().play.actions.at(-1).damage,{die:'d8',roll:5})
+  // 이미 쓴 +1은 거두지 않고 그렇게 적는다.
+  await f.send('playSay',{session:'s01',text:'다시 친다'})
+  await f.gm('대결이야.',{move:{id:'hack',reason:'공격'}})
+  f.dice.push(0.5,0.5,0.5)
+  await f.send('playRoll',{session:'s01',forward:true})
+  await f.gm('맞는다.')
+  await fix(look,-2)
+  assert.equal(saved().play.effects.filter(e=>e.used).length,1)
+  assert.match(saved().play.feed.at(-1).text,/이미 쓴 \+1/)
+})
+
+test('J 옛 원고 · 0.9.0 형식의 재료 연결도 시작한 회차와 회고에 들어간다',async()=>{
+  const f=await preparedTable()
+  const fields=storyFields(f.c,'s01')
+  await f.send('editStory',{focus:'s01',changes:[{target:'scenario.new.place',value:'검표소',locked:false,base:'',wasLocked:false}]})
+  await f.send('editStory',{focus:'s01',changes:[{target:'session.s01.materials',value:['p01'],locked:false,base:fields['session.s01.materials'].value,wasLocked:false}]})
+  f.edit(c=>{for(const s of c.sessions)s.links=[{id:'p01',rev:1}]})
+  await f.send('startSession',{focus:'s01'})
+  const s=f.stored().sessions.find(s=>s.id==='s01')
+  assert.deepEqual(s.started.materials.map(m=>m.text),['검표소'])
+  f.answers.push({say:'나루다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  await f.send('closeSession',{session:'s01',endQuestions:[]})
+  f.answers.push({recap:'끝.',gmNext:'다음.',checks:[]})
+  await f.send('recap',{session:'s01'})
+  assert.deepEqual(f.latest().next[0].materials.map(m=>m.text),['검표소'])
 })
