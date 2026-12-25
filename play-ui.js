@@ -1,5 +1,6 @@
 import {focusLabel} from './scenario.js'
 import {levelNeed} from './play.js'
+import {foeStands} from './foes.js'
 
 export const playCss=`
 .tt-table .tt-play-table p{background:transparent;border:1px dashed #6f8f80;color:#cfe0d4;font-size:14px}
@@ -13,6 +14,8 @@ export const playCss=`
 .tt-table .tt-play-change p{background:#2a3430;border-left:3px solid #8fc7a6;color:#d8efe0}
 .tt-table .tt-pc-card{padding:8px 10px;border:1px solid #4f6d60;border-radius:10px;background:#1f302a;display:flex;flex-direction:column;gap:4px}
 .tt-table .tt-pc-card h4{margin:0;color:#f4ce89}
+.tt-table .tt-foe-card{border-color:#7d5a4a;background:#2b2826}
+.tt-table .tt-foe-card h4{color:#f0b59e;overflow-wrap:anywhere}
 .tt-table .tt-hp{height:8px;border-radius:4px;background:#3b2a2a;overflow:hidden}
 .tt-table .tt-hp span{display:block;height:100%;background:#d9785f}
 .tt-table .tt-hp.ok span{background:#7fbf8f}
@@ -164,13 +167,15 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
     const sign=a.mod<0?String(a.mod):'+'+a.mod
     const forFriend=a.who==='friend'
     card.append(el('h4','판정 요청 · '+(forFriend?names.friend+' · ':'')+a.label+' · '+a.statLabel+' '+sign),el('small',names.gm+' · '+a.reason))
+    const aim=a.target&&(play.foes||[]).find(f=>f.id===a.target.id)
+    if(aim)card.append(el('p','대상 · '+aim.name+' · HP '+aim.hp+' / '+aim.maxHp+' · 장갑 '+aim.armor,'tt-aim'))
     // The friend's PC rolls with its own sheet; the table presses the button and picks with them.
     if(forFriend)card.append(el('p',names.friend+'의 판정이에요. '+(a.stage==='roll'?names.friend+'의 능력치로 테이블이 굴려요.':a.stage==='deal'?'거래에는 '+names.friend+'가 직접 답해요.':'남은 질문은 '+names.friend+'와 함께 골라요.')))
     if(a.stage==='roll'){
       const bands=el('ul')
       bands.append(el('li','10+ · '+(a.bands?.strong||'완전한 성공')),el('li','7~9 · '+(a.bands?.weak||'부분 성공')),
         el('li','6 이하 · '+(a.bands?.miss||names.gm+'가 상황을 움직여요')+' · 경험치 1'))
-      if(a.bands?.damage)bands.append(el('li','맞히면 피해 '+a.bands.damage+'도 테이블이 굴려요.'))
+      if(a.bands?.damage)bands.append(el('li','맞히면 피해 '+a.bands.damage+'도 테이블이 굴려'+(aim?' 적의 HP에서 빼요.':'요.')))
       card.append(bands)
       const forward=play.effects.find(e=>e.seat===a.who)
       let use
@@ -254,7 +259,7 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
 
   // A friend's roll arrives with all that came of it. The numbers beside the
   // record stay as they were until the dice have landed.
-  if(!show)state.settled={id:s.id,state:play.state,xp:play.xp,facts:play.facts,effects:play.effects}
+  if(!show)state.settled={id:s.id,state:play.state,xp:play.xp,facts:play.facts,effects:play.effects,foes:play.foes}
   const seen=show&&state.settled?.id===s.id?{...play,...state.settled}:play
   const box=el('section',null,'tt-play-state')
   side.append(box)
@@ -354,13 +359,15 @@ function pcStatePanel(play,names,box,{el,field,button,send,state,s,open}){
     }
     box.append(card)
   }
+  foePanel(play,box,el)
   if(!open)return
   // By hand: a purchase, a rest or a fix. The engine logs it as such.
   const d=el('details',null,'tt-play-fix')
   d.open=!!state.adjusting
   d.ontoggle=()=>{state.adjusting=d.open}
   d.append(el('summary','수치 직접 조정'))
-  const who=field(d,'PC',state.adjustSeat||seats[0],seats.map(seat=>[seat,names[seat]]))
+  const targets=[...seats.map(seat=>[seat,names[seat]]),...(play.foes||[]).map(f=>[f.id,'적 · '+f.name])]
+  const who=field(d,'대상',targets.some(([id])=>id===state.adjustSeat)?state.adjustSeat:seats[0],targets)
   const kind=field(d,'항목',state.adjustKind||'hp',[['hp','HP'],['coin','소지금'],['item','소모품'],['debility','약화']])
   const amount=field(d,'바꿀 양 (예: -3, 5)',state.adjustAmount||'')
   const item=field(d,'소모품','',[])
@@ -375,6 +382,9 @@ function pcStatePanel(play,names,box,{el,field,button,send,state,s,open}){
   const why=field(d,'이유',state.adjustWhy||'',null,true)
   why.maxLength=200
   const sync=()=>{
+    // A foe has only HP to change.
+    kind.disabled=!st[who.value]
+    if(kind.disabled)kind.value='hp'
     state.adjustSeat=who.value;state.adjustKind=kind.value;state.adjustAmount=amount.value;state.adjustWhy=why.value
     amount.disabled=kind.value==='debility';item.disabled=kind.value!=='item';deb.disabled=on.disabled=kind.value!=='debility'
   }
@@ -386,6 +396,23 @@ function pcStatePanel(play,names,box,{el,field,button,send,state,s,open}){
     ...(kind.value==='item'?{item:item.value}:{}),reason:why.value}))
   d.append(el('small','기록에 ‘직접 조정’으로 남아요. 주사위는 굴리지 않고 마지막 숨도 열지 않아요.'))
   box.append(d)
+}
+
+// Foes the GM named, with the numbers the engine keeps. Those out of the
+// fight stay as one short line.
+function foePanel(play,box,el){
+  const foes=play.foes||[],standing=foes.filter(foeStands),rest=foes.filter(f=>!foeStands(f))
+  if(!foes.length)return
+  box.append(el('h4','적'))
+  for(const f of standing){
+    const card=el('div',null,'tt-pc-card tt-foe-card'),bar=el('div',null,'tt-hp'),fill=el('span')
+    fill.style.width=Math.round(100*f.hp/f.maxHp)+'%'
+    bar.append(fill)
+    bar.setAttribute('role','meter');bar.setAttribute('aria-label',f.name+' HP '+f.hp+' / '+f.maxHp)
+    card.append(el('h4',f.name),el('strong','HP '+f.hp+' / '+f.maxHp+' · 장갑 '+f.armor),bar)
+    box.append(card)
+  }
+  if(rest.length)box.append(el('small',rest.map(f=>f.name+(f.hp?' · 빠짐':' · 쓰러짐')).join(', '),'tt-foes-out'))
 }
 
 // Growth between sessions for my PC: XP from closed sessions and level ups.

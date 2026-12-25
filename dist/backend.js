@@ -1426,12 +1426,86 @@ export function spendDice(play,log){
   play.dice.log.push(...log)
 }
 
+// foes.js
+// Foes the engine keeps while a session is played: name, HP and armor. The GM
+// names a foe once; from then on only the engine changes its numbers, so a hit
+// is worked out before the GM tells what came of it.
+
+
+export const foeLimits={reply:4,kept:24,hp:60,armor:5}
+const foeCheck=(ok,message)=>{if(!ok)throw Error(message)}
+const foeKey=name=>String(name??'').replace(/\s+/g,'')
+export const findFoe=(foes,name)=>foes.find(f=>f.name===name)||foes.find(f=>foeKey(f.name)===foeKey(name))
+export const foeStands=f=>f.hp>0&&!f.out
+
+// What a reply says of foes: a new one with its numbers, or one that left.
+export function parseFoes(foes,list,taken=[]){
+  foeCheck(Array.isArray(list)&&list.length<=foeLimits.reply,'foes는 '+foeLimits.reply+'개까지 써요.')
+  const known=structuredClone(foes),steps=[]
+  for(const x of list){
+    foeCheck(x&&typeof x==='object'&&Object.keys(x).every(k=>['name','hp','armor','out','reason'].includes(k)),'foes 형식 오류')
+    const name=String(x.name??'').trim()
+    foeCheck(name&&name.length<=40&&!taken.some(t=>foeKey(t)===foeKey(name)),'foes의 name에는 PC가 아닌 적의 이름을 40자 안으로 써요.')
+    const had=findFoe(known,name)
+    if(x.out===true){
+      foeCheck(had,'등록되지 않은 적이에요: '+name)
+      if(!foeStands(had))continue
+      const reason=String(x.reason??'').trim().slice(0,100)
+      steps.push({name:had.name,out:true,...(reason?{reason}:{})})
+    }else{
+      foeCheck(!had||had.hp>0,had?.name+' · 이미 쓰러진 적이에요. 새 적이면 다른 이름을 써요.')
+      // One already standing keeps the engine's numbers; one that left returns with them.
+      if(had&&!had.out)continue
+      if(!had){
+        foeCheck(Number.isInteger(x.hp)&&x.hp>=1&&x.hp<=foeLimits.hp&&Number.isInteger(x.armor??0)&&(x.armor??0)>=0&&(x.armor??0)<=foeLimits.armor,
+          name+'의 hp는 1~'+foeLimits.hp+', armor는 0~'+foeLimits.armor+'의 정수로 써요.')
+        foeCheck(known.length<foeLimits.kept,'이 회차에 등록할 수 있는 적을 모두 썼어요.')
+      }
+      steps.push(had?{name:had.name,back:true}:{name,hp:x.hp,armor:x.armor??0})
+    }
+    stepFoe(known,steps.at(-1))
+  }
+  return {steps,known}
+}
+// One step on a list of foes. Says what the record shows.
+export function stepFoe(foes,step,id){
+  const had=findFoe(foes,step.name)
+  if(step.out){had.out=true;return {foe:had,text:'장면에서 빠짐'+(step.reason?' · '+step.reason:'')}}
+  if(step.back){delete had.out;return {foe:had,text:'다시 나타남 · HP '+had.hp+' / '+had.maxHp}}
+  const foe={id,name:step.name,hp:step.hp,maxHp:step.hp,armor:step.armor}
+  foes.push(foe)
+  return {foe,text:'적으로 등장 · HP '+foe.hp+' · 장갑 '+foe.armor}
+}
+// The foe an attack aims at. It has to be named and still standing.
+export function aimFoe(foes,name,key){
+  const standing=foes.filter(foeStands).map(f=>f.name)
+  const hint=standing.length?'지금 맞설 수 있는 적: '+standing.join(', ')+'. 다른 적이면 이 응답의 foes에 이름·hp·armor로 함께 등록해요.':
+    '아직 등록된 적이 없어요. 이 응답의 foes에 맞서는 적을 이름·hp·armor로 함께 등록해요.'
+  foeCheck(typeof name==='string'&&name.trim(),key+'.target에 공격받는 적의 이름을 써요. '+hint)
+  const foe=findFoe(foes,name.trim())
+  foeCheck(foe&&foeStands(foe),(foe?foe.name+' · 이미 쓰러졌거나 자리를 떠났어요. ':name.trim().slice(0,40)+' · 등록되지 않은 적이에요. ')+hint)
+  return foe
+}
+// A PC's damage on a foe: the same sum as harm on a PC.
+export function hitFoe(foe,damage){
+  const r=changeState(foe,{kind:'harm',die:damage.die,roll:damage.roll})
+  return {id:foe.id,name:foe.name,armor:r.armor,taken:r.taken,from:r.from,to:r.to,max:foe.maxHp,
+    text:r.text+(r.to===0?' · 쓰러짐':'')}
+}
+export const hitView=h=>({name:h.name,armor:h.armor,taken:h.taken,hp:h.from+' → '+h.to+' / '+h.max,
+  ...(h.to===0?{fallen:true}:{}),...(h.taken===0?{blocked:true}:{})})
+// What models read of the foes. damage is a hit already prepared for this
+// reply: what it would do to each one standing.
+export const foeView=(foes,damage)=>foes.map(f=>({name:f.name,hp:f.hp+'/'+f.maxHp,armor:f.armor,
+  ...(f.hp===0?{fallen:true}:f.out?{out:true}:damage?{ifHit:(({taken,hp,fallen,blocked})=>({taken,hp,...(fallen?{fallen}:{}),...(blocked?{blocked}:{})}))(hitView(hitFoe({...f},damage)))}:{})}))
+
 // play.js
 // Playing one session: start, the GM's replies, rule moves, corrections,
 // closing and growth between sessions.
 // Everything that decides the outcome (who waits, dice, chosen questions)
 // is saved before a model is asked to describe it, so a failed or repeated
 // request never rolls or spends a choice twice.
+
 
 
 
@@ -1664,8 +1738,32 @@ export function playRoll(c,p,random=Math.random){
     a.damage={die:die2,roll:1+Math.floor(random()*sides)}
   }
   rollLine(s,a)
+  // The foe's HP moves before the GM is asked to tell it.
+  strikeFoe(s,a)
   if(a.move==='lastBreath')breathAfter(s,a)
   nextAfterRoll(s,a)
+}
+const foesOf=s=>s.play.foes??=[]
+const foeLine=(s,foe,text)=>addFeed(s.play,{role:'table',change:{foe:foe.id,kind:'foe'},text:foe.name+' · '+text})
+const foeStep=(s,step)=>{const {foe,text}=stepFoe(foesOf(s),step,nextId(s.play,'n'));return foeLine(s,foe,text)}
+// A roll's damage on the foe it aimed at, once. Sessions from before 0.14 aim
+// at nobody, and their damage stays a number the GM tells.
+function strikeFoe(s,a){
+  const foe=a.damage&&a.target&&foesOf(s).find(f=>f.id===a.target.id)
+  if(!foe||a.hit)return ''
+  const {text,...hit}=hitFoe(foe,a.damage)
+  a.hit=hit
+  foeLine(s,foe,text)
+  return text
+}
+// A corrected or voided hit gives the foe its HP back.
+function unstrikeFoe(s,a){
+  const foe=a.hit&&foesOf(s).find(f=>f.id===a.hit.id),h=a.hit
+  delete a.hit
+  if(!foe||h.from===h.to)return ''
+  const from=foe.hp
+  foe.hp=Math.min(foe.maxHp,foe.hp+h.from-h.to)
+  return foe.name+' HP '+from+' → '+foe.hp
 }
 function rollLine(s,a){
   const {play}=s
@@ -1796,12 +1894,14 @@ function recentLines(c,s){
   return s.play.feed.slice(-playKeep.context).map(({role,text,table})=>({who:who[role]||role,text,...(table?{table}:{})}))
 }
 
+// Foes come in with the scene or a result, in rules the table rolls for.
+const foesOpen=s=>['opening','reply','result','miss'].includes(s.play.pending?.kind)&&movesFor({build:s.started.build}).length>0
 // The keys this reply may use, beside say.
 function gmKeys(s){
   const {kind}=s.play.pending,dice=diceKind(s)
   return ['say',...(kind==='table'?[]:['facts']),
     ...(kind==='reply'&&movesFor({build:s.started.build}).length?[friendReply(s.play)?'check':'move']:[]),
-    ...(dice?['harm']:[]),...(dice||kind==='harm'?['changes']:[]),'note']
+    ...(foesOpen(s)?['foes']:[]),...(dice?['harm']:[]),...(dice||kind==='harm'?['changes']:[]),'note']
 }
 // What a PC adds to its dice: modifiers with debilities taken off, its damage
 // die and an unspent +1.
@@ -1816,10 +1916,13 @@ export function gmInput(c,s){
   const {play,started}=s
   const defs=movesFor({build:started.build})
   const byFriend=friendReply(play)
-  const moves=defs.filter(m=>!m.engine).map(({id,label,when,stat,stats,strong,weak,damage,counter,questions})=>({id,label,when,strong,weak,...(stats?{stats}:{}),
+  const moves=defs.filter(m=>!m.engine).map(({id,label,when,stat,stats,strong,weak,damage,counter,questions})=>({id,label,when,strong,weak,...(stats?{stats}:{}),...(damage?{target:true}:{}),
     // The friend's roll is settled in this reply, so its parts come along.
     ...(byFriend?{...(stats?{}:{stat}),...(damage?{damage}:{}),...(counter?{counter}:{}),...(questions?{questions:Object.fromEntries(questions.entries())}:{})}:{})}))
   const a=play.action
+  // What the friend's prepared damage would do to each foe, already worked out.
+  const die=byFriend&&moves.length&&started.pcs.find(p=>p.seat==='friend')?.damage,first=play.dice?.rows[play.dice.used]
+  const foes=foeView(play.foes||[],die&&first?{die,roll:first[die]}:null)
   // A judgment that just ended stays in view so the GM does not reopen it.
   const last=!a&&play.actions.at(-1)
   const recentDone=last&&!last.void&&last.dice&&play.seq-(last.doneAt??0)<=8
@@ -1831,7 +1934,7 @@ export function gmInput(c,s){
   if(harm)task.harm=harm.map(({seat,die,roll,bonus,armor,taken,from:hpFrom,to,max,reason})=>({pc:who[seat],die,roll,
     ...(bonus?{bonus}:{}),armor,taken,hp:hpFrom+' → '+to+' / '+max,...(to===0?{fallen:true}:{}),...(taken===0?{blocked:true}:{}),reason}))
   return {session:focusLabel(c,s.id),rule:started.rule,pcs:namedPcs(s),...(started.joined?{joined:started.joined}:{}),opening:started.opening,firstQuestion:started.firstQuestion,
-    materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),
+    materials:started.materials,gmNotes:started.gm,previous:previousSessions(c,s.id,true),...(foes.length?{foes}:{}),
     facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
     task:{...task,...(['reply','table','harm'].includes(task.kind)?{from:who[from||'me']}:{}),allowed:gmKeys(s)},moves:play.pending.kind==='reply'?moves:[],
     ...(play.dice&&diceKind(s)?{dice:diceView(play,byFriend&&moves.length>0)}:{}),
@@ -1840,7 +1943,8 @@ export function gmInput(c,s){
       ...(a.dice?{engine:'테이블 엔진이 굴린 값. 바꾸지 않는다.',roll:rollSum(a),total:a.total,tier:a.tier,result:tierText(a)}:{}),
       outcome:a.deal?(a.deal==='accept'?'거래를 받아들여 HP 1로 버틴다':'거래를 거절하고 쓰러진다'):a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
       ...(dealOpen(s,a)||a.deal?{deal:a.deal?dealText[a.deal]:a.stage==='deal'?'답을 기다리는 중':'조건 제시'}:{}),
-      ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
+      ...(a.target?{target:a.target.name}:{}),
+      ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),...(a.hit?{hit:hitView(a.hit)}:{}),
       ...(a.tier==='weak'&&def(a)?.counter?{counter:true}:{}),
       ...(a.asks?{asked:a.asked.map(i=>def(a).questions[i]),questionsLeft:a.asks-a.asked.length}:{})}}:{}),
     ...(recentDone?{lastAction:{move:last.label,result:tierText(last),...(last.deal?{deal:dealText[last.deal]}:{}),status:'끝난 판정',
@@ -1851,12 +1955,14 @@ export function gmInput(c,s){
 export function parseGm(c,s,data){
   const {kind}=s.play.pending
   const keys=Object.keys(data||{})
-  playCheck(keys.every(k=>['say','facts','move','check','note','harm','changes'].includes(k)),'GM 응답 형식 오류')
+  playCheck(keys.every(k=>['say','facts','move','check','note','harm','changes','foes'].includes(k)),'GM 응답 형식 오류')
   const say=playText(plainText(data.say),1500,'GM 발언')
   const note=data.note==null||data.note===''?'':playText(plainText(data.note),300,'테이블 메모')
   const facts=data.facts??[]
   playCheck(Array.isArray(facts)&&facts.length<=5&&(kind!=='table'||!facts.length),'사실 목록 오류')
   for(const f of facts)playText(f,300,'사실')
+  playCheck(!data.foes?.length||foesOpen(s),'지금은 적을 등록할 수 없어요.')
+  const foes=parseFoes(s.play.foes||[],data.foes??[],s.started.pcs.flatMap(p=>[pcLabel(p),p.sheet?.name].filter(Boolean)))
   let move=null
   if(data.move!=null){
     // A move answers what a player just did, never the opening or table talk.
@@ -1864,17 +1970,17 @@ export function parseGm(c,s,data){
     playCheck(!friendReply(s.play),'친구 PC의 판정은 move가 아니라 check로 이 응답에서 끝내요.')
     const found=movesFor({build:s.started.build}).find(m=>m.id===data.move?.id)
     playCheck(found&&!found.engine,'지원하지 않는 판정이에요.')
-    playCheck(Object.keys(data.move).every(k=>['id','reason','stat'].includes(k)),'판정 형식 오류')
+    playCheck(Object.keys(data.move).every(k=>['id','reason','stat','target'].includes(k)),'판정 형식 오류')
     const stat=found.stats?data.move.stat:found.stat
     playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,statHint('move',found))
-    move={found,stat,reason:playText(data.move.reason,300,'판정 이유')}
+    move={found,stat,reason:playText(data.move.reason,300,'판정 이유'),...(found.damage?{target:aimFoe(foes.known,data.move.target,'move').name}:{})}
   }
   // Lasting facts only: a few per reply, none the table already holds.
   const known=new Set(s.play.facts.map(f=>f.text))
   const kept=[...new Set(facts.map(f=>f.trim()))].filter(f=>!known.has(f)).slice(0,factsPerReply)
   // The dice are spent in the order they are read: the check, then harm.
   const dice=diceReader(s.play)
-  const check=data.check==null?null:parseCheck(s,data.check,dice)
+  const check=data.check==null?null:parseCheck(s,data.check,dice,foes.known)
   const {harm,changes}=parseStateChanges(c,s,data,kind,dice)
   // 7-9 on 대결 always costs a counterattack, even when the foe drops: the
   // model tends to forgive it, so the rule is held here and not by wording.
@@ -1883,7 +1989,7 @@ export function parseGm(c,s,data){
     playCheck(harm.some(h=>h.seat===fight.who),fight.label+' 부분 성공이라 적의 반격이 먼저 들어왔어요. harm에 '+speakers(c,s)[fight.who]+'의 피해를 써요.')
   // My PC's move stops the scene before anything else happens to it.
   playCheck(!harm.length||!move,'move로 판정을 요청한 응답에서는 피해를 함께 쓰지 않아요. 판정 결과가 나온 뒤에 이어 가요.')
-  return {say,facts:kept,move,check,harm,changes,spent:dice.log,...(note?{note}:{})}
+  return {say,facts:kept,move,check,harm,changes,foes:foes.steps,spent:dice.log,...(note?{note}:{})}
 }
 const modText=n=>n<0?'−'+(-n):'+'+n
 // A friend PC's finished roll. The GM read the dice and did the sum; anything
@@ -1892,15 +1998,17 @@ const modText=n=>n<0?'−'+(-n):'+'+n
 function statHint(key,found){
   return found.label+'의 '+key+'.stat에는 '+(found.stats||[found.stat]).join('·')+(found.stats?' 중 하나를 꼭 써요.':'를 써요.')
 }
-function parseCheck(s,x,dice){
+function parseCheck(s,x,dice,foes){
   const {play}=s
   playCheck(friendReply(play),'check는 친구 PC의 발언에 답할 때만 써요. 내 PC의 판정은 move로 요청해요.')
-  playCheck(Object.keys(x).every(k=>['id','stat','reason','total','tier','forward','damage','asked'].includes(k)),'check 형식 오류')
+  playCheck(Object.keys(x).every(k=>['id','stat','reason','total','tier','forward','damage','asked','target','fallen'].includes(k)),'check 형식 오류')
   const found=movesFor({build:s.started.build}).find(m=>m.id===x.id)
   playCheck(found&&!found.engine,'지원하지 않는 판정이에요.')
   const stat=found.stats?x.stat:found.stat
   playCheck(found.stats?found.stats.includes(stat):x.stat==null||x.stat===found.stat,statHint('check',found))
+  const foe=found.damage?aimFoe(foes,x.target,'check'):null
   const a=newAction(s,{found,stat,reason:playText(x.reason,300,'판정 이유')},'friend')
+  if(foe)a.target={name:foe.name}
   playCheck(x.forward!==true||forwardFor(play,'friend'),'쓸 수 있는 +1 보너스가 없어요.')
   if(x.forward===true)a.bonus=1
   a.dice=[...dice.take('2d6',a.label)]
@@ -1910,6 +2018,9 @@ function parseCheck(s,x,dice){
   if(found.damage&&a.tier!=='miss'&&die){
     a.damage={die,roll:dice.take(die,a.label+' 피해',true)}
     playCheck(x.damage===a.damage.roll,'맞혔으니 2d6을 읽은 첫 칸의 '+die+'를 읽어 damage='+a.damage.roll+'예요.')
+    // The engine's own sum decides whether the foe stands.
+    const h=hitFoe(foe,a.damage)
+    playCheck((x.fallen===true)===(h.to===0),foe.name+' · '+h.text+'. '+(h.to===0?'쓰러졌으니 check.fallen=true로 쓰고 쓰러지는 장면을 써요.':'아직 서 있으니 check.fallen을 빼고 버티는 장면을 써요.'))
   }
   // A damage value on a miss is a leftover; the engine's own result has none.
   const asked=Array.isArray(x.asked??[])?(x.asked??[]).map(i=>/^\d$/.test(i)?Number(i):i):null
@@ -1966,6 +2077,7 @@ function newAction(s,{found,stat,reason},who){
   return {move:found.id,label:found.label,who,stat,
     statLabel:sheetKit(s.started.build).labels[stat]+(weak?' (약화 −1)':''),mod:(pc.mods[stat]??0)-weak,reason}
 }
+const aimed=(s,name)=>{const f=foesOf(s).find(f=>f.name===name);return {id:f.id,name:f.name}}
 // Apply one GM reply. The state before it is kept so 다시 받기 can replace
 // the words without touching dice or spent questions. Nothing is rolled here:
 // parseGm already read every die from the set saved before the request.
@@ -1973,16 +2085,19 @@ export function applyGm(c,s,reply){
   const {play}=s
   const before={wait:play.wait,pending:play.pending,action:structuredClone(play.action),facts:play.facts.length,
     effects:structuredClone(play.effects??=[]),actions:play.actions.length,feed:play.feed.at(-1)?.id||null,
-    state:structuredClone(stateOf(s)),xp:{...play.xp},dice:structuredClone(play.dice)}
+    state:structuredClone(stateOf(s)),xp:{...play.xp},dice:structuredClone(play.dice),foes:structuredClone(foesOf(s))}
   const kind=play.pending.kind
   const from=play.pending.from
   const who=from==='friend'?'friend':'me'
   // A friend's roll is on the table before the GM tells what came of it.
-  const a=reply.check,rolled=[]
+  const a=reply.check,rolled=[],steps=reply.foes||[]
   if(a){
     a.id=nextId(play,'a')
+    for(const x of steps)rolled.push(foeStep(s,x))
+    if(a.target)a.target=aimed(s,a.target.name)
     if(a.bonus)forwardFor(play,'friend').used=a.id
     rolled.push(rollLine(s,a))
+    strikeFoe(s,a)
     const def=movesFor({build:s.started.build}).find(m=>m.id===a.move)
     for(const i of a.asked)addFeed(play,{role:'friend',action:a.id,text:'질문 · '+def.questions[i]})
     if(a.asks)a.unused=a.asks-a.asked.length
@@ -1994,8 +2109,9 @@ export function applyGm(c,s,reply){
   for(const text of reply.facts)play.facts.push({id:nextId(play,'f'),text,from:line.id})
   play.wait='me'
   play.pending=null
+  if(!a)for(const x of steps)foeStep(s,x)
   if(reply.move){
-    play.action={id:nextId(play,'a'),...newAction(s,reply.move,who),stage:'roll'}
+    play.action={id:nextId(play,'a'),...newAction(s,reply.move,who),...(reply.move.target?{target:aimed(s,reply.move.target)}:{}),stage:'roll'}
     line.action=play.action.id
   }else if(a){
     play.action=a
@@ -2039,6 +2155,7 @@ export function undoGm(s){
   play.feed.splice(play.feed.findIndex(m=>m.id===(u.first||u.line)))
   if(u.state)play.state=u.state
   if(u.xp)play.xp=u.xp
+  if(u.foes)play.foes=u.foes
   play.facts.length=u.facts
   play.wait=u.wait;play.pending=u.pending;play.action=u.action
   // A forward granted by the undone answer goes with it.
@@ -2057,7 +2174,7 @@ export function friendInput(c,s){
   const pcs=namedPcs(s),mine=pcLabel(started.pcs.find(p=>p.seat==='friend'))
   return {session:focusLabel(c,s.id),rule:started.rule,you:pcs.find(p=>p.pc===mine),
     party:pcs.filter(p=>p.pc!==mine),...(started.joined?{joined:started.joined}:{}),opening:started.opening,previous:previousSessions(c,s.id,false),
-    facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
+    ...(play.foes?.length?{foes:foeView(play.foes)}:{}),facts:play.facts.map(f=>f.text),recent:recentLines(c,s),
     ...(friendDeal(play)?{deal:{move:play.action.label,terms:play.action.terms,accept:'HP 1로 버틴다',refuse:'쓰러진다'}}:{})}
 }
 const friendDeal=play=>play.action?.stage==='deal'&&play.action.who==='friend'
@@ -2123,10 +2240,17 @@ export function playAdjust(c,p){
   const s=playSession(c,p.session),{play}=s
   playCheck(play.wait==='me'&&!actionOpen(play.action),'GM의 응답이나 판정을 먼저 마무리해 주세요.')
   pausedCheck(s)
-  const st=stateOf(s)
+  const st=stateOf(s),reason=p.reason==null||p.reason===''?'':playText(p.reason,200,'조정 이유')
+  const foe=(play.foes||[]).find(f=>f.id===p.seat)
+  if(foe){
+    playCheck(p.kind==='hp','적은 HP만 조정할 수 있어요.')
+    const r=changeState(foe,{kind:'hp',amount:Number(p.amount)})
+    foeLine(s,foe,r.text+(foe.hp===0?' · 쓰러짐':'')+' · 직접 조정'+(reason?' · '+reason:''))
+    delete play.undo
+    return
+  }
   playCheck(['me','friend'].includes(p.seat)&&st[p.seat],'조정할 PC를 확인해 주세요.')
   playCheck(['hp','coin','item','debility'].includes(p.kind),'조정할 항목을 확인해 주세요.')
-  const reason=p.reason==null||p.reason===''?'':playText(p.reason,200,'조정 이유')
   const change={kind:p.kind,...(p.amount!=null?{amount:Number(p.amount)}:{}),...(p.item!=null?{item:String(p.item)}:{}),
     ...(p.debility!=null?{debility:String(p.debility)}:{}),...(p.on===false?{on:false}:{})}
   const r=changeState(st[p.seat],change)
@@ -2170,7 +2294,8 @@ export function playCorrect(c,p,random=Math.random){
     if(play.effects)play.effects=play.effects.filter(e=>e.from!==a.id||e.used)
     a.void=true
     if(current){a.stage='void';play.actions.push(a);play.action=null}
-    text=a.label+' 판정을 없던 일로 했어요.'
+    const back=unstrikeFoe(s,a)
+    text=a.label+' 판정을 없던 일로 했어요.'+(back?' · '+back:'')
   }else{
     playCheck(p.kind==='mod'&&Number.isInteger(p.mod)&&p.mod>=-3&&p.mod<=4&&a.dice,'고칠 수정치를 확인해 주세요.')
     playCheck(!current||a.stage==='choose','진행 중인 판정은 질문을 고를 때만 수정치를 고칠 수 있어요.')
@@ -2181,12 +2306,17 @@ export function playCorrect(c,p,random=Math.random){
     if(wasMiss!==(a.tier==='miss'))play.xp[a.who]=Math.max(0,(play.xp[a.who]||0)+(a.tier==='miss'?1:-1))
     const notes=[]
     // A roll of damage is kept aside on a miss, so it is never rolled twice.
-    if(a.tier==='miss'){if(a.damage){a.heldDamage=a.damage;delete a.damage}}
+    if(a.tier==='miss'){
+      if(a.damage){a.heldDamage=a.damage;delete a.damage}
+      const back=unstrikeFoe(s,a)
+      if(back)notes.push(back)
+    }
     else if(move.damage&&!a.damage){
       const die=s.started.pcs.find(p=>p.seat===a.who)?.damage
       a.damage=a.heldDamage||(die?{die,roll:1+Math.floor(random()*Number(die.slice(1)))}:undefined)
       if(a.damage)notes.push('피해 '+a.damage.die+' → '+a.damage.roll)
       else delete a.damage
+      strikeFoe(s,a)
     }
     // A current roll that drops to a miss now waits for the GM's move.
     if(current&&a.tier==='miss'){a.stage='result';play.wait='gm';play.pending={kind:'result',tier:'miss'}}
@@ -2231,7 +2361,7 @@ export function pauseSession(c,p,paused){
 export function recapInput(c,s){
   const drafts=sessionsOf(c).filter(x=>x.status==='draft')
   return {session:focusLabel(c,s.id),pcs:namedPcs(s),opening:s.started.opening,materials:s.started.materials,
-    gmNotes:s.started.gm,facts:s.play.facts.map(f=>f.text),recent:recentLines(c,s),
+    gmNotes:s.started.gm,...(s.play.foes?.length?{foes:foeView(s.play.foes)}:{}),facts:s.play.facts.map(f=>f.text),recent:recentLines(c,s),
     next:drafts.map(x=>({id:x.id,title:focusLabel(c,x.id),opening:x.opening,firstQuestion:x.firstQuestion,
       materials:linkIds(x).map(id=>c.scenario?.parts.find(p=>p.id===id)).filter(Boolean).map(({id,text})=>({id,text}))})),
     targets:recapTargets(c)}
@@ -2302,8 +2432,8 @@ export function playView(s){
     // What was prepared shows only once the turn is over and it can no longer
     // sway a choice.
     ...(play.dice&&play.wait==='me'&&!actionOpen(a)?{dice:play.dice}:{}),
-    state:stateOf(s,false),debilities:debilityList.map(({id,label,stat})=>({id,label,stat})),
-    action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,terms:a.terms,
+    foes:play.foes||[],state:stateOf(s,false),debilities:debilityList.map(({id,label,stat})=>({id,label,stat})),
+    action:a?{id:a.id,label:a.label,who:a.who,statLabel:a.statLabel,...(a.target?{target:a.target}:{}),mod:a.mod,bonus:a.bonus,tier:a.tier,reason:a.reason,stage:a.stage,dice:a.dice,total:a.total,terms:a.terms,
       damage:a.damage,bands:(({strong,weak,miss,damage})=>({strong,weak,...(miss?{miss}:{}),...(damage?{damage:started.pcs.find(p=>p.seat===a.who)?.damage}:{})}))(movesFor({build:started.build}).find(m=>m.id===a.move)),
       asks:a.asks,asked:a.asked,questions:a.stage==='choose'?movesFor({build:started.build}).find(m=>m.id===a.move).questions:undefined}:null},
     ...(s.close?{close:{at:s.close.at,settle:s.close.settle,...(s.close.endQuestions?{endQuestions:s.close.endQuestions}:{}),
@@ -3265,17 +3395,18 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 - allowed에 check가 있으면(친구 PC) 이 응답에서 판정과 묘사를 끝낸다.
   1) 눈을 보기 전에 상황만으로 판정이 필요한지, 어떤 액션과 능력치인지 정한다. 눈이 좋거나 나쁘다고 판정을 빼거나 액션을 바꾸지 않는다.
   2) dice의 첫 칸에서 2d6 합을 읽고 roller.mods의 그 능력치를 더한다. 10 이상 strong / 7~9 weak / 6 이하 miss. 합을 check.total에, 등급을 check.tier에 쓴다.
-  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다.
+  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다. 대상 적의 ifHit이 엔진이 미리 계산한 결과다. ifHit.fallen이 있으면 check.fallen=true를 쓰고 쓰러지는 장면을, 없으면 버티는 장면을 쓴다. 이 응답에서 새로 등록한 적은 damage − armor를 hp와 비교해 같은 식으로 정한다.
   4) questions가 있는 액션은 strong 3개, weak 1개까지, 친구가 알고 싶어 한 것과 가까운 질문의 번호를 check.asked에 쓰고 say에서 답한다. 가까운 것이 없으면 비운다.
   5) 친구가 roller.forward의 보너스를 쓰겠다고 드러냈을 때만 check.forward=true로 쓰고 합에 1을 더한다.
   say는 그 등급의 결과부터 묘사한다. 판정을 예고하거나 굴리라고 하지 않는다.
 - result에서 action.tier가 결과다. 바꾸거나 다시 판정하지 않는다.
+- moves에 target=true인 액션(대결·사격)은 공격받는 적 하나를 move.target이나 check.target에 foes의 name 그대로 쓴다. 등록되지 않은 적이면 같은 응답의 foes에 먼저 등록한다.
 - 등급의 뜻은 result와 check가 같다. outcome은 result면 action.outcome, check면 그 액션의 strong·weak다.
   strong=outcome대로 해낸다. 대가, 부상, 새 위험을 덧붙이지 않는다.
   weak=해내되 outcome의 대가나 어려운 선택을 구체적으로 제시하고 PC의 선택을 기다린다. 선택지를 줄 때는 어느 쪽도 이미 일어난 일로 쓰지 않는다. 각 선택지는 “~하면 ~하게 된다”로 쓰고 선택 앞에서 멈춘다.
   miss=GM의 움직임으로 상황을 불리하게 움직인다(위협 드러내기, 피해 주기, 자원 잃게 하기, 일행 떼어 놓기, 대가 있는 기회). PC가 부딪히거나 베이거나 떨어져 다치는 장면을 쓰면 반드시 harm도 쓴다. 막다른 길로 끝내지 않고 다음 수가 보이게 한다.
   counter=true인 액션(대결)이 weak면 맞붙은 PC가 적의 반격을 받는다. 이 응답의 harm에 그 피해를 반드시 쓴다. 이 공격에 적이 쓰러져도 반격은 그 전에 이미 들어왔다.
-  action.damage가 있으면 엔진이 굴린 그 피해를 묘사에 반영한다.
+  action.hit이 있으면 엔진이 이미 적의 HP에 적용한 결과다. fallen이면 그 적이 쓰러지는 장면, blocked면 장갑이 막아 낸 장면, 그 밖에는 다쳤지만 아직 서 있는 장면을 쓴다. hit과 다르게 쓰러뜨리거나 살려 두지 않는다. hit 없이 action.damage만 있으면 그 피해를 묘사에 반영한다.
 - lastAction은 이미 끝난 판정이다. 남은 질문이나 결과를 다시 제시하지 않는다.
 - corrections는 테이블이 합의해 고친 판정이다. 고친 결과에 맞게 이야기를 잇고, 정정에 대한 말은 say가 아니라 note에 한 줄로 쓴다.
 </judgment>
@@ -3283,6 +3414,9 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 <state>
 pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armor + coin + load(짐/하중) + items(남은 소모품) + debilities(약화).
 - 수치를 지어내거나 say에 숫자로 바꿔 쓰지 않는다. 바꿀 일이 생기면 harm이나 changes에 쓴다. 엔진이 다시 계산해 맞을 때만 적용하고, 그 줄이 네 발언 뒤에 붙는다.
+- foes는 이 회차에 등록된 적이고 hp(지금/최대)와 armor는 엔진이 관리한다. PC와 싸울 적이 장면에 나타나면 그 응답의 foes에 한 명씩 등록한다. 여럿이면 “괴한 1”, “괴한 2”처럼 이름을 나눈다. 싸울 뜻이 없는 인물은 등록하지 않는다. 이미 등록된 적은 다시 쓰지 않는다.
+  hp와 armor는 눈을 보기 전에 적의 크기만으로 정한다. hp: 3 약한 졸개 / 6 보통 사람·짐승 / 12 숙련된 전사·큰 짐승 / 16~24 우두머리·괴물. armor: 0 맨몸·천 / 1 가죽 / 2 사슬 / 3 판금·두꺼운 껍질.
+  fallen인 적은 쓰러져 싸우지 못한다. 다시 일으키지 않는다. 피해 없이 도망·항복·제압으로 싸움에서 빠진 적은 foes에 name과 out=true, reason을 쓴다.
 - PC가 다칠 상황이면 harm에 써서 이 응답에서 끝낸다. 눈은 엔진이 dice에 미리 굴려 두었다. 먼저 값을 확인하고 그 값대로 묘사한다.
   1) 눈을 보기 전에 위험의 크기만으로 die를 정한다. d4 약함·작은 것 / d6 보통 / d8 위험 / d10 거대함 / d12 압도적. bonus=강한 일격의 추가 피해(-3~6), piercing=장갑 관통, ignoreArmor=장갑 무시(독·낙하·마법).
   2) check가 쓴 첫 칸 다음부터(check가 없으면 첫 칸부터), harm 하나에 한 칸씩 차례대로 그 die의 눈을 읽어 roll에 쓴다. 칸을 건너뛰지 않는다.
@@ -3314,8 +3448,8 @@ facts는 이번 응답으로 확정되어 회차 끝까지 유효한 공개 사�
 </facts>
 
 <response>
-{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"check":{"id":"hack","stat":"str","reason":"발동 이유","total":9,"tier":"weak","damage":7},"harm":[{"to":"PC 이름(플레이어)","die":"d6","roll":5,"taken":4,"reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"},{"to":"PC 이름(플레이어)","kind":"item","item":"소모품 이름","amount":-1,"reason":"사용 이유"}],"note":"플레이 밖 한 줄 메모"}
-예시의 숫자는 형식일 뿐이다. move·check·harm·changes·note가 필요 없으면 생략한다.
+{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"hack","stat":"str","target":"적 이름","reason":"발동 이유"},"check":{"id":"hack","stat":"str","target":"적 이름","reason":"발동 이유","total":9,"tier":"weak","damage":7,"fallen":true},"foes":[{"name":"적 이름","hp":6,"armor":1},{"name":"빠진 적 이름","out":true,"reason":"도망"}],"harm":[{"to":"PC 이름(플레이어)","die":"d6","roll":5,"taken":4,"reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"},{"to":"PC 이름(플레이어)","kind":"item","item":"소모품 이름","amount":-1,"reason":"사용 이유"}],"note":"플레이 밖 한 줄 메모"}
+예시의 숫자는 형식일 뿐이다. move·check·foes·harm·changes·note가 필요 없으면 생략한다.
 </response>`,
   playFriend:`<role>
 너는 you.player이고, 이번 회차에서 you.sheet의 PC를 연기한다. 그 PC의 이번 행동이나 대사 하나만 쓴다.
@@ -3327,6 +3461,7 @@ recent에서 who가 you.pc와 같은 줄만 네가 쓴 것이다. party의 PC는
 - GM의 묘사, NPC의 반응, 행동의 결과, 판정 결과는 쓰지 않는다. 결과는 GM과 엔진이 정한다.
 - 위험한 행동은 시도까지만 쓴다(“~하려 한다”). 해냈다고 쓰지 않는다.
 - facts와 recent에 없는 사실을 안다고 하지 않는다.
+- foes는 이 회차에 나온 적이다. fallen이나 out인 적은 공격하지 않는다.
 - you.state와 party의 state는 엔진이 관리하는 수치다. 남은 소모품과 소지금 안에서만 쓰겠다고 한다.
 </authority>
 

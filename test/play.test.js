@@ -33,6 +33,13 @@ function checked(input,x){
 }
 const secret='GM비밀_77',adventureSecret='전체비밀_31'
 
+// 대상을 따로 적지 않은 공격은 튼튼한 ‘샌드백’을 노린다. target을 직접 쓰면(null 포함) 그대로 둔다.
+function aimed(v,input){
+  const x=v?.move||v?.check
+  if(!['hack','volley'].includes(x?.id)||'target' in x)return v
+  const seen=input().foes?.some(f=>f.name==='샌드백')
+  return {...v,[v.move?'move':'check']:{...x,target:'샌드백'},...(seen?{}:{foes:[{name:'샌드백',hp:60,armor:0}]})}
+}
 // 모의 호스트. 모델 응답은 answers에서 차례로 꺼내고, 모든 요청을 prompts에 남긴다.
 async function playTable(rule=ruleId,form=formId){
   const kit=sheetKit(buildSheet(rule))
@@ -50,7 +57,7 @@ async function playTable(rule=ruleId,form=formId){
       const a=answers.shift(),input=()=>JSON.parse(messages.findLast(m=>m.role==='user'&&m.content.startsWith('{')).content)
       const v=typeof a==='function'?a(input()):a
       if(v instanceof Error)throw v
-      return JSON.stringify(v)
+      return JSON.stringify(aimed(v,input))
     }},
     onFrontendMessage:f=>{receive=f},registerInterceptor:f=>{recall=f},
     sendToFrontend:msg=>replies.set(msg.requestId,structuredClone(msg))
@@ -374,9 +381,11 @@ test('J 엔진 판정 · 피해 주사위·보너스 표시·끝난 판정 전�
   f.dice.push(0.99,0.99,0.5)
   await f.send('playRoll',{session:'s01'})
   let play=f.session('s01').play
-  const roll=play.feed.at(-1).roll
+  const rollAt=play.feed.findLast(m=>m.roll),roll=rollAt.roll
   assert.deepEqual([roll.dice,roll.total,roll.tier,roll.damage],[[6,6],12,'strong',{die:'d8',roll:5}])
-  assert.match(play.feed.at(-1).text,/피해 d8 → 5/)
+  assert.match(rollAt.text,/피해 d8 → 5/)
+  // 적의 HP는 GM을 부르기 전에 줄어 있다.
+  assert.equal(play.feed.at(-1).text,'샌드백 · 피해 d8 → 5 = 5 · HP 60 → 55')
   f.answers.push({say:'칼이 깊게 박힌다.',facts:['다리 경비가 쓰러졌다.','다리 경비가 쓰러졌다.','리안은 경비의 열쇠를 봤다.','막배가 출발했다.','나루가 비었다.'],note:'피해 5를 반영했어요.'})
   await f.send('playGm',{session:'s01'})
   assert.equal(f.latest().action.damage,'5 (d8)')
@@ -469,7 +478,8 @@ test('J 친구 PC 판정 · 친구 시도에는 친구 능력치·피해 주사�
   assert.deepEqual([play.action,play.wait,play.actions.at(-1).who,play.actions.at(-1).mod],[null,'me','friend',friend.mods.str])
   play=f.session('s01').play
   // 굴림이 먼저, GM의 묘사가 그 뒤에 놓인다.
-  const [rolled,said]=play.feed.slice(-2)
+  const [rolled,struck,said]=play.feed.slice(-3)
+  assert.match(struck.text,/^샌드백 · 피해/)
   assert.deepEqual([rolled.roll.dice,rolled.roll.damage,rolled.roll.pc,said.text],[[6,6],{die:friend.damage,roll:6},friend.sheet.name,'경비가 쓰러진다.'])
   assert.ok(rolled.text.startsWith(friend.sheet.name+' · 대결'))
   // 내 발언에 붙은 판정은 그대로 내 것이다.
@@ -519,7 +529,7 @@ test('J 엔진 수치 · HP·장갑·소지금·소모품·약화는 엔진이 �
   assert.deepEqual([saved().play.wait,saved().play.pending,f.session('s01').play.canRedo],['me',null,true])
   const input=JSON.parse(f.prompts.at(-1).at(-2).content)
   assert.deepEqual([input.dice.length,input.dice[0].d6,input.dice[0]['2d6'],input.roller],[2,6,undefined,undefined])
-  assert.deepEqual(input.task.allowed,['say','facts','move','harm','changes','note'])
+  assert.deepEqual(input.task.allowed,['say','facts','move','foes','harm','changes','note'])
   assert.match(f.prompts.at(-1)[0].content,/먼저 값을 확인하고 그 값대로 묘사한다/)
   // 다시 받아도 같은 눈이라 피해가 그대로다.
   f.answers.push(told('곤봉이 어깨에 박힌다.',[{to:'리안(하늘)',die:'d6',reason:'곤봉'}],{changes:[{to:'리안',kind:'coin',amount:-2,reason:'벌금'},{to:'리안(하늘)',kind:'debility',debility:'weak',reason:'어깨를 맞음'}]}))
@@ -1043,4 +1053,125 @@ test('J 쓰러진 PC · 새 시트가 승인되면 레벨과 수치가 새로 �
   const s=f.stored().sessions.find(s=>s.id==='s02')
   assert.deepEqual([s.play.state.me.hp,s.play.state.me.down,s.play.pending,s.play.feed.map(m=>m.text)],[19,false,{kind:'opening'},['리안 · 쓰러진 리안 대신 새로 합류함']])
   assert.equal(f.stored().friendState.state.down,true)
+})
+
+// 적 HP: GM이 한 번 등록하고, 그 뒤 숫자는 엔진만 바꾼다.
+const guard={name:'경비',hp:6,armor:1}
+const foesNow=f=>f.saved().play.foes.map(x=>[x.name,x.hp,!!x.out])
+const attack=async(f,extra)=>{
+  await f.send('playSay',{session:'s01',text:'벤다'})
+  await f.gm('대결이야.',{move:{id:'hack',reason:'벤다',target:'경비'},...extra})
+}
+
+test('J 적 HP · 내 공격은 GM을 부르기 전에 장갑과 HP로 계산되고, 다시 받아도 두 번 깎이지 않는다',async()=>{
+  const f=await fallen()
+  await attack(f,{foes:[guard]})
+  assert.deepEqual(foesNow(f),[['경비',6,false]])
+  f.dice.push(0.99,0.99,0.5)
+  await f.send('playRoll',{session:'s01'})
+  assert.equal(f.saved().play.feed.at(-1).text,'경비 · 피해 d8 → 5 − 장갑 1 = 4 · HP 6 → 2')
+  await f.gm('경비가 비틀거린다.')
+  assert.deepEqual(f.latest().action.hit,{name:'경비',armor:1,taken:4,hp:'6 → 2 / 6'})
+  await f.gm('경비가 이를 악문다.',{},{again:true})
+  assert.deepEqual(foesNow(f),[['경비',2,false]])
+  // 등록된 적을 다시 써도 엔진의 숫자가 남는다. 이번에는 쓰러진다.
+  await attack(f,{foes:[guard]})
+  f.dice.push(0.99,0.99,0.5)
+  await f.send('playRoll',{session:'s01'})
+  await f.gm('경비가 쓰러진다.')
+  assert.equal(f.latest().action.hit.fallen,true)
+  assert.deepEqual(foesNow(f),[['경비',0,false]])
+  // 쓰러진 적은 노릴 수 없고, 거절한 응답은 저장하지 않는다.
+  await f.send('playSay',{session:'s01',text:'또 벤다'})
+  const feed=f.saved().play.feed.length,bad={say:'대결이야.',facts:[],move:{id:'hack',reason:'벤다',target:'경비'}}
+  f.answers.push(bad,bad)
+  await f.send('playGm',{session:'s01'},false)
+  assert.equal(f.saved().play.feed.length,feed)
+  assert.match(JSON.stringify(f.prompts.at(-1)),/이미 쓰러졌거나 자리를 떠났어요/)
+})
+
+test('J 적 HP · 대상이 없거나 등록되지 않은 공격은 되돌리고, 무엇을 써야 하는지 알려 준다',async()=>{
+  const f=await fallen()
+  for(const [target,why] of [[null,/move.target에 공격받는 적의 이름/],['유령',/유령 · 등록되지 않은 적/]]){
+    await f.send('playSay',{session:'s01',text:'벤다'})
+    f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'벤다',target}},{say:'허공이야.',facts:[]})
+    await f.send('playGm',{session:'s01'})
+    assert.match(JSON.stringify(f.prompts.at(-1)),why)
+    assert.equal(f.saved().play.action,null)
+  }
+  // PC 이름이나 범위를 벗어난 수치로는 등록할 수 없다.
+  for(const foes of [[{name:'리안',hp:6,armor:0}],[{name:'괴물',hp:999,armor:0}],[{name:'괴물',hp:6,armor:9}]]){
+    await f.send('playSay',{session:'s01',text:'본다'})
+    f.answers.push({say:'나타난다.',facts:[],foes},{say:'아무도 없다.',facts:[]})
+    await f.send('playGm',{session:'s01'})
+    assert.deepEqual(f.saved().play.foes,[])
+  }
+})
+
+test('J 적 HP · 친구의 공격은 미리 계산한 결과로 한 응답에서 끝나고, 쓰러짐이 다르면 되돌린다',async()=>{
+  const f=await fallen()
+  await f.send('playSay',{session:'s01',text:'누구냐'})
+  await f.gm('경비 둘이 막아선다.',{foes:[{...guard,name:'경비 1'},{...guard,name:'경비 2',hp:20}]})
+  const turn=async(...answers)=>{
+    f.answers.push({say:'벤다.'})
+    await f.send('playFriend',{session:'s01'})
+    f.answers.push(...answers)
+    await f.send('playGm',{session:'s01'})
+  }
+  const cut=(target,flip)=>x=>{
+    const v=checked(x,{id:'hack',reason:'벤다',target}),down=!!x.foes.find(y=>y.name===target).ifHit.fallen!==!!flip
+    return {say:'벤다.',facts:[],check:{...v,...(down?{fallen:true}:{})}}
+  }
+  const calls=f.prompts.length
+  await turn(cut('경비 1',true),cut('경비 1'))
+  assert.equal(f.prompts.length-calls,3)
+  assert.match(JSON.stringify(f.prompts.at(-1)),/check.fallen=true로 쓰고/)
+  const seen=JSON.parse(f.prompts.at(-1).findLast(m=>m.role==='user'&&m.content.startsWith('{')).content).foes
+  assert.deepEqual([seen[0].ifHit.fallen,seen[1].ifHit.fallen],[true,undefined])
+  assert.deepEqual(foesNow(f).map(x=>x[1]),[0,20])
+  await turn(cut('경비 2'))
+  assert.ok(f.saved().play.foes[1].hp<20)
+  // 친구는 적의 상태를 알지만, 미리 굴린 결과는 모른다.
+  f.answers.push({say:'물러선다.'})
+  await f.send('playFriend',{session:'s01'})
+  assert.deepEqual([f.latest().foes[0].fallen,JSON.stringify(f.latest()).includes('ifHit')],[true,false])
+  // 새 적을 등록하면서 바로 공격할 수도 있다. 다시 받으면 등록과 피해가 함께 되돌아간다.
+  const rat=(hp,extra={})=>x=>({say:'쥐를 벤다.',facts:[],foes:[{name:'큰 쥐',hp,armor:0}],check:checked(x,{id:'hack',reason:'벤다',target:'큰 쥐',...extra})})
+  f.answers.push(rat(3,{fallen:true}))
+  await f.send('playGm',{session:'s01'})
+  assert.equal(f.saved().play.foes.at(-1).hp,0)
+  f.answers.push({say:'서리가 물러선다.',facts:[]})
+  await f.send('playGm',{session:'s01',again:true})
+  assert.deepEqual(f.saved().play.foes.map(x=>x.name),['경비 1','경비 2'])
+})
+
+test('J 적 HP · 정정과 취소는 적의 HP를 돌려주고, 도망·재등장·직접 조정을 기록한다',async()=>{
+  const f=await fallen()
+  const hp=()=>f.saved().play.foes[0].hp
+  await attack(f,{foes:[{...guard,hp:12}]})
+  f.dice.push(0.5,0.5,0.5)
+  await f.send('playRoll',{session:'s01'})
+  const mod=f.saved().play.action.mod
+  f.answers.push(told('베이고 반격한다.',[{to:'리안',die:'d4',reason:'반격'}]))
+  await f.send('playGm',{session:'s01'})
+  const id=f.saved().play.actions.at(-1).id,fix=x=>f.send('playCorrect',{session:'s01',action:id,reason:'확인',...x})
+  assert.equal(hp(),8)
+  await fix({kind:'mod',mod:-3});assert.equal(hp(),12)
+  await fix({kind:'mod',mod});assert.equal(hp(),8)
+  await fix({kind:'void'});assert.equal(hp(),12)
+  await f.send('playSay',{session:'s01',text:'쫓는다'})
+  await f.gm('경비가 달아난다.',{foes:[{name:'경비',out:true,reason:'도망'}]})
+  assert.equal(f.saved().play.feed.at(-1).text,'경비 · 장면에서 빠짐 · 도망')
+  await f.send('playSay',{session:'s01',text:'기다린다'})
+  await f.gm('경비가 돌아온다.',{foes:[{name:'경비',hp:30,armor:0}]})
+  assert.deepEqual([foesNow(f),f.saved().play.foes[0].maxHp],[[['경비',12,false]],12])
+  const seat=f.saved().play.foes[0].id
+  await f.send('playAdjust',{session:'s01',seat,kind:'coin',amount:3},false)
+  await f.send('playAdjust',{session:'s01',seat,kind:'hp',amount:-99,reason:'함정'})
+  assert.match(f.saved().play.feed.at(-1).text,/^경비 · HP -99 · HP 12 → 0 · 쓰러짐 · 직접 조정 · 함정/)
+  // 회고는 적의 마지막 상태를 받는다.
+  f.answers.push({recap:'경비를 물리쳤다.',gmNext:'없음',checks:[]})
+  await f.send('closeSession',{session:'s01',endQuestions:[false,false,false]})
+  await f.send('recap',{session:'s01'})
+  assert.equal(f.latest().foes[0].fallen,true)
 })

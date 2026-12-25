@@ -211,3 +211,38 @@ test('J 화면 · 쓰러진 PC는 말할 수 없고, 다음 회차 칸에서 구
   assert.equal(v.go(),true)
   assert.equal(document.querySelector('.tt-fallen[data-seat=friend]').hidden,true)
 })
+
+test('J 화면 · 적의 HP와 공격 대상이 보이고, 쓰러지거나 빠진 적은 한 줄로 남으며, 적은 HP만 조정한다',async t=>{
+  const {playDesk,sheetKit,buildSheet}=await import('../dist/frontend.js')
+  const dom=new JSDOM('<body></body>')
+  globalThis.document=dom.window.document
+  t.after(()=>{dom.window.close();delete globalThis.document})
+  const kit=sheetKit(buildSheet('dw.kr@1')),sent=[]
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+  const button=(p,label,click)=>{const n=el('button',label);n.onclick=click;p.append(n);return n}
+  const field=(p,label,value,options,area)=>{
+    const n=el(area?'textarea':options?'select':'input')
+    for(const [v,text] of options||[]){const o=el('option',text);o.value=v;n.append(o)}
+    n.value=value;n.dataset.label=label;p.append(n);return n
+  }
+  const foes=[{id:'n1',name:'괴한 1',hp:2,maxHp:6,armor:1},{id:'n2',name:'괴한 2',hp:0,maxHp:6,armor:1},{id:'n3',name:'늑대',hp:5,maxHp:6,armor:0,out:true}]
+  const draw=action=>{
+    document.body.replaceChildren()
+    const cols=el('div'),main=el('div'),side=el('div');cols.append(main,side);document.body.append(cols)
+    const me={hp:9,maxHp:19,armor:0,coin:0,weight:0,load:9,items:[],debilities:[],down:false}
+    const s={id:'s01',number:1,status:'live',play:{rule:'던전월드',pcs:[{seat:'me',player:'하늘',sheet:{name:'리안'},mods:{}}],feed:[],facts:[],xp:{},
+      wait:'me',effects:[],actions:[],endQuestions:[],moves:[],state:{me},foes,debilities:[{id:'weak',label:'약함'}],action}}
+    playDesk({gm:{name:'태오'},me:{name:'하늘'},sessions:[s]},kit,s,{},cols,main,side,{el,button,field,send:(type,data)=>sent.push([type,data]),render:()=>{},confirm:(p,label,_,go)=>button(p,label,go)})
+  }
+  draw(null)
+  assert.deepEqual([...document.querySelectorAll('.tt-foe-card strong')].map(x=>x.textContent),['HP 2 / 6 · 장갑 1'])
+  assert.equal(document.querySelector('.tt-foes-out').textContent,'괴한 2 · 쓰러짐, 늑대 · 빠짐')
+  const f=label=>document.querySelector('[data-label="'+label+'"]')
+  f('대상').value='n1';f('대상').onchange()
+  assert.deepEqual([f('항목').disabled,f('항목').value],[true,'hp'])
+  f('바꿀 양 (예: -3, 5)').value='-2'
+  ;[...document.querySelectorAll('button')].find(b=>b.textContent==='조정 남기기').click()
+  assert.deepEqual([sent[0][1].seat,sent[0][1].kind,sent[0][1].amount],['n1','hp',-2])
+  draw({id:'a1',label:'대결',who:'me',statLabel:'근력',mod:1,stage:'roll',reason:'벤다',target:{id:'n1',name:'괴한 1'},bands:{damage:'d8'}})
+  assert.equal(document.querySelector('.tt-aim').textContent,'대상 · 괴한 1 · HP 2 / 6 · 장갑 1')
+})

@@ -121,17 +121,18 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 - allowed에 check가 있으면(친구 PC) 이 응답에서 판정과 묘사를 끝낸다.
   1) 눈을 보기 전에 상황만으로 판정이 필요한지, 어떤 액션과 능력치인지 정한다. 눈이 좋거나 나쁘다고 판정을 빼거나 액션을 바꾸지 않는다.
   2) dice의 첫 칸에서 2d6 합을 읽고 roller.mods의 그 능력치를 더한다. 10 이상 strong / 7~9 weak / 6 이하 miss. 합을 check.total에, 등급을 check.tier에 쓴다.
-  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다.
+  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다. 대상 적의 ifHit이 엔진이 미리 계산한 결과다. ifHit.fallen이 있으면 check.fallen=true를 쓰고 쓰러지는 장면을, 없으면 버티는 장면을 쓴다. 이 응답에서 새로 등록한 적은 damage − armor를 hp와 비교해 같은 식으로 정한다.
   4) questions가 있는 액션은 strong 3개, weak 1개까지, 친구가 알고 싶어 한 것과 가까운 질문의 번호를 check.asked에 쓰고 say에서 답한다. 가까운 것이 없으면 비운다.
   5) 친구가 roller.forward의 보너스를 쓰겠다고 드러냈을 때만 check.forward=true로 쓰고 합에 1을 더한다.
   say는 그 등급의 결과부터 묘사한다. 판정을 예고하거나 굴리라고 하지 않는다.
 - result에서 action.tier가 결과다. 바꾸거나 다시 판정하지 않는다.
+- moves에 target=true인 액션(대결·사격)은 공격받는 적 하나를 move.target이나 check.target에 foes의 name 그대로 쓴다. 등록되지 않은 적이면 같은 응답의 foes에 먼저 등록한다.
 - 등급의 뜻은 result와 check가 같다. outcome은 result면 action.outcome, check면 그 액션의 strong·weak다.
   strong=outcome대로 해낸다. 대가, 부상, 새 위험을 덧붙이지 않는다.
   weak=해내되 outcome의 대가나 어려운 선택을 구체적으로 제시하고 PC의 선택을 기다린다. 선택지를 줄 때는 어느 쪽도 이미 일어난 일로 쓰지 않는다. 각 선택지는 “~하면 ~하게 된다”로 쓰고 선택 앞에서 멈춘다.
   miss=GM의 움직임으로 상황을 불리하게 움직인다(위협 드러내기, 피해 주기, 자원 잃게 하기, 일행 떼어 놓기, 대가 있는 기회). PC가 부딪히거나 베이거나 떨어져 다치는 장면을 쓰면 반드시 harm도 쓴다. 막다른 길로 끝내지 않고 다음 수가 보이게 한다.
   counter=true인 액션(대결)이 weak면 맞붙은 PC가 적의 반격을 받는다. 이 응답의 harm에 그 피해를 반드시 쓴다. 이 공격에 적이 쓰러져도 반격은 그 전에 이미 들어왔다.
-  action.damage가 있으면 엔진이 굴린 그 피해를 묘사에 반영한다.
+  action.hit이 있으면 엔진이 이미 적의 HP에 적용한 결과다. fallen이면 그 적이 쓰러지는 장면, blocked면 장갑이 막아 낸 장면, 그 밖에는 다쳤지만 아직 서 있는 장면을 쓴다. hit과 다르게 쓰러뜨리거나 살려 두지 않는다. hit 없이 action.damage만 있으면 그 피해를 묘사에 반영한다.
 - lastAction은 이미 끝난 판정이다. 남은 질문이나 결과를 다시 제시하지 않는다.
 - corrections는 테이블이 합의해 고친 판정이다. 고친 결과에 맞게 이야기를 잇고, 정정에 대한 말은 say가 아니라 note에 한 줄로 쓴다.
 </judgment>
@@ -139,6 +140,9 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 <state>
 pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armor + coin + load(짐/하중) + items(남은 소모품) + debilities(약화).
 - 수치를 지어내거나 say에 숫자로 바꿔 쓰지 않는다. 바꿀 일이 생기면 harm이나 changes에 쓴다. 엔진이 다시 계산해 맞을 때만 적용하고, 그 줄이 네 발언 뒤에 붙는다.
+- foes는 이 회차에 등록된 적이고 hp(지금/최대)와 armor는 엔진이 관리한다. PC와 싸울 적이 장면에 나타나면 그 응답의 foes에 한 명씩 등록한다. 여럿이면 “괴한 1”, “괴한 2”처럼 이름을 나눈다. 싸울 뜻이 없는 인물은 등록하지 않는다. 이미 등록된 적은 다시 쓰지 않는다.
+  hp와 armor는 눈을 보기 전에 적의 크기만으로 정한다. hp: 3 약한 졸개 / 6 보통 사람·짐승 / 12 숙련된 전사·큰 짐승 / 16~24 우두머리·괴물. armor: 0 맨몸·천 / 1 가죽 / 2 사슬 / 3 판금·두꺼운 껍질.
+  fallen인 적은 쓰러져 싸우지 못한다. 다시 일으키지 않는다. 피해 없이 도망·항복·제압으로 싸움에서 빠진 적은 foes에 name과 out=true, reason을 쓴다.
 - PC가 다칠 상황이면 harm에 써서 이 응답에서 끝낸다. 눈은 엔진이 dice에 미리 굴려 두었다. 먼저 값을 확인하고 그 값대로 묘사한다.
   1) 눈을 보기 전에 위험의 크기만으로 die를 정한다. d4 약함·작은 것 / d6 보통 / d8 위험 / d10 거대함 / d12 압도적. bonus=강한 일격의 추가 피해(-3~6), piercing=장갑 관통, ignoreArmor=장갑 무시(독·낙하·마법).
   2) check가 쓴 첫 칸 다음부터(check가 없으면 첫 칸부터), harm 하나에 한 칸씩 차례대로 그 die의 눈을 읽어 roll에 쓴다. 칸을 건너뛰지 않는다.
@@ -170,8 +174,8 @@ facts는 이번 응답으로 확정되어 회차 끝까지 유효한 공개 사�
 </facts>
 
 <response>
-{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"check":{"id":"hack","stat":"str","reason":"발동 이유","total":9,"tier":"weak","damage":7},"harm":[{"to":"PC 이름(플레이어)","die":"d6","roll":5,"taken":4,"reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"},{"to":"PC 이름(플레이어)","kind":"item","item":"소모품 이름","amount":-1,"reason":"사용 이유"}],"note":"플레이 밖 한 줄 메모"}
-예시의 숫자는 형식일 뿐이다. move·check·harm·changes·note가 필요 없으면 생략한다.
+{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"hack","stat":"str","target":"적 이름","reason":"발동 이유"},"check":{"id":"hack","stat":"str","target":"적 이름","reason":"발동 이유","total":9,"tier":"weak","damage":7,"fallen":true},"foes":[{"name":"적 이름","hp":6,"armor":1},{"name":"빠진 적 이름","out":true,"reason":"도망"}],"harm":[{"to":"PC 이름(플레이어)","die":"d6","roll":5,"taken":4,"reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"},{"to":"PC 이름(플레이어)","kind":"item","item":"소모품 이름","amount":-1,"reason":"사용 이유"}],"note":"플레이 밖 한 줄 메모"}
+예시의 숫자는 형식일 뿐이다. move·check·foes·harm·changes·note가 필요 없으면 생략한다.
 </response>`,
   playFriend:`<role>
 너는 you.player이고, 이번 회차에서 you.sheet의 PC를 연기한다. 그 PC의 이번 행동이나 대사 하나만 쓴다.
@@ -183,6 +187,7 @@ recent에서 who가 you.pc와 같은 줄만 네가 쓴 것이다. party의 PC는
 - GM의 묘사, NPC의 반응, 행동의 결과, 판정 결과는 쓰지 않는다. 결과는 GM과 엔진이 정한다.
 - 위험한 행동은 시도까지만 쓴다(“~하려 한다”). 해냈다고 쓰지 않는다.
 - facts와 recent에 없는 사실을 안다고 하지 않는다.
+- foes는 이 회차에 나온 적이다. fallen이나 out인 적은 공격하지 않는다.
 - you.state와 party의 state는 엔진이 관리하는 수치다. 남은 소모품과 소지금 안에서만 쓰겠다고 한다.
 </authority>
 
