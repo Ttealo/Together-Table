@@ -305,11 +305,11 @@ export function playDesk(c,kit,s,state,cols,main,side,{el,button,field,send,rend
 function diceNote(play,box,el){
   if(!play.dice?.rows.length)return
   const d=el('details',null,'tt-play-dice'),{rows,log}=play.dice
-  d.append(el('summary','미리 굴린 주사위 · '+rows.length+'칸 중 '+log.length+'칸 씀'))
+  d.append(el('summary','미리 굴린 주사위 · '+rows.length+'칸 중 '+new Set(log.map(x=>x.slot)).size+'칸 씀'))
   const list=el('ol')
   for(const [i,row] of rows.entries()){
-    const used=log.find(x=>x.slot===i),face=k=>k==='2d6'?row[k].join(' + '):row[k]
-    list.append(el('li',used?used.formula+' → '+face(used.formula)+' · '+used.label:'쓰지 않음 · '+Object.keys(row).map(k=>k+' '+face(k)).join(', '),used?'':'tt-unused'))
+    const used=log.filter(x=>x.slot===i),face=k=>k==='2d6'?row[k].join(' + '):row[k]
+    list.append(el('li',used.length?used.map(x=>x.formula+' → '+face(x.formula)+' · '+x.label).join(' / '):'쓰지 않음 · '+Object.keys(row).map(k=>k+' '+face(k)).join(', '),used.length?'':'tt-unused'))
   }
   d.append(list,el('small','친구 PC의 판정과 PC가 받는 피해에 앞 칸부터 써요. 내 판정은 여기서 쓰지 않아요. 다음 행동 때 새로 굴려요.'))
   box.append(d)

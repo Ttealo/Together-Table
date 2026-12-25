@@ -32,7 +32,7 @@ export const playMoves={
       after:'상황 파악의 답에 따라 행동하면 다음 판정 +1'},
     {id:'defy',label:'위험 무릅쓰기',stats:dwStats,when:'위험을 무릅쓰거나 재앙을 피하려 할 때. 근력은 힘으로, 민첩성은 재빠르게, 체력은 버텨서, 지능은 재치로, 지혜는 의지로, 매력은 말과 매력으로',
       strong:'해낸다',weak:'해내지만 GM이 더 나쁜 결과·어려운 선택·대가 중 하나를 제시한다'},
-    {id:'hack',label:'대결',stat:'str',damage:true,when:'근접한 적과 맞서 공격할 때',
+    {id:'hack',label:'대결',stat:'str',damage:true,counter:true,when:'근접한 적과 맞서 공격할 때',
       strong:'피해를 주고 반격을 피한다(또는 피해 +1d6을 더 주고 반격을 받는다)',weak:'피해를 주고 적의 반격을 받는다'},
     {id:'volley',label:'사격',stat:'dex',damage:true,when:'멀리서 노리고 쏘거나 던질 때',
       strong:'명중해 피해를 준다',weak:'명중하되 위험한 위치로 몰리기·탄약 소모·피해 감소 중 하나를 고른다'},
@@ -330,9 +330,9 @@ export function gmInput(c,s){
   const {play,started}=s
   const defs=movesFor({build:started.build})
   const byFriend=friendReply(play)
-  const moves=defs.filter(m=>!m.engine).map(({id,label,when,stat,stats,strong,weak,damage,questions})=>({id,label,when,strong,weak,...(stats?{stats}:{}),
+  const moves=defs.filter(m=>!m.engine).map(({id,label,when,stat,stats,strong,weak,damage,counter,questions})=>({id,label,when,strong,weak,...(stats?{stats}:{}),
     // The friend's roll is settled in this reply, so its parts come along.
-    ...(byFriend?{...(stats?{}:{stat}),...(damage?{damage}:{}),...(questions?{questions:Object.fromEntries(questions.entries())}:{})}:{})}))
+    ...(byFriend?{...(stats?{}:{stat}),...(damage?{damage}:{}),...(counter?{counter}:{}),...(questions?{questions:Object.fromEntries(questions.entries())}:{})}:{})}))
   const a=play.action
   // A judgment that just ended stays in view so the GM does not reopen it.
   const last=!a&&play.actions.at(-1)
@@ -355,6 +355,7 @@ export function gmInput(c,s){
       outcome:a.deal?(a.deal==='accept'?'거래를 받아들여 HP 1로 버틴다':'거래를 거절하고 쓰러진다'):a.tier&&a.tier!=='miss'?def(a)?.[a.tier]:undefined,
       ...(dealOpen(s,a)||a.deal?{deal:a.deal?dealText[a.deal]:a.stage==='deal'?'답을 기다리는 중':'조건 제시'}:{}),
       ...(a.damage?{damage:a.damage.roll+' ('+a.damage.die+')'}:{}),
+      ...(a.tier==='weak'&&def(a)?.counter?{counter:true}:{}),
       ...(a.asks?{asked:a.asked.map(i=>def(a).questions[i]),questionsLeft:a.asks-a.asked.length}:{})}}:{}),
     ...(recentDone?{lastAction:{move:last.label,result:tierText(last),...(last.deal?{deal:dealText[last.deal]}:{}),status:'끝난 판정',
       ...(last.asks?{asked:last.asked.map(i=>def(last).questions[i]),questionsUnused:last.unused||0}:{})}}:{}),
@@ -379,7 +380,7 @@ export function parseGm(c,s,data){
     playCheck(found&&!found.engine,'지원하지 않는 판정이에요.')
     playCheck(Object.keys(data.move).every(k=>['id','reason','stat'].includes(k)),'판정 형식 오류')
     const stat=found.stats?data.move.stat:found.stat
-    playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
+    playCheck(found.stats?found.stats.includes(stat):data.move.stat==null||data.move.stat===found.stat,statHint('move',found))
     move={found,stat,reason:playText(data.move.reason,300,'판정 이유')}
   }
   // Lasting facts only: a few per reply, none the table already holds.
@@ -389,6 +390,11 @@ export function parseGm(c,s,data){
   const dice=diceReader(s.play)
   const check=data.check==null?null:parseCheck(s,data.check,dice)
   const {harm,changes}=parseStateChanges(c,s,data,kind,dice)
+  // 7-9 on 대결 always costs a counterattack, even when the foe drops: the
+  // model tends to forgive it, so the rule is held here and not by wording.
+  const fight=check||(kind==='result'?s.play.action:null)
+  if(fight?.tier==='weak'&&stateOf(s)[fight.who]&&movesFor({build:s.started.build}).find(m=>m.id===fight.move)?.counter)
+    playCheck(harm.some(h=>h.seat===fight.who),fight.label+' 부분 성공이라 적의 반격이 먼저 들어왔어요. harm에 '+speakers(c,s)[fight.who]+'의 피해를 써요.')
   // My PC's move stops the scene before anything else happens to it.
   playCheck(!harm.length||!move,'move로 판정을 요청한 응답에서는 피해를 함께 쓰지 않아요. 판정 결과가 나온 뒤에 이어 가요.')
   return {say,facts:kept,move,check,harm,changes,spent:dice.log,...(note?{note}:{})}
@@ -396,6 +402,10 @@ export function parseGm(c,s,data){
 const modText=n=>n<0?'−'+(-n):'+'+n
 // A friend PC's finished roll. The GM read the dice and did the sum; anything
 // that differs from the engine's own sends the reply back with the right one.
+// What the retry needs to hear: which key, and what it may hold.
+function statHint(key,found){
+  return found.label+'의 '+key+'.stat에는 '+(found.stats||[found.stat]).join('·')+(found.stats?' 중 하나를 꼭 써요.':'를 써요.')
+}
 function parseCheck(s,x,dice){
   const {play}=s
   playCheck(friendReply(play),'check는 친구 PC의 발언에 답할 때만 써요. 내 PC의 판정은 move로 요청해요.')
@@ -403,7 +413,7 @@ function parseCheck(s,x,dice){
   const found=movesFor({build:s.started.build}).find(m=>m.id===x.id)
   playCheck(found&&!found.engine,'지원하지 않는 판정이에요.')
   const stat=found.stats?x.stat:found.stat
-  playCheck(found.stats?found.stats.includes(stat):x.stat==null||x.stat===found.stat,'판정에 쓸 능력치를 확인해 주세요.')
+  playCheck(found.stats?found.stats.includes(stat):x.stat==null||x.stat===found.stat,statHint('check',found))
   const a=newAction(s,{found,stat,reason:playText(x.reason,300,'판정 이유')},'friend')
   playCheck(x.forward!==true||forwardFor(play,'friend'),'쓸 수 있는 +1 보너스가 없어요.')
   if(x.forward===true)a.bonus=1
@@ -412,10 +422,11 @@ function parseCheck(s,x,dice){
   playCheck(x.total===a.total&&x.tier===a.tier,'첫 칸의 2d6은 '+a.dice.join(', ')+'이고 수정치 '+modText(a.mod)+(a.bonus?', 보너스 +1':'')+'이라 total='+a.total+', tier='+a.tier+'예요.')
   const die=s.started.pcs.find(p=>p.seat==='friend')?.damage
   if(found.damage&&a.tier!=='miss'&&die){
-    a.damage={die,roll:dice.take(die,a.label+' 피해')}
-    playCheck(x.damage===a.damage.roll,'맞혔으니 다음 칸의 '+die+'를 읽어 damage='+a.damage.roll+'예요.')
-  }else playCheck(!x.damage,'이 판정에는 damage를 쓰지 않아요.')
-  const asked=x.asked??[]
+    a.damage={die,roll:dice.take(die,a.label+' 피해',true)}
+    playCheck(x.damage===a.damage.roll,'맞혔으니 2d6을 읽은 첫 칸의 '+die+'를 읽어 damage='+a.damage.roll+'예요.')
+  }
+  // A damage value on a miss is a leftover; the engine's own result has none.
+  const asked=Array.isArray(x.asked??[])?(x.asked??[]).map(i=>/^\d$/.test(i)?Number(i):i):null
   playCheck(Array.isArray(asked)&&asked.length<=a.asks&&new Set(asked).size===asked.length&&asked.every(i=>Number.isInteger(i)&&found.questions[i]),
     a.asks?'asked에는 questions의 번호를 '+a.asks+'개까지 써요.':'이 판정에는 asked를 쓰지 않아요.')
   a.asked=[...asked]

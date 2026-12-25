@@ -4,8 +4,8 @@
 // The user's own dice are never here, so the GM cannot see them coming.
 const diceSides=[4,6,8,10,12]
 export const diceRows=8
-// The most one reply can use: a check, its damage and two hits.
-export const diceNeed=4
+// The most one reply can use: a check with its damage, and two hits.
+export const diceNeed=3
 
 const rollRow=random=>{
   const die=n=>1+Math.floor(random()*n)
@@ -28,11 +28,13 @@ export function diceView(play,friend){
   })
 }
 // Reads rows in order without spending them; the log is kept on apply.
+// A check and its damage share a row (same), so the GM has one place to look.
 export function diceReader(play){
   const {rows,used}=play.dice||{rows:[],used:0}
   const log=[]
-  return {log,take(formula,label){
-    const slot=used+log.length,row=rows[slot]
+  let next=used
+  return {log,take(formula,label,same){
+    const slot=same?next-1:next++,row=rows[slot]
     if(!row)throw Error('준비한 주사위를 모두 썼어요.')
     log.push({slot,formula,label})
     return row[formula]
@@ -40,6 +42,6 @@ export function diceReader(play){
 }
 export function spendDice(play,log){
   if(!log.length)return
-  play.dice.used+=log.length
+  play.dice.used=log.at(-1).slot+1
   play.dice.log.push(...log)
 }

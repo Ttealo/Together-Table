@@ -29,7 +29,7 @@ function checked(input,x){
   const move=input.moves.find(m=>m.id===x.id)
   const total=Number(input.dice[0]['2d6'].split('= ')[1])+input.roller.mods[x.stat||move.stat]+(x.forward?1:0)
   const tier=total>=10?'strong':total>=7?'weak':'miss'
-  return {...x,total,tier,...(move.damage&&tier!=='miss'?{damage:input.dice[1][input.roller.damage]}:{})}
+  return {...x,total,tier,...(move.damage&&tier!=='miss'?{damage:input.dice[0][input.roller.damage]}:{})}
 }
 const secret='GM비밀_77',adventureSecret='전체비밀_31'
 
@@ -713,7 +713,8 @@ test('J 판정 정정 · 질문 수·미사용 +1·명중 피해가 고친 결�
   await f.gm('대결이야.',{move:{id:'hack',reason:'공격'}})
   f.dice.push(0.5,0.5,0.5)
   await f.send('playRoll',{session:'s01',forward:true})
-  await f.gm('맞는다.')
+  f.answers.push(told('맞는다.',[{to:'리안(하늘)',die:'d4',reason:'반격'}]))
+  await f.send('playGm',{session:'s01'})
   await fix(look,-2)
   assert.equal(saved().play.effects.filter(e=>e.used).length,1)
   assert.match(saved().play.feed.at(-1).text,/이미 쓴 \+1/)
@@ -773,12 +774,12 @@ test('J 호출 수 · 친구 판정·적의 피해는 한 응답에서 끝나고
   // 친구의 대결 5+3, 피해, 반격까지. 칸은 순서대로 하나씩 쓴다.
   const pc=saved().started.pcs.find(p=>p.seat==='friend'),hp=saved().play.state.friend.hp,armor=saved().play.state.friend.armor
   const base=8+pc.mods.str,tier=base>=10?'strong':'weak'
-  await friend(x=>({say:'베고, 스친다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),harm:strikes(x,[{to:'서리PC(서리)',die:'d6',reason:'반격'}],2)}),
-    {'2d6':[5,3]},{[pc.damage]:7},{d6:5})
+  await friend(x=>({say:'베고, 스친다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),harm:strikes(x,[{to:'서리PC(서리)',die:'d6',reason:'반격'}],1)}),
+    {'2d6':[5,3],[pc.damage]:7},{d6:5})
   assert.equal(calls(),2)
   const done=saved().play.actions.at(-1)
   assert.deepEqual([done.dice,done.total,done.tier,done.damage.roll,saved().play.state.friend.hp],[[5,3],base,tier,7,hp-Math.max(0,5-armor)])
-  assert.deepEqual(saved().play.dice.log.map(x=>[x.slot,x.formula]),[[0,'2d6'],[1,pc.damage],[2,'d6']])
+  assert.deepEqual(saved().play.dice.log.map(x=>[x.slot,x.formula]),[[0,'2d6'],[0,pc.damage],[1,'d6']])
   // 친구의 상황 파악은 가까운 질문의 답까지. +1은 친구에게 남고, 쓰면 합에 들어간다.
   await friend(x=>({say:'무언가 온다.',facts:[],check:checked(x,{id:'discern',reason:'살핀다',asked:[1]})}),{'2d6':[6,6]})
   assert.equal(calls(),2)
@@ -798,15 +799,15 @@ test('J 준비한 주사위 · 틀린 값은 저장하지 않고 맞는 값을 �
   const {saved}=f
   f.answers.push({say:'벤다.'})
   await f.send('playFriend',{session:'s01'})
-  f.dice.push(...[{'2d6':[5,3]},{d10:7},{d6:5}].flatMap(row))
-  const good=x=>({say:'벤다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),harm:strikes(x,[{to:'서리PC',die:'d6',reason:'반격'}],2)})
+  f.dice.push(...[{'2d6':[5,3],d10:7},{d6:5}].flatMap(row))
+  const good=x=>({say:'벤다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),harm:strikes(x,[{to:'서리PC',die:'d6',reason:'반격'}],1)})
   const bad=change=>x=>{const v=good(x);change(v);return v}
   // 공급자 오류여도 눈은 이미 저장돼 있다.
   f.answers.push(Error('429 rate limit'))
   const limited=await f.send('playGm',{session:'s01'},false)
   assert.match(limited.error,/요청 한도/)
   const rows=saved().play.dice.rows
-  assert.deepEqual([rows.length,rows[0]['2d6'],rows[2].d6],[8,[5,3],5])
+  assert.deepEqual([rows.length,rows[0]['2d6'],rows[1].d6],[8,[5,3],5])
   const still=()=>[saved().play.state,saved().play.xp,saved().play.dice,saved().play.feed.length,saved().play.wait]
   const before=still()
   for(const [change,why] of [[v=>v.check.total++,/total=\d+, tier=/],[v=>{v.check.tier='miss'},/tier=/],[v=>v.check.damage--,/damage=7/],
@@ -820,7 +821,7 @@ test('J 준비한 주사위 · 틀린 값은 저장하지 않고 맞는 값을 �
   // 알려 준 값으로 고치면 그대로 통과한다.
   f.answers.push(bad(v=>v.harm[0].taken++),good)
   await f.send('playGm',{session:'s01'})
-  assert.deepEqual([saved().play.dice.used,saved().play.dice.rows],[3,rows])
+  assert.deepEqual([saved().play.dice.used,saved().play.dice.rows],[2,rows])
   // 차례가 끝난 뒤에만 준비한 칸이 화면에 간다. 친구와 회고에는 가지 않는다.
   assert.equal(f.session('s01').play.dice.log.length,3)
   f.answers.push({say:'숨을 고른다.'})
@@ -852,7 +853,8 @@ test('J 옛 회차 · 0.12에서 멈춘 친구 판정과 피해 묘사는 그 �
   f.edit(c=>{const p=c.sessions[0].play;delete p.dice;p.action={id:'a900',move:'hack',label:'대결',who:'friend',stat:'str',statLabel:'근력',mod:1,reason:'벤다',stage:'roll'}})
   f.dice.push(0.5,0.5,0.5)
   await f.send('playRoll',{session:'s01'})
-  await f.gm('베었다.')
+  f.answers.push(told('베었다.',[{to:'서리PC(서리)',die:'d4',reason:'반격'}]))
+  await f.send('playGm',{session:'s01'})
   assert.equal(saved().play.actions.at(-1).who,'friend')
   // 엔진이 이미 뺀 피해를 묘사할 차례인 회차.
   f.edit(c=>{const p=c.sessions[0].play;p.state.me.hp=0;p.wait='gm';p.pending={kind:'harm',from:'me',harm:[{seat:'me',die:'d6',roll:4,bonus:0,armor:1,taken:3,from:3,to:0,max:19,reason:'곤봉'}]}})
@@ -860,4 +862,66 @@ test('J 옛 회차 · 0.12에서 멈춘 친구 판정과 피해 묘사는 그 �
   await f.send('playGm',{session:'s01'})
   assert.match(f.prompts.at(-1).at(-2).content,/"fallen":true/)
   assert.deepEqual([saved().play.state.me.hp,saved().play.action.move],[0,'lastBreath'])
+})
+
+test('J 친구 판정 재요청 · 빠진 능력치와 소모품 이름을 짚어 알려 주고, 이름 뒤의 개수는 알아듣는다',async()=>{
+  const f=await fallen()
+  const {saved}=f
+  const kit=saved().play.state.friend.items[0]
+  const act=async(...answers)=>{
+    f.answers.push({say:'해 볼게.'})
+    await f.send('playFriend',{session:'s01'})
+    f.answers.push(...answers)
+    await f.send('playGm',{session:'s01'})
+    return f.prompts.at(-1).at(-1).content
+  }
+  const leap=(x,stat)=>({say:'뛰어넘는다.',facts:[],check:checked(x,{id:'defy',stat:'dex',reason:'뛴다'}),...stat})
+  const noStat=x=>{const v=leap(x);delete v.check.stat;return v}
+  assert.match(await act(noStat,x=>leap(x)),/위험 무릅쓰기의 check\.stat에는 str·dex·con·int·wis·cha 중 하나를 꼭 써요/)
+  const use=item=>x=>leap(x,{changes:[{to:'서리PC(서리)',kind:'item',...(item?{item}:{}),amount:-1,reason:'사용'}]})
+  const hint=await act(use(),use(kit.name+' '+kit.left+'/'+kit.max+kit.unit))
+  assert.ok(hint.includes('item에 쓸 수 있는 소모품: '+kit.name))
+  assert.equal(saved().play.state.friend.items[0].left,kit.left-1)
+  // 지침의 응답 예시에는 빠뜨리기 쉬운 칸이 모두 있다.
+  const system=f.prompts.at(-1)[0].content
+  for(const key of ['"check":{"id":"hack","stat":"str"','"kind":"item","item":"소모품 이름"','같은 첫 칸에서 roller.damage'])assert.ok(system.includes(key),key)
+})
+
+test('J 대결의 반격 · 부분 성공이면 적이 쓰러져도 반격 피해를 빠뜨릴 수 없고, 사소한 표기 차이는 거절하지 않는다',async()=>{
+  const f=await fallen()
+  const {saved}=f
+  const turn=async(...answers)=>{
+    f.answers.push({say:'간다.'})
+    await f.send('playFriend',{session:'s01'})
+    f.answers.push(...answers)
+    await f.send('playGm',{session:'s01'})
+  }
+  const str=saved().started.pcs.find(p=>p.seat==='friend').mods.str
+  const weak=8-str
+  f.dice.push(...row({'2d6':[weak-Math.min(6,weak-1),Math.min(6,weak-1)]}))
+  const cut=(x,harm)=>({say:'적이 쓰러진다.',facts:[],check:checked(x,{id:'hack',reason:'벤다'}),...(harm?{harm:strikes(x,[{to:'서리PC(서리)',die:'d6',reason:'반격'}],1)}:{})})
+  await turn(x=>cut(x),x=>cut(x,true))
+  assert.match(f.prompts.at(-1).at(-1).content,/반격이 먼저 들어왔어요\. harm에 서리PC\(서리\)의 피해를 써요/)
+  assert.deepEqual([saved().play.actions.at(-1).tier,saved().play.dice.log.length],['weak',3])
+  assert.ok(JSON.parse(f.prompts.at(-1).at(-2).content).moves.find(m=>m.id==='hack').counter)
+  // 내 대결도 같다. 반격이 없으면 한 번 더 받는다.
+  await f.send('playSay',{session:'s01',text:'나도 벤다'})
+  f.answers.push({say:'대결이야.',facts:[],move:{id:'hack',reason:'벤다'}})
+  await f.send('playGm',{session:'s01'})
+  const mine=8-saved().play.action.mod,a=Math.min(6,mine-1)
+  f.dice.push((a-1)/6+.01,(mine-a-1)/6+.01,0.5)
+  await f.send('playRoll',{session:'s01'})
+  f.answers.push({say:'베었다.',facts:[]},told('베었지만 맞는다.',[{to:'리안(하늘)',die:'d4',reason:'반격'}]))
+  await f.send('playGm',{session:'s01'})
+  assert.match(f.prompts.at(-1).at(-1).content,/harm에 리안\(하늘\)의 피해를 써요/)
+  // 빗나갔는데 남은 damage, 글자로 쓴 질문 번호는 그대로 받는다.
+  await f.send('playSay',{session:'s01',text:'물러선다'})
+  f.answers.push({say:'고요하다.',facts:[]})
+  await f.send('playGm',{session:'s01'})
+  f.dice.push(...row({'2d6':[1,1]}))
+  await turn(x=>{const v=cut(x);v.check.damage=4;return v})
+  assert.deepEqual([saved().play.actions.at(-1).tier,saved().play.actions.at(-1).damage],['miss',undefined])
+  f.dice.push(...row({'2d6':[6,6]}))
+  await turn(x=>({say:'보인다.',facts:[],check:checked(x,{id:'discern',reason:'살핀다',asked:['1','2']})}))
+  assert.deepEqual(saved().play.actions.at(-1).asked,[1,2])
 })

@@ -49,8 +49,8 @@ function reply(messages){
     }
     // 친구의 공격은 판정·피해·반격까지 한 번에 끝낸다.
     if(last.roller&&/칼|공격|휘두/.test(text)){
-      const [x,y]=last.dice[slot++]['2d6'].match(/\d+/g).map(Number),total=x+y+last.roller.mods.str,tier=total>=10?'strong':total>=7?'weak':'miss'
-      const check={id:'hack',reason:'검표원을 공격한다',total,tier,...(tier==='miss'?{}:{damage:last.dice[slot++][last.roller.damage]})}
+      const row=last.dice[slot++],[x,y]=row['2d6'].match(/\d+/g).map(Number),total=x+y+last.roller.mods.str,tier=total>=10?'strong':total>=7?'weak':'miss'
+      const check={id:'hack',reason:'검표원을 공격한다',total,tier,...(tier==='miss'?{}:{damage:row[last.roller.damage]})}
       const harm=tier==='strong'?[]:[strike(actor,'d6','검표원의 곤봉')]
       return {say:(tier==='miss'?'칼이 허공을 가른다. ':'칼이 검표원의 팔을 벤다. ')+harm.map(hurt).join(' ')+' 리안, 어떻게 할래?',facts:[],check,harm}
     }

@@ -119,15 +119,16 @@ stats가 있는 액션은 그 PC가 위험을 마주하는 방식에 맞는 능�
 - allowed에 check가 있으면(친구 PC) 이 응답에서 판정과 묘사를 끝낸다.
   1) 눈을 보기 전에 상황만으로 판정이 필요한지, 어떤 액션과 능력치인지 정한다. 눈이 좋거나 나쁘다고 판정을 빼거나 액션을 바꾸지 않는다.
   2) dice의 첫 칸에서 2d6 합을 읽고 roller.mods의 그 능력치를 더한다. 10 이상 strong / 7~9 weak / 6 이하 miss. 합을 check.total에, 등급을 check.tier에 쓴다.
-  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 둘째 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다.
+  3) moves에 damage가 있는 액션이 맞았으면(strong·weak) 같은 첫 칸에서 roller.damage의 눈을 읽어 check.damage에 쓴다.
   4) questions가 있는 액션은 strong 3개, weak 1개까지, 친구가 알고 싶어 한 것과 가까운 질문의 번호를 check.asked에 쓰고 say에서 답한다. 가까운 것이 없으면 비운다.
   5) 친구가 roller.forward의 보너스를 쓰겠다고 드러냈을 때만 check.forward=true로 쓰고 합에 1을 더한다.
   say는 그 등급의 결과부터 묘사한다. 판정을 예고하거나 굴리라고 하지 않는다.
 - result에서 action.tier가 결과다. 바꾸거나 다시 판정하지 않는다.
 - 등급의 뜻은 result와 check가 같다. outcome은 result면 action.outcome, check면 그 액션의 strong·weak다.
-  strong=outcome대로 해낸다.
+  strong=outcome대로 해낸다. 대가, 부상, 새 위험을 덧붙이지 않는다.
   weak=해내되 outcome의 대가나 어려운 선택을 구체적으로 제시하고 PC의 선택을 기다린다. 선택지를 줄 때는 어느 쪽도 이미 일어난 일로 쓰지 않는다. 각 선택지는 “~하면 ~하게 된다”로 쓰고 선택 앞에서 멈춘다.
   miss=GM의 움직임으로 상황을 불리하게 움직인다(위협 드러내기, 피해 주기, 자원 잃게 하기, 일행 떼어 놓기, 대가 있는 기회). PC가 부딪히거나 베이거나 떨어져 다치는 장면을 쓰면 반드시 harm도 쓴다. 막다른 길로 끝내지 않고 다음 수가 보이게 한다.
+  counter=true인 액션(대결)이 weak면 맞붙은 PC가 적의 반격을 받는다. 이 응답의 harm에 그 피해를 반드시 쓴다. 이 공격에 적이 쓰러져도 반격은 그 전에 이미 들어왔다.
   action.damage가 있으면 엔진이 굴린 그 피해를 묘사에 반영한다.
 - lastAction은 이미 끝난 판정이다. 남은 질문이나 결과를 다시 제시하지 않는다.
 - corrections는 테이블이 합의해 고친 판정이다. 고친 결과에 맞게 이야기를 잇고, 정정에 대한 말은 say가 아니라 note에 한 줄로 쓴다.
@@ -138,11 +139,11 @@ pcs[].state는 엔진이 관리하는 시트 수치다: hp(지금/최대) + armo
 - 수치를 지어내거나 say에 숫자로 바꿔 쓰지 않는다. 바꿀 일이 생기면 harm이나 changes에 쓴다. 엔진이 다시 계산해 맞을 때만 적용하고, 그 줄이 네 발언 뒤에 붙는다.
 - PC가 다칠 상황이면 harm에 써서 이 응답에서 끝낸다. 눈은 엔진이 dice에 미리 굴려 두었다. 먼저 값을 확인하고 그 값대로 묘사한다.
   1) 눈을 보기 전에 위험의 크기만으로 die를 정한다. d4 약함·작은 것 / d6 보통 / d8 위험 / d10 거대함 / d12 압도적. bonus=강한 일격의 추가 피해(-3~6), piercing=장갑 관통, ignoreArmor=장갑 무시(독·낙하·마법).
-  2) check가 쓴 칸 다음부터, harm 하나에 한 칸씩 차례대로 그 die의 눈을 읽어 roll에 쓴다. 칸을 건너뛰지 않는다.
+  2) check가 쓴 첫 칸 다음부터(check가 없으면 첫 칸부터), harm 하나에 한 칸씩 차례대로 그 die의 눈을 읽어 roll에 쓴다. 칸을 건너뛰지 않는다.
   3) taken=roll + bonus − 장갑. 장갑은 armor에서 piercing을 뺀 값이고 ignoreArmor면 0이다. taken이 0보다 작으면 0. 맞은 PC의 hp가 0이 되면 fallen=true를 쓴다.
   4) taken이 0이면 장갑이 막아 낸 장면, 작으면 스친 상처, 크면 깊은 상처, fallen이면 쓰러지는 장면이다. 그다음 PC에게 묻는다.
   move로 판정을 요청한 응답에는 harm을 쓰지 않는다. 한 응답에 harm은 두 개까지다.
-- changes: hp=회복(양수만) / coin=소지금 증감 / item=소모품 사용(-1)이나 보충 / debility=약화(weak 약함·shaky 떨림·sick 병듦·stunned 멍함·confused 혼란·scarred 흉터, on=false면 풀림).
+- changes: hp=회복(양수만) / coin=소지금 증감 / item=소모품 사용(-1)이나 보충. item에 state.items의 소모품 이름을 쓴다 / debility=약화(weak 약함·shaky 떨림·sick 병듦·stunned 멍함·confused 혼란·scarred 흉터, on=false면 풀림).
   플레이어가 쓰겠다고 한 것, 판정 결과가 정한 것(사격 부분 성공의 탄약 등), 실제로 얻거나 잃은 것만 넣는다.
 - hp가 0이 되면 엔진이 마지막 숨을 연다. 너는 그 판정을 요청하지 않고, 결과가 오면 그대로 이야기로 옮긴다. 두 PC가 함께 쓰러졌으면 엔진이 한 명씩 연다. 아직 굴리지 않은 PC의 생사는 쓰지 않는다.
   action.deal=조건 제시 → 죽음이 내미는 거래의 조건 하나를 구체적으로 말하고 답을 기다린다. 살아났다고도 죽었다고도 쓰지 않는다. harm과 changes를 쓰지 않는다.
@@ -166,7 +167,7 @@ facts는 이번 응답으로 확정되어 회차 끝까지 유효한 공개 사�
 </facts>
 
 <response>
-{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"check":{"id":"hack","reason":"발동 이유","total":9,"tier":"weak","damage":7},"harm":[{"to":"PC 이름(플레이어)","die":"d6","roll":5,"taken":4,"reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"}],"note":"플레이 밖 한 줄 메모"}
+{"say":"1500자 이내 GM 발언","facts":["확정된 공개 사실"],"move":{"id":"defy","stat":"dex","reason":"발동 이유"},"check":{"id":"hack","stat":"str","reason":"발동 이유","total":9,"tier":"weak","damage":7},"harm":[{"to":"PC 이름(플레이어)","die":"d6","roll":5,"taken":4,"reason":"피해 이유"}],"changes":[{"to":"PC 이름(플레이어)","kind":"coin","amount":-5,"reason":"변화 이유"},{"to":"PC 이름(플레이어)","kind":"item","item":"소모품 이름","amount":-1,"reason":"사용 이유"}],"note":"플레이 밖 한 줄 메모"}
 예시의 숫자는 형식일 뿐이다. move·check·harm·changes·note가 필요 없으면 생략한다.
 </response>`,
   playFriend:`<role>

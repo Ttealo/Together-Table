@@ -85,8 +85,10 @@ export function changeState(state,change){
     return {from,to:state.coin,text:'소지금 '+(change.amount>0?'+':'')+change.amount+' · '+from+' → '+state.coin+'닢'}
   }
   if(kind==='item'){
-    const x=state.items.find(i=>i.id===change.item||i.name===change.item)
-    stateCheck(x,'그런 소모품이 없어요.')
+    // The GM reads '투척용 단검 3/3개' and may copy the count with the name.
+    const name=String(change.item??'').replace(/\s*\d+\s*\/\s*\d+\s*\S*$/,'').trim()
+    const x=state.items.find(i=>i.id===change.item||i.name===change.item)||state.items.find(i=>i.name===name)
+    stateCheck(x,'item에 쓸 수 있는 소모품: '+(state.items.map(i=>i.name).join(', ')||'없음')+'.')
     stateCheck(Number.isInteger(change.amount)&&change.amount!==0,'사용 횟수를 확인해 주세요.')
     stateCheck(x.left+change.amount>=0,x.name+'이 '+x.left+x.unit+'밖에 남지 않았어요.')
     const from=x.left
